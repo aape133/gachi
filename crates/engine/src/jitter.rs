@@ -1703,4 +1703,84 @@ mod tests {
             "not smooth"
         );
     }
+
+    /// Two USB devices on one LAN: 64-frame packets sent and 64-frame
+    /// blocks read, each side's clock ticks unevenly as the logs show (0.7..2.3 ms between
+    /// callbacks), and one stall of `stall` frames at the sender after 5 s.
+    fn lan_pair(target: f64, stall: u64, seed: u64) -> (u32, u32, u32) {
+        let mut jb = JitterBuffer::new(3);
+        jb.set_target_f(target);
+        let mut s = seed;
+        let mut rnd = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let packet = |seq: u32| {
+            let mut f = Frame {
+                seq,
+                channels: 2,
+                frames: 64,
+                ..Frame::EMPTY
+            };
+            f.data[..128].fill(0.5);
+            f
+        };
+        // events in time order, time in frames (as f64)
+        let (mut seq, mut k_send, mut k_read) = (0u32, 0u64, 0u64);
+        let jitter = 28.0; // frames either way: 0.75..1.9 ms between callbacks
+        let mut next_send = 0.0f64;
+        let mut next_read = 96.0f64;
+        let mut out = vec![0.0f32; 128];
+        let mut before = 0;
+        let end = 48_000.0 * 15.0;
+        while next_read < end {
+            if next_send <= next_read {
+                let stalled = stall > 0
+                    && (next_send >= 48_000.0 * 5.0)
+                    && (next_send < 48_000.0 * 5.0 + stall as f64);
+                if !stalled {
+                    // what was held back during the stall leaves together
+                    while (seq as u64) <= k_send {
+                        jb.push(packet(seq));
+                        seq += 1;
+                    }
+                }
+                k_send += 1;
+                next_send = k_send as f64 * 64.0 + (rnd() * 2.0 - 1.0) * jitter;
+            } else {
+                if next_read >= 48_000.0 * 4.9 && before == 0 {
+                    before = jb.stats().underruns + 1;
+                }
+                jb.read_stereo(&mut out);
+                k_read += 1;
+                next_read = 96.0 + k_read as f64 * 64.0 + (rnd() * 2.0 - 1.0) * jitter;
+            }
+        }
+        let st = jb.stats();
+        (before.saturating_sub(1), st.underruns, st.skipped)
+    }
+
+    /// Two USB interfaces on one LAN at the smallest buffers: the uneven callbacks alone
+    /// never run the buffer dry, and a stall at the sender costs one gap, not a row of them
+    /// (the buffer starts again at half its target after one: this is what that must not
+    /// turn into).
+    #[test]
+    fn a_lan_pair_with_uneven_callbacks_does_not_run_dry() {
+        for target in [2.75, 3.0, 4.0] {
+            for seed in [1u64, 7, 99, 12345] {
+                let seed = seed.wrapping_mul(0x9E3779B97F4A7C15);
+                let (_, steady, _) = lan_pair(target, 0, seed);
+                assert_eq!(steady, 0, "target {target}: ran dry with nothing wrong");
+                for stall in [144u64, 240, 480, 1440] {
+                    let (before, total, _) = lan_pair(target, stall, seed);
+                    assert!(
+                        before == 0 && total <= 1,
+                        "target {target}, a stall of {stall} frames: {total} gaps"
+                    );
+                }
+            }
+        }
+    }
 }

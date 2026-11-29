@@ -384,6 +384,9 @@
             <span class="k" data-i18n="settings.packet_size">Packet size</span>
             <div class="v"><div class="seg" data-key="packetSize" data-num><button data-v="0" data-i18n="settings.auto_recommended">Auto (recommended)</button><button class="mono" data-v="16">16</button><button class="mono" data-v="32">32</button><button class="mono" data-v="64">64</button></div><span class="num note" id="pkt-ms"></span></div>
             <p class="note" data-i18n="settings.auto_sends_one">Auto sends one packet per device buffer.</p>
+            <span class="k" data-i18n="settings.encryption">Encryption</span>
+            <div class="v"><div class="seg" data-key="cipher"><button data-v="hardware" data-i18n="settings.enc_hardware">Hardware (recommended)</button><button data-v="software" data-i18n="settings.enc_software">Software</button></div></div>
+            <p class="note" data-i18n="settings.enc_note">Hardware uses the processor's AES (AES-256), software ChaCha20. Both are as strong.</p>
             <span class="k" data-i18n="settings.fixed_port">Fixed port</span>
             <div class="v">
               <input type="checkbox" class="switch" id="set-fixed-port" aria-label="Fixed port for direct connections" data-i18n-aria="settings.fixed_port_direct">

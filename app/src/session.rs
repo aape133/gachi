@@ -1025,7 +1025,7 @@ impl Session {
             candidates: self.my_candidates.clone(),
             token: self.net.token,
             key: Some(self.net.public_key),
-            aes: gachi_net::crypto::aes_in_hardware(),
+            aes: gachi_net::crypto::aes_offered(),
             audio: Some(self.my_audio()),
             seats: gachi_proto::signal::ROOM_MAX,
             nat: Some(crate::diagnose::nat_kind(self.net.mapping, self.net.public)),
@@ -2221,7 +2221,7 @@ impl Session {
                 ipv6: p.route.is_some_and(|a| a.is_ipv6()),
                 link: link::label(p.info.audio.map(|a| a.link).unwrap_or_default()),
                 encrypted: p.info.key.is_some() && p.route.is_some(),
-                cipher: Cipher::pick(gachi_net::crypto::aes_in_hardware(), p.info.aes).label(),
+                cipher: Cipher::pick(gachi_net::crypto::aes_offered(), p.info.aes).label(),
             },
             stream: crate::view::StreamView {
                 bits: st.bits,
@@ -2365,6 +2365,9 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
     let old = state.session.lock().await.take();
     drop(old);
     drop(state.preview.lock().await.take());
+    // the cipher, as the settings have it now, for as long as this room lasts (no room of
+    // ours is left: what we tell a room of us and what we pick by stay the same in one)
+    gachi_net::crypto::set_software_only(settings.cipher == "software");
 
     // 1. our addresses (STUN) and keys, then the connection server
     step("signal", "doing", String::new());
@@ -2493,7 +2496,7 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
                 candidates: gathered.candidates.clone(),
                 token: gathered.token,
                 key: gathered.public_key,
-                aes: gachi_net::crypto::aes_in_hardware(),
+                aes: gachi_net::crypto::aes_offered(),
                 seats: gachi_proto::signal::ROOM_MAX,
                 nat: Some(crate::diagnose::nat_kind(gathered.mapping, gathered.public)),
             };

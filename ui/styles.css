@@ -37,6 +37,11 @@
   --accent-dim: #24305a;
   --solo: #6ea8ff;
   --good: #3ddc84;
+  /* the meters' green, yellow and red, apart from the text's (the light theme has its own,
+     a little deeper) */
+  --m-good: #3ddc84;
+  --m-warn: #f5c04a;
+  --m-bad: #ff5a5f;
   --good-bg: #0f2418;
   --good-line: #1f5a36;
   --warn: #f5c04a;
@@ -96,6 +101,11 @@ html[lang|="ko"] body { word-break: keep-all; overflow-wrap: anywhere; }
   --accent-dim: #c5cef5;
   --solo: #2468c4;
   --good: #0e7a3e;
+  /* (the meters on the light ground: a little deeper than on the dark one, where the bright
+     ones looked washed out; not the text colours above, which are darker still) */
+  --m-good: #1fa35c;
+  --m-warn: #d9980f;
+  --m-bad: #e23c42;
   --good-bg: #e6f6ec;
   --good-line: #a7ddbc;
   --warn: #8a5a00;
@@ -520,7 +530,7 @@ input[type=range]:disabled { opacity: .45; }
 .meter i { position: relative; display: block; border-radius: 3px; background: var(--well); overflow: hidden; }
 .meter i::after { content: ""; position: absolute; inset: 0; }
 .meter.mono i + i { display: none; }
-.meter i.clip { box-shadow: 0 0 0 1px var(--bad); }
+.meter i.clip { box-shadow: 0 0 0 1px var(--m-bad); }
 
 .lane { min-height: 0; }
 .scale { position: relative; font: 8px var(--num); color: var(--text-4); }
@@ -557,7 +567,7 @@ input[type=range]:disabled { opacity: .45; }
 }
 .stage.mixer .meter { grid-area: meter; min-height: 60px; }
 .stage.mixer .meter i { width: var(--meter-w, 6px); height: 100%; }
-.stage.mixer .meter i::after { background: linear-gradient(to top, var(--good) 0 var(--g), var(--warn) var(--g) var(--y), var(--bad) var(--y)); clip-path: inset(calc((1 - var(--v, 0)) * 100%) 0 0 0); }
+.stage.mixer .meter i::after { background: linear-gradient(to top, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(calc((1 - var(--v, 0)) * 100%) 0 0 0); }
 /* one scale between the meter and the fader, for both: the bar and the fader's cap are at
    the same height for the same figure (the cap is 10 high and stops half of that short of
    either end: the meter and the marks are set in by as much) */
@@ -602,7 +612,7 @@ input[type=range]:disabled { opacity: .45; }
 .stage.tracks .meter { grid-area: meter; flex-direction: column; gap: 2px; }
 .stage.tracks .meter i { height: var(--meter-h, 6px); width: 100%; }
 .stage.tracks .meter.mono i { height: calc(var(--meter-h, 6px) + 2px); }
-.stage.tracks .meter i::after { background: linear-gradient(to right, var(--good) 0 var(--g), var(--warn) var(--g) var(--y), var(--bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.stage.tracks .meter i::after { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
 .stage.tracks .fader { grid-area: fader; display: flex; align-items: center; }
 .stage.tracks .fader input { width: 100%; }
 .stage.tracks .db { grid-area: db; text-align: right; }
@@ -640,7 +650,7 @@ input[type=range]:disabled { opacity: .45; }
 .master-in { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .master .meter { flex-direction: column; gap: 2px; }
 .master .meter i { height: 3px; width: 100%; border-radius: 2px; }
-.master .meter i::after { background: linear-gradient(to right, var(--good) 0 var(--g), var(--warn) var(--g) var(--y), var(--bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.master .meter i::after { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
 .master input { height: 12px; }
 /* (room for "-40.0 dB" on one line: at 52 wide, anything below -10 broke in two) */
 .master .val { width: 60px; flex: none; text-align: right; font-size: 12px; white-space: nowrap; }
@@ -765,9 +775,9 @@ input[type=range]:disabled { opacity: .45; }
 .ch-row .n { width: 72px; flex: none; font: 11px var(--num); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-row.used .n { color: var(--text); }
 .ch-row .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--well); overflow: hidden; position: relative; }
-.ch-row .bar i { position: absolute; inset: 0; background: var(--good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.ch-row .bar i { position: absolute; inset: 0; background: var(--m-good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
 .test-meter { flex: 1; height: 6px; border-radius: 3px; background: var(--well); position: relative; overflow: hidden; }
-.test-meter i { position: absolute; inset: 0; background: var(--good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.test-meter i { position: absolute; inset: 0; background: var(--m-good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
 .restart-box { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--accent-line); border-radius: var(--r); background: var(--accent-bg); font-size: 12px; color: var(--accent-text); }
 /* the logo sits in the labels' column and the name in the values', so the head lines up with the rows below */
 .about-logo { display: flex; justify-content: flex-end; }

@@ -47,6 +47,22 @@ pub fn aes_in_hardware() -> bool {
     })
 }
 
+/// The user's choice of ChaCha20 with everybody (the settings' "software" encryption).
+static SOFTWARE_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets whether AES is left unused (see [`aes_offered`]). To be set before a room is
+/// entered and not while in one: what we told the room of us and what we pick by must be
+/// the same for as long as the room lasts.
+pub fn set_software_only(on: bool) {
+    SOFTWARE_ONLY.store(on, Ordering::Relaxed);
+}
+
+/// What we tell the room of us, and pick by: AES in hardware, and not turned down by the
+/// user. Told "no", every peer picks ChaCha20 with us, whatever its version.
+pub fn aes_offered() -> bool {
+    aes_in_hardware() && !SOFTWARE_ONLY.load(Ordering::Relaxed)
+}
+
 /// A peer's public key and whether its CPU has AES in hardware (both from the room).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerKey {
@@ -139,7 +155,7 @@ impl Identity {
         their_id: PeerId,
         their: &PeerKey,
     ) -> Option<PeerCrypto> {
-        let cipher = Cipher::pick(aes_in_hardware(), their.aes);
+        let cipher = Cipher::pick(aes_offered(), their.aes);
         self.session_using(cipher, my_id, their_id, &their.public)
     }
 

@@ -81,9 +81,18 @@ pub struct Settings {
     /// also one file of everyone together, as heard here
     #[serde(default = "yes")]
     pub rec_mix: bool,
+    /// how the sound is encrypted: "hardware" (AES-256-GCM with whoever has AES in the
+    /// processor too, else ChaCha20-Poly1305) or "software" (ChaCha20-Poly1305 with
+    /// everybody). As strong either way; from the next room on
+    #[serde(default = "default_cipher")]
+    pub cipher: String,
     /// the app's language: "ko", "en", "ja", or "auto" (Windows' display language)
     #[serde(default = "default_language")]
     pub language: String,
+}
+
+fn default_cipher() -> String {
+    "hardware".into()
 }
 
 fn default_language() -> String {
@@ -165,6 +174,7 @@ impl Default for Settings {
             rec_format: default_rec_format(),
             rec_bits: default_rec_bits(),
             rec_mix: true,
+            cipher: default_cipher(),
             language: default_language(),
         }
     }
@@ -207,6 +217,9 @@ impl Settings {
         // only uncompressed PCM is left (anything else, like an old "opus", becomes the default)
         if s.quality != "pcm16" && s.quality != "pcm24" {
             s.quality = Settings::default().quality;
+        }
+        if s.cipher != "software" {
+            s.cipher = default_cipher();
         }
         if s.connection != "daw" {
             s.connection = default_connection();

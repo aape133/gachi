@@ -157,7 +157,7 @@ impl Gathered {
     pub fn peer_key(&self) -> crypto::PeerKey {
         crypto::PeerKey {
             public: self.public_key,
-            aes: crypto::aes_in_hardware(),
+            aes: crypto::aes_offered(),
         }
     }
 
@@ -279,7 +279,7 @@ impl Net {
     pub fn peer_key(&self) -> crypto::PeerKey {
         crypto::PeerKey {
             public: self.public_key,
-            aes: crypto::aes_in_hardware(),
+            aes: crypto::aes_offered(),
         }
     }
 

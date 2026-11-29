@@ -112,7 +112,7 @@
       this.settings = {
         device: '', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2',
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3, name: '나', instrument: '기타',
-        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true,
+        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, cipher: 'hardware',
         // (the saved language: the app hands it to the page before it runs)
         language: window.GACHI_LANG || 'auto',
       };
@@ -256,7 +256,7 @@
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3,
         name: WORDS.me, instrument: WORDS.inst, metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620,
         // ?theme=dark|light: the preview (and the website's demo) in that look
-        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true,
+        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, cipher: 'hardware',
         // ?lang=en / ?lang=ja: the preview in another language
         language: new URLSearchParams(location.search).get('lang') || 'auto',
       };
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.8.0'; }
+    async appVersion() { return '0.8.1'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));
