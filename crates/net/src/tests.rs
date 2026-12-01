@@ -431,18 +431,19 @@ fn copies_on_a_lossy_link_arrive_once() {
 /// Random bytes, and random bytes behind a valid header (so they get past the first
 /// checks): what an attacker or a broken router could send.
 fn junk(rng: &mut impl rand::Rng) -> Vec<u8> {
-    let len = rng.gen_range(0..1600);
-    let mut b: Vec<u8> = (0..len).map(|_| rng.gen()).collect();
-    if len >= 2 && rng.gen_bool(0.7) {
+    use rand::RngExt;
+    let len = rng.random_range(0..1600);
+    let mut b: Vec<u8> = (0..len).map(|_| rng.random()).collect();
+    if len >= 2 && rng.random_bool(0.7) {
         b[0] = audio::MAGIC;
-        b[1] = rng.gen_range(0..12);
+        b[1] = rng.random_range(0..12);
     }
     b
 }
 
 #[test]
 fn parsers_survive_random_input() {
-    use rand::{Rng, SeedableRng};
+    use rand::{RngExt, SeedableRng};
     let mut rng = rand::rngs::StdRng::seed_from_u64(0x9ac41);
     let keys = crypto::Identity::generate()
         .session_with(
@@ -496,7 +497,165 @@ fn parsers_survive_random_input() {
             "{s}"
         );
     }
-    let _ = rng.gen::<u8>();
+    let _ = rng.random::<u8>();
+}
+
+/// Packets as they really are, a little wrong: a bit flipped, a byte changed, cut short,
+/// longer than they say. Random bytes seldom get past the first look at a header; these
+/// reach the code behind it. Nothing may panic, read past its input, or pass for real:
+/// what was sealed and then changed never opens.
+///
+/// 200,000 of them here; `GACHI_FUZZ_ROUNDS=30000000 cargo test -p gachi-net --release
+/// mutated` for a long look.
+#[test]
+fn parsers_survive_mutated_packets() {
+    use rand::{RngExt, SeedableRng};
+    let rounds: u64 = std::env::var("GACHI_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200_000);
+    let mut rng = rand::rngs::StdRng::seed_from_u64(0x5eed_9ac4);
+    let (a, b) = (crypto::Identity::generate(), crypto::Identity::generate());
+    let peer = |i: &crypto::Identity| crypto::PeerKey {
+        public: i.public,
+        aes: true,
+    };
+    let (ka, kb) = (
+        a.session_with(1, 2, &peer(&b)).unwrap(),
+        b.session_with(2, 1, &peer(&a)).unwrap(),
+    );
+
+    // one of each kind of packet, as the app sends them
+    let samples: Vec<f32> = (0..128).map(|k| (k as f32 * 0.37).sin() * 0.5).collect();
+    let mut seeds: Vec<Vec<u8>> = Vec::new();
+    let mut buf = [0u8; audio::MAX_WIRE];
+    for (ch, format, n) in [
+        (2, audio::SampleFormat::Pcm16, 64),
+        (1, audio::SampleFormat::Pcm24, 32),
+        (2, audio::SampleFormat::Pcm24, 128),
+    ] {
+        let len = audio::encode_audio(&mut buf, 1, 77, ch, format, &samples[..n]);
+        seeds.push(buf[..len].to_vec());
+        // …and sealed, as it travels
+        let plain = buf[..len].to_vec();
+        let sealed = ka.seal(1, &plain, &mut buf);
+        seeds.push(buf[..sealed].to_vec());
+    }
+    let n = audio::encode_ping(&mut buf, 1, 5, 123_456);
+    seeds.push(buf[..n].to_vec());
+    let n = audio::encode_control(&mut buf, 1, 9, br#"{"t":"chat","text":"hi"}"#);
+    seeds.push(buf[..n].to_vec());
+    let n = audio::encode_control_ack(&mut buf, 1, 9);
+    seeds.push(buf[..n].to_vec());
+    let n = audio::encode_punch(&mut buf, false, 1, 0xDEAD_BEEF);
+    seeds.push(buf[..n].to_vec());
+    let n = audio::encode_bye(&mut buf, 1);
+    seeds.push(buf[..n].to_vec());
+    // a STUN answer (binding success, XOR-MAPPED-ADDRESS) for the transaction below
+    let txid = [7u8; 12];
+    let mut stun_ok = vec![0x01, 0x01, 0x00, 0x0C, 0x21, 0x12, 0xA4, 0x42];
+    stun_ok.extend_from_slice(&txid);
+    stun_ok.extend_from_slice(&[
+        0x00, 0x20, 0x00, 0x08, 0x00, 0x01, 0x11, 0x2B, 0xE1, 0xBA, 0xA5, 0x61,
+    ]);
+    assert!(
+        stun::parse_response(&stun_ok, &txid).is_some(),
+        "the seed is a real answer"
+    );
+    seeds.push(stun_ok);
+    // room messages and what the connection server says, as text
+    let texts: Vec<Vec<u8>> = [
+        r#"{"t":"chat","text":"hello"}"#,
+        r#"{"t":"status","audio":{"input_ms":1.5,"sample_rate":48000,"link":"wired"},"safety":2}"#,
+        r#"{"t":"gone","id":3}"#,
+        r#"{"t":"link_report","raw_loss":0.5,"loss":0.1}"#,
+        r#"{"t":"error","kind":"not_found","message":"x"}"#,
+        r#"{"t":"host","join_key":"00","locked":true}"#,
+        r#"{"t":"nearby","rooms":[{"code":"K7MQ2X","name":"a","host":"b","locked":false,"members":1,"max_peers":4}]}"#,
+    ]
+    .iter()
+    .map(|t| t.as_bytes().to_vec())
+    .collect();
+
+    let join = joinseal::JoinKey::generate();
+    let mut out = [0u8; audio::MAX_PACKET];
+    let mut frames = [0f32; audio::MAX_FRAMES * audio::MAX_CHANNELS];
+    let mut opened = 0u64;
+    for round in 0..rounds {
+        let text = round % 6 == 5;
+        let pool = if text { &texts } else { &seeds };
+        let mut m = pool[rng.random_range(0..pool.len())].clone();
+        // one to three changes
+        let mut changed = false;
+        for _ in 0..rng.random_range(1..=3) {
+            match rng.random_range(0..6) {
+                0 if !m.is_empty() => {
+                    let i = rng.random_range(0..m.len());
+                    m[i] ^= 1 << rng.random_range(0..8);
+                    changed = true;
+                }
+                1 if !m.is_empty() => {
+                    let i = rng.random_range(0..m.len());
+                    m[i] = [0x00, 0xFF, 0x7F, 0x80, rng.random()][rng.random_range(0..5)];
+                    changed = true;
+                }
+                2 if !m.is_empty() => {
+                    m.truncate(rng.random_range(0..m.len()));
+                    changed = true;
+                }
+                3 => {
+                    let more = rng.random_range(1..40);
+                    m.extend((0..more).map(|_| rng.random::<u8>()));
+                    changed = true;
+                }
+                4 if m.len() > 4 => {
+                    // (two bytes at once near the front: where lengths and counts sit)
+                    let i = rng.random_range(0..m.len().min(24) - 1);
+                    let v: u16 = [0, 1, 0xFFFF, 0x8000, rng.random()][rng.random_range(0..5)];
+                    m[i..i + 2].copy_from_slice(&v.to_le_bytes());
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        match audio::decode(&m) {
+            Ok(audio::Packet::Audio {
+                header, payload, ..
+            }) => {
+                audio::decode_samples(&header, payload, &mut frames);
+            }
+            Ok(audio::Packet::Sealed {
+                counter, aad, body, ..
+            }) => {
+                if let Some(n) = kb.open(counter, aad, body, &mut out) {
+                    // (only what was not changed, or changed back, opens)
+                    assert!(
+                        !changed || seeds.contains(&m),
+                        "a changed packet opened: {m:02x?}"
+                    );
+                    opened += 1;
+                    if let Ok(audio::Packet::Audio {
+                        header, payload, ..
+                    }) = audio::decode(&out[..n])
+                    {
+                        audio::decode_samples(&header, payload, &mut frames);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let _ = audio::peek_sender(&m);
+        let _ = gachi_proto::peer::PeerMsg::from_bytes(&m);
+        let _ = serde_json::from_slice::<gachi_proto::signal::FromWorker>(&m);
+        let _ = serde_json::from_slice::<gachi_proto::signal::ToWorker>(&m);
+        let _ = stun::parse_response(&m, &txid);
+        if round % 50 == 0 && m.len() >= 32 {
+            let eph: [u8; 32] = m[..32].try_into().unwrap();
+            assert!(join.open(&eph, None, &m[32..]).is_none());
+        }
+    }
+    // (an unchanged sealed packet is among them now and then: the opening itself works)
+    let _ = opened;
 }
 
 #[test]

@@ -616,10 +616,7 @@ pub fn open_error(settings: &Settings, e: &gachi_engine::EngineError) -> String 
     }
     // the driver hands out samples in a format we cannot read (3-byte 24 bit, 64 bit float:
     // some older drivers): closing other programs would not help, so that is not the advice
-    if matches!(
-        e,
-        gachi_engine::EngineError::Config(gachi_engine::ConfigError::StreamTypeNotSupported)
-    ) {
+    if e.format_not_readable() {
         return gachi_lang::tr!("room.asio_format_not");
     }
     gachi_lang::tr!("room.cant_open_asio", e)
@@ -1090,42 +1087,15 @@ impl Session {
                 "비밀번호가 여러 번 틀렸어요. 1분 뒤에 다시 시도해 주세요.",
             );
         }
-        let (Some(eph), Some(sealed)) = (
-            gachi_proto::key_from_hex(&sj.eph),
-            gachi_proto::from_hex(&sj.sealed),
-        ) else {
-            return reject(ErrorKind::BadRequest, "잘못된 요청이에요.");
-        };
-        let pw = if locked { pw } else { None };
-        if locked && pw.is_none() {
-            return reject(
-                ErrorKind::Timeout,
-                "방장이 아직 준비 중이에요. 다시 시도해 주세요.",
-            );
-        }
-        let key = pw.map(|k| &k.now);
-        let Some((plain, answer_key)) = crate::gate::JOIN_KEY.open(&eph, key, &sealed) else {
-            // the right password, stretched the way the versions up to 0.8 did: not let
-            // in (that key is the weaker one), and told why. Not a wrong try either.
-            let before = pw.map(|k| &k.before);
-            if locked && crate::gate::JOIN_KEY.open(&eph, before, &sealed).is_some() {
-                tracing::info!(
-                    "join refused: the newcomer's version stretches passwords the old way"
-                );
-                return reject(
-                    ErrorKind::BadRequest,
-                    "앱을 최신 버전으로 업데이트해 주세요.",
-                );
+        let (join, answer_key) = match open_join(&crate::gate::JOIN_KEY, sj, locked, pw) {
+            Ok(opened) => opened,
+            Err(no) => {
+                if no.wrong_try {
+                    self.bad_tries.push(now);
+                    tracing::info!(tries = self.bad_tries.len(), "join with a wrong password");
+                }
+                return reject(no.kind, no.message);
             }
-            if locked {
-                self.bad_tries.push(now);
-                tracing::info!(tries = self.bad_tries.len(), "join with a wrong password");
-                return reject(ErrorKind::WrongPassword, "비밀번호가 맞지 않아요.");
-            }
-            return reject(ErrorKind::BadRequest, "잘못된 요청이에요.");
-        };
-        let Ok(join) = serde_json::from_slice::<JoinRequest>(&plain) else {
-            return reject(ErrorKind::BadRequest, "잘못된 요청이에요.");
         };
         // a room opened for more than an older version can mix: it would hear only some
         if self.room_state.max_peers > gachi_proto::signal::seats_of(join.seats) {
@@ -2974,6 +2944,73 @@ fn hold_auto(p: &mut PeerEntry, want: f32, now: Instant) {
     }
 }
 
+/// Why a sealed join request is not let in (see [`open_join`]).
+#[derive(Debug, PartialEq)]
+struct NotOpened {
+    kind: ErrorKind,
+    message: &'static str,
+    /// a wrong password was given: counts towards the room's limit of wrong tries
+    wrong_try: bool,
+}
+
+/// A newcomer's sealed request, opened with the host's join key and, in a room with a
+/// password (`locked`), the password's keys (`pw`; `None`: not made yet). The request and
+/// the key to seal the answer with, or why not.
+fn open_join(
+    join_key: &gachi_net::joinseal::JoinKey,
+    sj: &SealedJoin,
+    locked: bool,
+    pw: Option<&gachi_net::joinseal::PasswordKeys>,
+) -> Result<(JoinRequest, gachi_net::joinseal::OneKey), NotOpened> {
+    let no = |kind, message| NotOpened {
+        kind,
+        message,
+        wrong_try: false,
+    };
+    if locked && !sj.pw {
+        return Err(no(ErrorKind::PasswordRequired, "비밀번호가 있는 방이에요."));
+    }
+    let (Some(eph), Some(sealed)) = (
+        gachi_proto::key_from_hex(&sj.eph),
+        gachi_proto::from_hex(&sj.sealed),
+    ) else {
+        return Err(no(ErrorKind::BadRequest, "잘못된 요청이에요."));
+    };
+    let pw = if locked { pw } else { None };
+    if locked && pw.is_none() {
+        return Err(no(
+            ErrorKind::Timeout,
+            "방장이 아직 준비 중이에요. 다시 시도해 주세요.",
+        ));
+    }
+    let Some((plain, answer_key)) = join_key.open(&eph, pw.map(|k| &k.now), &sealed) else {
+        // the right password, stretched the way the versions up to 0.8 did: not let in
+        // (that key is the weaker one), and told why. Not a wrong try either.
+        if locked
+            && join_key
+                .open(&eph, pw.map(|k| &k.before), &sealed)
+                .is_some()
+        {
+            tracing::info!("join refused: the newcomer's version stretches passwords the old way");
+            return Err(no(
+                ErrorKind::BadRequest,
+                "앱을 최신 버전으로 업데이트해 주세요.",
+            ));
+        }
+        if locked {
+            return Err(NotOpened {
+                kind: ErrorKind::WrongPassword,
+                message: "비밀번호가 맞지 않아요.",
+                wrong_try: true,
+            });
+        }
+        return Err(no(ErrorKind::BadRequest, "잘못된 요청이에요."));
+    };
+    let join = serde_json::from_slice::<JoinRequest>(&plain)
+        .map_err(|_| no(ErrorKind::BadRequest, "잘못된 요청이에요."))?;
+    Ok((join, answer_key))
+}
+
 /// Opens our UDP socket (as peer `me`) and the audio device.
 fn open_media(
     step: &impl Fn(&str, &str, String),
@@ -3267,6 +3304,113 @@ mod tests {
         let flag = AtomicBool::new(false);
         let r = super::unless_cancelled(async { 7 }, &|| flag.load(Ordering::SeqCst)).await;
         assert_eq!(r, Ok(7));
+    }
+
+    /// A newcomer's request, sealed to `host` the way the app does it, with a password's
+    /// key in it or none.
+    fn sealed_join(host: &gachi_net::joinseal::JoinKey, pw: Option<&[u8; 32]>) -> SealedJoin {
+        let join = JoinRequest {
+            profile: gachi_proto::signal::Profile {
+                name: "newcomer".into(),
+                instrument: String::new(),
+                color: None,
+            },
+            candidates: vec!["192.0.2.7:4000".parse().unwrap()],
+            token: 7,
+            key: [9; 32],
+            aes: true,
+            seats: gachi_proto::signal::ROOM_MAX,
+            nat: None,
+        };
+        let plain = serde_json::to_vec(&join).unwrap();
+        let (eph, sealed, _) = gachi_net::joinseal::seal(&host.public, pw, &plain).unwrap();
+        SealedJoin {
+            eph: gachi_proto::to_hex(&eph),
+            pw: pw.is_some(),
+            sealed: gachi_proto::to_hex(&sealed),
+        }
+    }
+
+    /// Who the host lets in, and what the others are told: the right password and no
+    /// other; a password asked for where none was given; one stretched the way the versions
+    /// up to 0.8 did sent to update, and not counted as a wrong try; a host whose keys are
+    /// not made yet asks to come again; junk is junk.
+    #[test]
+    fn a_join_request_is_let_in_or_told_why_not() {
+        use gachi_net::joinseal::{JoinKey, PasswordKeys};
+        let host = JoinKey::generate();
+        let keys = PasswordKeys::of("K7MQ2X", "secret");
+        let wrong = PasswordKeys::of("K7MQ2X", "guess");
+        let why = |r: Result<(JoinRequest, gachi_net::joinseal::OneKey), super::NotOpened>| {
+            r.map(|(join, _)| join.profile.name)
+                .map_err(|no| (no.kind, no.message, no.wrong_try))
+        };
+        let open = |sj: &SealedJoin, locked, pw| why(super::open_join(&host, sj, locked, pw));
+
+        // a room without a password
+        assert_eq!(
+            open(&sealed_join(&host, None), false, None),
+            Ok("newcomer".to_string())
+        );
+        // the right password
+        assert_eq!(
+            open(&sealed_join(&host, Some(&keys.now)), true, Some(&keys)),
+            Ok("newcomer".to_string())
+        );
+        // none given where one is asked for
+        assert_eq!(
+            open(&sealed_join(&host, None), true, Some(&keys)),
+            Err((
+                ErrorKind::PasswordRequired,
+                "비밀번호가 있는 방이에요.",
+                false
+            ))
+        );
+        // a wrong one: counted
+        assert_eq!(
+            open(&sealed_join(&host, Some(&wrong.now)), true, Some(&keys)),
+            Err((ErrorKind::WrongPassword, "비밀번호가 맞지 않아요.", true))
+        );
+        // the right one, the way the versions up to 0.8 stretch it: sent to update, not counted
+        assert_eq!(
+            open(&sealed_join(&host, Some(&keys.before)), true, Some(&keys)),
+            Err((
+                ErrorKind::BadRequest,
+                "앱을 최신 버전으로 업데이트해 주세요.",
+                false
+            ))
+        );
+        // a wrong one stretched that way is a wrong one
+        assert_eq!(
+            open(&sealed_join(&host, Some(&wrong.before)), true, Some(&keys)),
+            Err((ErrorKind::WrongPassword, "비밀번호가 맞지 않아요.", true))
+        );
+        // the host's keys are not made yet
+        assert_eq!(
+            open(&sealed_join(&host, Some(&keys.now)), true, None),
+            Err((
+                ErrorKind::Timeout,
+                "방장이 아직 준비 중이에요. 다시 시도해 주세요.",
+                false
+            ))
+        );
+        // a password given to a room that has none: the request does not open
+        assert_eq!(
+            open(&sealed_join(&host, Some(&keys.now)), false, None),
+            Err((ErrorKind::BadRequest, "잘못된 요청이에요.", false))
+        );
+        // sealed to another host, or no hex at all
+        let other = JoinKey::generate();
+        assert_eq!(
+            open(&sealed_join(&other, None), false, None),
+            Err((ErrorKind::BadRequest, "잘못된 요청이에요.", false))
+        );
+        let mut junk = sealed_join(&host, None);
+        junk.sealed = "not hex".into();
+        assert_eq!(
+            open(&junk, false, None),
+            Err((ErrorKind::BadRequest, "잘못된 요청이에요.", false))
+        );
     }
 
     #[test]

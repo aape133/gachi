@@ -13,7 +13,7 @@ use gachi_proto::audio::MAX_FRAMES;
 use gachi_proto::PeerId;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -145,12 +145,10 @@ pub enum EngineError {
     NoDevice(&'static str),
     #[error("unsupported device config: {0}")]
     Unsupported(String),
-    #[error("device config: {0}")]
-    Config(#[from] cpal::DefaultStreamConfigError),
-    #[error("could not open stream: {0}")]
-    Build(#[from] cpal::BuildStreamError),
-    #[error("could not start stream: {0}")]
-    Play(#[from] cpal::PlayStreamError),
+    /// the driver said no: reading its format, opening a stream or starting it (see
+    /// [`EngineError::format_not_readable`])
+    #[error("audio device: {0}")]
+    Device(#[from] cpal::Error),
     #[error("audio thread failed: {0}")]
     Thread(String),
     /// an engine of this program has the ASIO driver open (see `host_thread::Kept::busy`)
@@ -318,7 +316,7 @@ pub struct Engine {
     pub input_cb: Arc<CallbackStats>,
     pub output_cb: Arc<CallbackStats>,
     /// a stream reported an error (device unplugged, driver reset…)
-    failed: Arc<AtomicBool>,
+    failed: Arc<AtomicU8>,
     started: Instant,
     origin: Instant,
     recorder: Option<Recorder>,
@@ -349,7 +347,7 @@ impl Engine {
         let metronome = Arc::new(MetronomeParams::default());
         let input_cb = Arc::new(CallbackStats::default());
         let output_cb = Arc::new(CallbackStats::default());
-        let failed = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicU8::new(RUNNING));
         let origin = Instant::now();
         // the feedback check: two taps the audio threads fill, read by a thread of its own
         let feedback = Arc::new(AtomicBool::new(false));
@@ -581,7 +579,7 @@ impl Engine {
     /// The device stopped working: a stream error, or (after a 2 s start) the callbacks
     /// stopped coming. `last` is the caller's memory of the callback counts.
     pub fn is_broken(&self, last: &mut (u32, u32)) -> bool {
-        if self.failed.load(Relaxed) {
+        if self.failed.load(Relaxed) == FAILED {
             return true;
         }
         if self.is_daw() {
@@ -671,6 +669,10 @@ impl Engine {
         // whatever was changed there is picked up once it is
         if crate::device::panel_open() {
             return DriverCheck::Same;
+        }
+        // the driver asked for its streams to be started anew (see `err_handler`)
+        if self.failed.load(Relaxed) == RESTART {
+            return DriverCheck::Changed;
         }
         let Ok(now) = crate::device::asio_driver_now() else {
             return DriverCheck::NoAnswer;
@@ -762,6 +764,18 @@ pub enum DriverCheck {
     NoAnswer,
 }
 
+impl EngineError {
+    /// The driver hands out samples in a format we cannot read: closing other programs
+    /// would not help.
+    pub fn format_not_readable(&self) -> bool {
+        match self {
+            Self::Unsupported(_) => true,
+            Self::Device(e) => e.kind() == cpal::ErrorKind::UnsupportedConfig,
+            _ => false,
+        }
+    }
+}
+
 impl Drop for Engine {
     fn drop(&mut self) {
         self.fb_stop.store(true, Relaxed);
@@ -827,7 +841,7 @@ struct Shared {
     metronome: Arc<MetronomeParams>,
     input_cb: Arc<CallbackStats>,
     output_cb: Arc<CallbackStats>,
-    failed: Arc<AtomicBool>,
+    failed: Arc<AtomicU8>,
     origin: Instant,
     /// 12 kHz mono taps for the feedback check: what we send, and the others' mix we play
     fb_sent: rtrb::Producer<f32>,
@@ -859,11 +873,12 @@ fn open_streams(
         .ok_or(EngineError::NoDevice("input"))?;
     let out_dev = find_device(&host, cfg.output_device.as_deref(), false)
         .ok_or(EngineError::NoDevice("output"))?;
-    // ASIO: one driver serves both directions, and cpal keeps the driver's stream state per
-    // `Device` value. Opening the output on a second `Device` for the same driver rebuilds
-    // the driver buffers without the inputs: the input then delivers only zeros. Use the
-    // same `Device` for both.
-    let out_dev = if in_dev.name().ok() == out_dev.name().ok() {
+    // ASIO: one driver serves both directions, and cpal kept the driver's stream state per
+    // `Device` value. Opening the output on a second `Device` for the same driver rebuilt
+    // the driver buffers without the inputs: the input then delivered only zeros. Use the
+    // same `Device` for both. (cpal 0.18.2 says it has fixed this; one `Device` is right
+    // either way.)
+    let out_dev = if crate::device::name_of(&in_dev) == crate::device::name_of(&out_dev) {
         in_dev.clone()
     } else {
         out_dev
@@ -876,8 +891,8 @@ fn open_streams(
         // both directions at one rate, and the app offers only ASIO or the DAW plugin)
         return Err(EngineError::Unsupported(gachi_lang::tr!(
             "audio.input_device_runs",
-            input = in_cfg.sample_rate.0,
-            output = out_cfg.sample_rate.0
+            input = in_cfg.sample_rate,
+            output = out_cfg.sample_rate
         )));
     }
 
@@ -906,7 +921,7 @@ fn open_streams(
             fb_played,
         },
         (
-            out_cfg.sample_rate.0,
+            out_cfg.sample_rate,
             in_cfg.channels as usize,
             out_cfg.channels as usize,
             out_buffer,
@@ -920,13 +935,13 @@ fn open_streams(
     out_stream.play()?;
 
     let info = StreamInfo {
-        sample_rate: in_cfg.sample_rate.0,
+        sample_rate: in_cfg.sample_rate,
         buffer_size: match in_cfg.buffer_size {
             cpal::BufferSize::Fixed(n) => Some(n),
             cpal::BufferSize::Default => None,
         },
-        input_device: in_dev.name().unwrap_or_default(),
-        output_device: out_dev.name().unwrap_or_default(),
+        input_device: crate::device::name_of(&in_dev).unwrap_or_default(),
+        output_device: crate::device::name_of(&out_dev).unwrap_or_default(),
         input_channels: in_cfg.channels,
         // (on the ASIO thread with the streams running: what the driver says now)
         driver_latency: crate::device::asio_latencies(),
@@ -1028,11 +1043,32 @@ fn processors(
     (input, output)
 }
 
-/// Logs a stream error and marks the engine as failed (the session reopens the device).
-fn err_handler(failed: Arc<AtomicBool>) -> impl FnMut(cpal::StreamError) + Send + 'static {
-    move |e| {
-        tracing::error!("audio stream error: {e}");
-        failed.store(true, Relaxed);
+/// How the streams are (`Engine::failed`): running; broken (a stream error, a panic in a
+/// callback: the session reopens the device); or asked by the driver to be started anew.
+const RUNNING: u8 = 0;
+const FAILED: u8 = 1;
+const RESTART: u8 = 2;
+
+/// What cpal tells of a running stream (more since 0.18 than a stream that broke):
+/// - a callback the driver says came too late, a priority not given: lived through;
+/// - the driver wants its streams started anew (it sends a reset or resync request, or runs
+///   another sample rate: the user changed something in its panel): not a failure. It is
+///   followed the way a changed setting is (`Engine::driver_check`: once the panel is
+///   closed, and not again and again for a driver that keeps asking);
+/// - anything else: the stream is broken.
+fn err_handler(failed: Arc<AtomicU8>) -> impl FnMut(cpal::Error) + Send + 'static {
+    move |e| match e.kind() {
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied => {
+            tracing::debug!("audio stream: {e}");
+        }
+        cpal::ErrorKind::StreamInvalidated => {
+            tracing::info!("audio stream: the driver asks to be started anew ({e})");
+            let _ = failed.compare_exchange(RUNNING, RESTART, Relaxed, Relaxed);
+        }
+        _ => {
+            tracing::error!("audio stream error: {e}");
+            failed.store(FAILED, Relaxed);
+        }
     }
 }
 
@@ -1041,13 +1077,13 @@ fn build_input(
     cfg: &cpal::StreamConfig,
     fmt: cpal::SampleFormat,
     p: InputProcessor,
-    failed: Arc<AtomicBool>,
+    failed: Arc<AtomicU8>,
 ) -> Result<cpal::Stream, EngineError> {
     fn typed<T>(
         dev: &cpal::Device,
         cfg: &cpal::StreamConfig,
         mut p: InputProcessor,
-        failed: Arc<AtomicBool>,
+        failed: Arc<AtomicU8>,
     ) -> Result<cpal::Stream, EngineError>
     where
         T: SizedSample,
@@ -1055,7 +1091,7 @@ fn build_input(
     {
         let (broke, mut dead) = (failed.clone(), false);
         Ok(dev.build_input_stream(
-            cfg,
+            *cfg,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 if dead {
                     return;
@@ -1078,7 +1114,7 @@ fn build_input(
                 });
                 if std::panic::catch_unwind(run).is_err() {
                     dead = true;
-                    broke.store(true, Relaxed);
+                    broke.store(FAILED, Relaxed);
                 }
             },
             err_handler(failed),
@@ -1089,6 +1125,9 @@ fn build_input(
         cpal::SampleFormat::F32 => typed::<f32>(dev, cfg, p, failed),
         cpal::SampleFormat::I32 => typed::<i32>(dev, cfg, p, failed),
         cpal::SampleFormat::I16 => typed::<i16>(dev, cfg, p, failed),
+        // (3-byte 24 bit and 64 bit float: drivers cpal reads since 0.16 and 0.18)
+        cpal::SampleFormat::I24 => typed::<cpal::I24>(dev, cfg, p, failed),
+        cpal::SampleFormat::F64 => typed::<f64>(dev, cfg, p, failed),
         other => Err(EngineError::Unsupported(format!(
             "input sample format {other:?}"
         ))),
@@ -1100,20 +1139,20 @@ fn build_output(
     cfg: &cpal::StreamConfig,
     fmt: cpal::SampleFormat,
     p: OutputProcessor,
-    failed: Arc<AtomicBool>,
+    failed: Arc<AtomicU8>,
 ) -> Result<cpal::Stream, EngineError> {
     fn typed<T>(
         dev: &cpal::Device,
         cfg: &cpal::StreamConfig,
         mut p: OutputProcessor,
-        failed: Arc<AtomicBool>,
+        failed: Arc<AtomicU8>,
     ) -> Result<cpal::Stream, EngineError>
     where
         T: SizedSample + FromSample<f32>,
     {
         let (broke, mut dead) = (failed.clone(), false);
         Ok(dev.build_output_stream(
-            cfg,
+            *cfg,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                 if dead {
                     data.fill(T::EQUILIBRIUM);
@@ -1137,7 +1176,7 @@ fn build_output(
                 });
                 if std::panic::catch_unwind(run).is_err() {
                     dead = true;
-                    broke.store(true, Relaxed);
+                    broke.store(FAILED, Relaxed);
                     data.fill(T::EQUILIBRIUM);
                 }
             },
@@ -1149,6 +1188,8 @@ fn build_output(
         cpal::SampleFormat::F32 => typed::<f32>(dev, cfg, p, failed),
         cpal::SampleFormat::I32 => typed::<i32>(dev, cfg, p, failed),
         cpal::SampleFormat::I16 => typed::<i16>(dev, cfg, p, failed),
+        cpal::SampleFormat::I24 => typed::<cpal::I24>(dev, cfg, p, failed),
+        cpal::SampleFormat::F64 => typed::<f64>(dev, cfg, p, failed),
         other => Err(EngineError::Unsupported(format!(
             "output sample format {other:?}"
         ))),
@@ -1306,7 +1347,9 @@ fn run_bridge(
     mut held: rtrb::Consumer<Frame>,
     mut sink: Box<dyn PacketSink>,
 ) {
-    if !gachi_bridge::pro_audio() {
+    // (until this thread ends: see `gachi_bridge::ProAudio`)
+    let priority = gachi_bridge::ProAudio::join();
+    if !priority.joined() {
         tracing::info!("MMCSS unavailable for the bridge thread");
     }
     let mut up = vec![0f32; CHUNK * 2];
@@ -2039,7 +2082,7 @@ mod monitor_tests {
             metronome: Arc::new(MetronomeParams::default()),
             input_cb: Arc::new(CallbackStats::default()),
             output_cb: Arc::new(CallbackStats::default()),
-            failed: Arc::new(AtomicBool::new(false)),
+            failed: Arc::new(AtomicU8::new(RUNNING)),
             origin: Instant::now(),
             fb_sent: rtrb::RingBuffer::new(4096).0,
             fb_played: rtrb::RingBuffer::new(4096).0,

@@ -71,7 +71,7 @@ fn main() {
         s.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into()).unwrap();
         let to = SocketAddrV4::new(gw, port);
         let note = match port {
-            50002 => match s.set_tos(46 << 2) {
+            50002 => match s.set_tos_v4(46 << 2) {
                 Ok(()) => "set".to_string(),
                 Err(e) => format!("refused: {e}"),
             },
@@ -121,7 +121,7 @@ fn main() {
         s.set_only_v6(false).unwrap();
         s.bind(&SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0)).into())
             .unwrap();
-        let tos = s.set_tos(46 << 2);
+        let tos = s.set_tos_v4(46 << 2);
         // IPv6's own field (IPV6_TCLASS = 39 at IPPROTO_IPV6 = 41), for IPv6 peers
         let tclass: i32 = 46 << 2;
         let r = unsafe {

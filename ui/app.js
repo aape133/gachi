@@ -30,7 +30,7 @@
    *  (2.5 % of the length a dB down to -12) and the bottom close-set. LAW: dB → the place
    *  along the length (0..1), straight between its points. A fader's slider holds the place
    *  (0..FADER_UNITS), so its cap goes with the pointer; `faderDb` reads the dB off it. */
-  const FADER_MIN = -60, FADER_MAX = 6, FADER_UNITS = 1000, FADER_STEP = 5;
+  const FADER_MIN = -60, FADER_UNITS = 1000, FADER_STEP = 5;
   const LAW = [[-60, 0], [-48, 0.08], [-36, 0.2], [-24, 0.35], [-12, 0.55], [0, 0.85], [6, 1]];
   const along = (x, from, to) => {
     if (x <= LAW[0][from]) return LAW[0][to];
@@ -1650,24 +1650,6 @@
       const extra = new Option(tr('input.input_n_not', { n: s.inputChannel }), s.inputChannel);
       sel.add(extra); sel.value = s.inputChannel;
     }
-  }
-  /**
-   * Meters grouped the way the driver names its channels: "Analogue 1", "Analogue 2",
-   * "Loopback 1"… → [Analogue: 1 2] [Loopback: 1 …]. Works for any interface; a driver
-   * without names gives one group numbered 1…n.
-   */
-  function channelGroups(names, n) {
-    const groups = [];
-    for (let c = 1; c <= n; c++) {
-      const name = names[c - 1] || '';
-      const m = name.match(/^(.*?)[\s_-]*(\d+\s*[LR]?|[LR])$/i);
-      const base = (m ? m[1] : name).trim();
-      const label = m ? m[2].replace(/\s+/g, '') : String(c);
-      const last = groups[groups.length - 1];
-      if (last && last.name === base) last.chans.push([c, label]);
-      else groups.push({ name: base, chans: [[c, label]] });
-    }
-    return groups;
   }
   function usedChannels(v) {
     return new Set(v.split(/[+-]/).map((x) => +x).filter((x) => x > 0));

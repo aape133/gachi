@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "deploy": "node scripts/stamp.mjs --check && wrangler deploy",
+    "deploy": "node scripts/stamp.mjs --check && npm run typecheck && wrangler deploy",
     "test": "node --test test/",
-    "stamp": "node scripts/stamp.mjs"
+    "stamp": "node scripts/stamp.mjs",
+    "typecheck": "wrangler types && tsc --noEmit"
   },
   "devDependencies": {
+    "typescript": "^7.0.2",
     "wrangler": "^4.164.0"
   }
 }

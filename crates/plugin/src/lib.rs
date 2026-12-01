@@ -711,6 +711,8 @@ impl IAudioProcessorTrait for Processor {
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
         // a panic must not unwind into the host (it would take the DAW down with it): the
         // block is then left as the host gave it
+        // SAFETY: `data` is the host's for this call, as `process` was given it;
+        // `process_block` checks every pointer in it before it reads through one.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
             self.process_block(data)
         }))

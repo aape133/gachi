@@ -92,4 +92,3 @@ pub(crate) mod alloc_guard {
 #[cfg(test)]
 #[global_allocator]
 static ALLOC: alloc_guard::Counting = alloc_guard::Counting;
-pub use cpal::DefaultStreamConfigError as ConfigError;

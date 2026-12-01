@@ -108,7 +108,7 @@ fn list_on_this_thread() -> Vec<DeviceInfo> {
     };
     if let Ok(devs) = host.input_devices() {
         for d in devs {
-            if let Ok(n) = d.name() {
+            if let Some(n) = name_of(&d) {
                 let inputs = input_channels(&d);
                 // cpal has just loaded this device's driver: ask it for the channel names
                 add(n, true, inputs, asio_input_names(inputs));
@@ -116,7 +116,7 @@ fn list_on_this_thread() -> Vec<DeviceInfo> {
         }
     }
     if let Ok(devs) = host.output_devices() {
-        devs.filter_map(|d| d.name().ok())
+        devs.filter_map(|d| name_of(&d))
             .for_each(|n| add(n, false, 0, Vec::new()));
     }
     out
@@ -141,20 +141,35 @@ pub fn default_input_channels(choice: HostChoice) -> u16 {
 /// cpal touched the device, so that driver is the loaded one).
 #[cfg(all(windows, feature = "asio"))]
 fn asio_input_names(n: u16) -> Vec<String> {
-    use asio_sys::bindings::asio_import as ai;
+    /// `ASIOChannelInfo` (asio.h; every field a `long` but the name)
+    #[repr(C)]
+    struct ChannelInfo {
+        channel: i32,
+        is_input: i32,
+        is_active: i32,
+        channel_group: i32,
+        sample_type: i32,
+        name: [std::os::raw::c_char; 32],
+    }
+    unsafe extern "C" {
+        // asio.cpp (ASIO SDK, compiled into asio-sys, whose own bindings of it are private)
+        #[link_name = "\u{1}?ASIOGetChannelInfo@@YAJPEAUASIOChannelInfo@@@Z"]
+        fn ASIOGetChannelInfo(info: *mut ChannelInfo) -> i32;
+    }
     let mut names = Vec::with_capacity(n as usize);
     for ch in 0..n as i32 {
-        let mut info = ai::ASIOChannelInfo {
+        let mut info = ChannelInfo {
             channel: ch,
-            isInput: 1,
-            isActive: 0,
-            channelGroup: 0,
-            type_: 0,
+            is_input: 1,
+            is_active: 0,
+            channel_group: 0,
+            sample_type: 0,
             name: [0; 32],
         };
         // SAFETY: plain C call on the thread that owns the loaded driver; `info` is a valid,
-        // initialized struct it fills in (the name is NUL-terminated within its 32 bytes).
-        let ok = unsafe { ai::ASIOGetChannelInfo(&mut info) } == 0;
+        // initialized struct of the SDK's layout that it fills in (the name is
+        // NUL-terminated within its 32 bytes).
+        let ok = unsafe { ASIOGetChannelInfo(&mut info) } == 0;
         if !ok {
             return Vec::new();
         }
@@ -259,15 +274,21 @@ pub(crate) struct DriverNow {
 #[cfg(all(windows, feature = "asio"))]
 /// `Err` when the driver does not answer within a second (it hangs).
 pub(crate) fn asio_driver_now() -> Result<Option<DriverNow>, ()> {
-    use asio_sys::bindings::asio_import as ai;
+    unsafe extern "C" {
+        // asio.cpp (ASIO SDK, compiled into asio-sys, whose own bindings of it are private)
+        #[link_name = "\u{1}?ASIOGetSampleRate@@YAJPEAN@Z"]
+        fn ASIOGetSampleRate(rate: *mut f64) -> i32;
+        #[link_name = "\u{1}?ASIOGetBufferSize@@YAJPEAJ000@Z"]
+        fn ASIOGetBufferSize(min: *mut i32, max: *mut i32, pref: *mut i32, gran: *mut i32) -> i32;
+    }
     crate::host_thread::run(std::time::Duration::from_secs(1), |_| {
         let mut rate = 0f64;
-        let (mut min, mut max, mut pref, mut gran) = (0, 0, 0, 0);
+        let (mut min, mut max, mut pref, mut gran) = (0i32, 0i32, 0i32, 0i32);
         // SAFETY: plain queries to the loaded driver, on the thread that owns it; all
         // pointers are to locals that outlive the calls.
         let ok = unsafe {
-            ai::get_sample_rate(&mut rate) == 0
-                && ai::ASIOGetBufferSize(&mut min, &mut max, &mut pref, &mut gran) == 0
+            ASIOGetSampleRate(&mut rate) == 0
+                && ASIOGetBufferSize(&mut min, &mut max, &mut pref, &mut gran) == 0
         };
         // the latency can change without the buffer (a "safe mode" in the panel), and some
         // drivers report more right after starting than once settled: read it every time
@@ -283,6 +304,12 @@ pub(crate) fn asio_driver_now() -> Result<Option<DriverNow>, ()> {
 #[cfg(not(all(windows, feature = "asio")))]
 pub(crate) fn asio_driver_now() -> Result<Option<DriverNow>, ()> {
     Ok(None)
+}
+
+/// A device's name: for ASIO the driver's, which is what the settings keep and what cpal
+/// called `name()` up to 0.17.
+pub(crate) fn name_of(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|x| x.name().to_string())
 }
 
 fn input_channels(d: &cpal::Device) -> u16 {
@@ -306,7 +333,7 @@ pub(crate) fn find_device(
             host.output_devices()
         }
         .ok()
-        .and_then(|mut it| it.find(|d| d.name().map(|n| n == name).unwrap_or(false)));
+        .and_then(|mut it| it.find(|d| name_of(d).as_deref() == Some(name)));
         if found.is_some() {
             return found;
         }

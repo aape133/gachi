@@ -324,7 +324,8 @@ impl Net {
         let thread = thread::Builder::new()
             .name("gachi-net-recv".into())
             .spawn(move || {
-                prio::pro_audio();
+                // (until the thread ends: see `prio::ProAudio`)
+                let _priority = prio::ProAudio::join();
                 worker.run()
             })?;
 

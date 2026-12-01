@@ -480,15 +480,18 @@ export class Jam extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (typeof raw !== "string" || raw.length > 32_768) return this.fail(ws, "bad_request", "잘못된 요청이에요.");
-    let msg: any;
+    // (what a connection sends is not known to be anything: each field is looked at
+    // before it is used)
+    let parsed: unknown;
     try {
-      msg = JSON.parse(raw);
+      parsed = JSON.parse(raw);
     } catch {
       return this.fail(ws, "bad_request", "잘못된 요청이에요.");
     }
     // (valid JSON that is no message: `null`, a number, a list. Reading `.t` of `null`
     // threw, and the handler ended in an exception instead of an answer)
-    if (msg === null || typeof msg !== "object" || Array.isArray(msg)) return this.fail(ws, "bad_request", "잘못된 요청이에요.");
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return this.fail(ws, "bad_request", "잘못된 요청이에요.");
+    const msg = parsed as Record<string, unknown>;
     const att = ws.deserializeAttachment() as Attachment;
     if (att.done) return;
     if (att.role === "host") {
@@ -509,10 +512,10 @@ export class Jam extends DurableObject<Env> {
     return this.onJoin(ws, att, msg);
   }
 
-  private async onHost(ws: WebSocket, att: Attachment, msg: any) {
-    if (msg?.t !== "host_open" && !att.open) {
+  private async onHost(ws: WebSocket, att: Attachment, msg: Record<string, unknown>) {
+    if (msg.t !== "host_open" && !att.open) {
       // (nothing to do for a host that has not opened; and nothing read for it)
-      if (["capacity", "lobby", "admit", "close", "rekey"].includes(msg?.t)) return;
+      if (typeof msg.t === "string" && ["capacity", "lobby", "admit", "close", "rekey"].includes(msg.t)) return;
       return this.fail(ws, "bad_request", "잘못된 요청이에요.");
     }
     const room = await this.ctx.storage.get<Stored>("room");
@@ -590,7 +593,8 @@ export class Jam extends DurableObject<Env> {
           if (Number(shard) < SHARDS && key) await this.env.LIMITER.get(this.env.LIMITER.idFromName(`attempts-${shard}`)).wrong(key, ja.code);
         }
         if (msg.result === "accept") {
-          this.send(joiner, { t: "welcome", sealed: String(msg.welcome?.sealed ?? "") });
+          const welcome = msg.welcome as { sealed?: unknown } | null | undefined;
+          this.send(joiner, { t: "welcome", sealed: String(welcome?.sealed ?? "") });
           this.finish(joiner, 1000, "welcome");
         } else {
           this.fail(joiner, reason(String(msg.kind ?? "bad_request")), String(msg.message ?? "들어갈 수 없어요.").slice(0, 200));
@@ -619,7 +623,7 @@ export class Jam extends DurableObject<Env> {
     }
   }
 
-  private async onJoin(ws: WebSocket, att: Attachment, msg: any) {
+  private async onJoin(ws: WebSocket, att: Attachment, msg: Record<string, unknown>) {
     if (msg.t !== "join" || att.req !== undefined) return this.fail(ws, "bad_request", "잘못된 요청이에요.");
     const room = await this.room();
     const refusal = this.joinRefusal(room);
@@ -717,14 +721,15 @@ export class Jam extends DurableObject<Env> {
   }
 }
 
-function cleanEntry(raw: any): LobbyEntry | null {
+function cleanEntry(raw: unknown): LobbyEntry | null {
   if (!raw || typeof raw !== "object") return null;
+  const entry = raw as Record<string, unknown>;
   const text = (v: unknown, n: number) => (typeof v === "string" ? [...v.trim()].slice(0, n).join("") : "");
   // (a room that cannot say which router it is behind is not listed: its tag alone is
   // shared by about a thousand addresses)
-  const gw = cleanGw(raw.gw);
+  const gw = cleanGw(entry.gw);
   if (!gw) return null;
-  return { name: text(raw.name, 40), host: text(raw.host, 12), lan: cleanLan(raw.lan), gw, locked: !!raw.locked };
+  return { name: text(entry.name, 40), host: text(entry.host, 12), lan: cleanLan(entry.lan), gw, locked: !!entry.locked };
 }
 
 interface Listed extends LobbyEntry {

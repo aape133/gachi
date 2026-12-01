@@ -82,7 +82,7 @@ fn send(to: std::net::IpAddr, secs: u64, flows: usize) {
         if want != phase {
             phase = want;
             for s in &socks {
-                let _ = s.set_tos(if phase == 0 { 46 << 2 } else { 0 });
+                let _ = s.set_tos_v4(if phase == 0 { 46 << 2 } else { 0 });
             }
             if flows == 1 {
                 println!(

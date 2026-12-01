@@ -21,7 +21,9 @@ fn main() {
                     "  in  {:>2} ch (max {:>2})  {}",
                     ch,
                     max,
-                    d.name().unwrap_or_default()
+                    d.description()
+                        .map(|x| x.name().to_string())
+                        .unwrap_or_default()
                 );
             }
         }
@@ -31,7 +33,9 @@ fn main() {
                 println!(
                     "  out {:>2} ch             {}",
                     ch,
-                    d.name().unwrap_or_default()
+                    d.description()
+                        .map(|x| x.name().to_string())
+                        .unwrap_or_default()
                 );
             }
         }

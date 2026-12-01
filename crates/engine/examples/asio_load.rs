@@ -37,10 +37,19 @@ fn main() {
     let info = engine.info.clone();
     let (inb, outb) = engine.real_buffers();
     {
-        use asio_sys::bindings::asio_import as ai;
-        let (mut min, mut max, mut pref, mut gran) = (0, 0, 0, 0);
+        unsafe extern "C" {
+            // asio.cpp (ASIO SDK, compiled into asio-sys)
+            #[link_name = "\u{1}?ASIOGetBufferSize@@YAJPEAJ000@Z"]
+            fn ASIOGetBufferSize(
+                min: *mut i32,
+                max: *mut i32,
+                pref: *mut i32,
+                gran: *mut i32,
+            ) -> i32;
+        }
+        let (mut min, mut max, mut pref, mut gran) = (0i32, 0i32, 0i32, 0i32);
         // SAFETY: a plain query to the driver cpal loaded; out-pointers to locals
-        let ok = unsafe { ai::ASIOGetBufferSize(&mut min, &mut max, &mut pref, &mut gran) } == 0;
+        let ok = unsafe { ASIOGetBufferSize(&mut min, &mut max, &mut pref, &mut gran) } == 0;
         let (li, lo) = engine.device_latency();
         println!(
             "driver buffer sizes: {}  reported latency in {li} / out {lo} frames",

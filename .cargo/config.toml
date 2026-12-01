@@ -7,5 +7,7 @@ LIBCLANG_PATH = { value = "C:/Program Files/Microsoft Visual Studio/18/Community
 # which for our 150-800-byte packets makes it 2.5-3x slower than its plain path (measured:
 # `cargo run -p gachi-net --release --example send_cost -- 1 --crypto`). Only the ChaCha20
 # cipher uses it (peers without AES in hardware); AES-256-GCM is not affected.
+# (The setting's name is poly1305's own: `poly1305_force_soft` up to 0.8, this since 0.9.
+# With the wrong name nothing says so and ChaCha20 is 3x slower: measure after an update.)
 [build]
-rustflags = ["--cfg", "poly1305_force_soft"]
+rustflags = ["--cfg", "poly1305_backend=\"soft\""]

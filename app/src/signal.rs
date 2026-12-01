@@ -173,7 +173,7 @@ async fn connect_once(
                 msg = out_rx.recv() => {
                     let Some(msg) = msg else { break };
                     let text = serde_json::to_string(&msg).expect("ToWorker serializes");
-                    if sink.send(Message::Text(text)).await.is_err() {
+                    if sink.send(Message::Text(text.into())).await.is_err() {
                         return;
                     }
                 }

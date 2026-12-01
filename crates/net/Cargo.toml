@@ -12,21 +12,26 @@ arc-swap.workspace = true
 rand.workspace = true
 rtrb.workspace = true
 tracing.workspace = true
-chacha20poly1305 = "0.10"
-aes-gcm = "0.10"
-hkdf = "0.12"
-hmac = "0.12"
-sha2 = "0.10"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
-socket2 = { version = "0.5", features = ["all"] }
-igd-next = "0.16"
-netdev = "0.47.0"
+chacha20poly1305 = "0.11"
+aes-gcm = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+# (getrandom: a key from the system's own randomness, `StaticSecret::random`)
+x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
+socket2 = { version = "0.6", features = ["all"] }
+igd-next = "0.18"
+netdev = "0.48"
 
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_Foundation", "Win32_NetworkManagement_WiFi", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Threading", "Win32_Foundation", "Win32_NetworkManagement_WiFi", "Win32_Networking_WinSock"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # examples/wifi_stall: ping over Wi-Fi, and the Wi-Fi settings it compares;
 # examples/dscp_probe: packets marked the ways Windows offers
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_WiFi", "Win32_System_IO", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_WiFi", "Win32_System_IO", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock"] }
+
+[dev-dependencies]
+# (the tests read the room's and the server's messages as the app does)
+serde_json.workspace = true

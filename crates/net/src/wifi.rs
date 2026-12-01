@@ -20,6 +20,7 @@ pub struct QuietWifi {
 
 // SAFETY: a WLAN client handle may be used and closed from any thread.
 unsafe impl Send for QuietWifi {}
+// SAFETY: as above; nothing of it is changed through a shared reference.
 unsafe impl Sync for QuietWifi {}
 
 impl QuietWifi {

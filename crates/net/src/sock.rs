@@ -135,7 +135,7 @@ fn tune(s: &Socket, v6: bool) {
     const DSCP_EF: u32 = 46 << 2;
     let _ = s.set_recv_buffer_size(BUF);
     let _ = s.set_send_buffer_size(BUF);
-    let _ = s.set_tos(DSCP_EF); // IPv4 (and IPv4-mapped traffic on most systems)
+    let _ = s.set_tos_v4(DSCP_EF); // IPv4 (and IPv4-mapped traffic on most systems)
     if v6 {
         #[cfg(not(windows))]
         let _ = s.set_tclass_v6(DSCP_EF);

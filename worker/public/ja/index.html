@@ -39,7 +39,7 @@
   })();
 </script>
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=5d25a3c9a9">
+<link rel="stylesheet" href="/style.css?v=f50cffd323">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -75,9 +75,6 @@
       gachi
     </a>
     <nav class="nav">
-      <a href="#features">機能</a>
-      <a href="#start">はじめかた</a>
-      <a href="#faq">よくある質問</a>
       <a href="https://github.com/aape133/gachi">GitHub</a>
       <button class="icon-btn theme-btn" type="button" data-act="theme" title="ライト/ダークモード" aria-label="ライト/ダークモード"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg></button>
       <details class="lang">
@@ -95,185 +92,48 @@
 <main>
   <section class="hero">
     <div class="wrap">
-      <div class="hero-top">
-        <div class="hero-copy">
-          <p class="eyebrow"><span class="led"></span>P2Pセッションアプリ · Windows</p>
-          <h1>離れていても、<br><span class="dim">一緒にセッション</span></h1>
-          <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。音はサーバーを通らず、お互いに直接届きます。アプリ、プラグイン、接続サーバーまで、<b>すべてのソースを公開した無料のオープンソース</b>です。</p>
-          <div class="cta">
-            <a class="btn primary" id="dl" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-              Windows版をダウンロード
-            </a>
-            <a class="btn" id="vst" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V14M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
-              VST3プラグインをダウンロード
-            </a>
-          </div>
-          <p class="meta"><span class="num" data-ver>最新バージョン</span> · Windows 10 / 11（64ビット） · ASIOオーディオインターフェイス</p>
-        </div>
-        <ul class="stats">
-          <li class="card"><span class="k">1ルームに</span><span class="v">16<small>人まで</small></span></li>
-          <li class="card"><span class="k">オーディオ</span><span class="v">24<small>bit 無圧縮</small></span></li>
-          <li class="card"><span class="k">接続</span><span class="v">P2P</span></li>
-          <li class="card"><span class="k">暗号化</span><span class="v">E2E</span></li>
-        </ul>
+      <h1>離れていても、<br>一緒にセッション</h1>
+      <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。音はサーバーを通らず、お互いに直接届きます。</p>
+      <div class="cta">
+        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+          Windows版をダウンロード
+        </a>
+        <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3プラグインをダウンロード</a>
       </div>
-      <figure class="window" style="margin-inline:0;margin-bottom:0">
-        <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=39e0679398" srcset="/img/mixer-ja-dark-1280.webp?v=39e0679398 1280w, /img/mixer-ja-dark.webp?v=adc29eb3c7 2560w" sizes="(max-width: 1180px) calc(100vw - 48px), 1132px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人分のトラックに、名前、遅延、レベルメーター、ボリュームフェーダーが表示されています" decoding="async">
-        <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=c45545fee5" srcset="/img/mixer-ja-light-1280.webp?v=c45545fee5 1280w, /img/mixer-ja-light.webp?v=06758c6773 2560w" sizes="(max-width: 1180px) calc(100vw - 48px), 1132px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人分のトラックに、名前、遅延、レベルメーター、ボリュームフェーダーが表示されています" loading="lazy" decoding="async">
-      </figure>
-      <p class="window-cap"><span>ミキサー表示 · 8人のルーム</span><span>画面の名前とコードは例です</span></p>
-    </div>
-  </section>
-
-  <section class="band views" id="views">
-    <div class="wrap views-in">
-      <div class="views-copy">
-        <div class="sec-head">
-          <p class="eyebrow">Two views</p>
-          <h2>広いウィンドウはミキサー、<br>狭いウィンドウはトラック</h2>
-          <p>最初の表示はウィンドウの形に合わせて選び、その後は最後に使った表示を覚えています。</p>
-        </div>
-        <div class="seg" role="group" aria-label="表示">
-          <button type="button" data-view="mixer" aria-pressed="false">ミキサー</button>
-          <button type="button" data-view="tracks" aria-pressed="true">トラック</button>
-        </div>
-        <ul class="points">
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>入った順にトラックの色。</b>名前の欄をドラッグして並べ替え、クリックで色を変えられます。変更は自分の画面だけです。</span></li>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>トラックごとの遅延。</b>クリックすると、相手の機器、ネットワーク、バッファ、自分の機器に分けて表示します。</span></li>
-          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>録音中のトラックは赤く。</b>誰が録音されているか、ひと目でわかります。</span></li>
-        </ul>
-      </div>
-      <figure class="window" data-view="tracks" style="margin-inline:0;margin-bottom:0">
-        <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=7371998cfa" width="1240" height="1560" alt="トラック表示：6人が1行ずつ、名前の欄、メーター、ボリューム、パンのノブが表示されています" loading="lazy" decoding="async">
-        <img class="v-tracks shot-light" src="/img/tracks-ja-light.webp?v=24133db50d" width="1240" height="1560" alt="トラック表示：6人が1行ずつ、名前の欄、メーター、ボリューム、パンのノブが表示されています" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=adc29eb3c7" width="2560" height="1600" alt="ミキサー表示：メンバーごとの縦のチャンネルストリップ" loading="lazy" decoding="async">
-        <img class="v-mixer shot-light" src="/img/mixer-ja-light.webp?v=06758c6773" width="2560" height="1600" alt="ミキサー表示：メンバーごとの縦のチャンネルストリップ" loading="lazy" decoding="async">
+      <p class="meta"><span class="num" data-ver>最新バージョン</span> · 無料のオープンソース · Windows 10 / 11（64ビット）</p>
+      <figure class="shot">
+        <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=39e0679398" srcset="/img/mixer-ja-dark-1280.webp?v=39e0679398 1280w, /img/mixer-ja-dark.webp?v=adc29eb3c7 2560w" sizes="(max-width: 1040px) calc(100vw - 48px), 992px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに、名前の欄、遅延、レベルメーター、音量フェーダーが並んでいます" decoding="async">
+        <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=c45545fee5" srcset="/img/mixer-ja-light-1280.webp?v=c45545fee5 1280w, /img/mixer-ja-light.webp?v=06758c6773 2560w" sizes="(max-width: 1040px) calc(100vw - 48px), 992px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに、名前の欄、遅延、レベルメーター、音量フェーダーが並んでいます" loading="lazy" decoding="async">
+        <figcaption>画面の名前とコードは例です</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="band" id="features" style="padding-top:0">
-    <div class="wrap">
-      <div class="sec-head">
-        <p class="eyebrow">Features</p>
-        <h2>セッションに必要なものを、しっかりと</h2>
-      </div>
-      <div class="bento">
-        <article class="card tile wide">
-          <span class="tag">P2P</span>
-          <h3>サーバーを通さず直接接続</h3>
-          <p>音は中継サーバーを通らず、お互いに直接届きます。16・24ビットの無圧縮で送り、接続状態に合わせてバッファを自動で調整します。</p>
-          <div class="demo">
-            <div class="panel">
-              <div class="lat-total"><b>14.8</b><span>ms · ゆいから自分まで</span></div>
-              <div class="lat-bar" aria-hidden="true"><i style="flex:2.4;background:var(--seg-in)"></i><i style="flex:6.1;background:var(--seg-net)"></i><i style="flex:4;background:var(--seg-jit)"></i><i style="flex:2.3;background:var(--seg-out)"></i></div>
-              <ul class="legend">
-                <li><i style="background:var(--seg-in)"></i>相手の機器<span class="num">2.4</span></li>
-                <li><i style="background:var(--seg-net)"></i>ネットワーク<span class="num">6.1</span></li>
-                <li><i style="background:var(--seg-jit)"></i>バッファ<span class="num">4.0</span></li>
-                <li><i style="background:var(--seg-out)"></i>自分の機器<span class="num">2.3</span></li>
-              </ul>
-            </div>
-          </div>
-        </article>
-        <article class="card tile">
-          <span class="tag">Invite</span>
-          <h3>コードひとつで最大16人</h3>
-          <p>6文字のコード、招待リンク、QRコードで参加できます。</p>
-          <div class="demo">
-            <div class="code mono" aria-label="ルームコードの例 K7M-Q2X"><span>K</span><span>7</span><span>M</span><em></em><span>Q</span><span>2</span><span>X</span></div>
-            <div class="chips"><span class="chip">招待リンク</span><span class="chip">QRコード</span></div>
-          </div>
-        </article>
-        <article class="card tile">
-          <span class="tag">Record</span>
-          <h3>トラックごとの録音</h3>
-          <p>メンバーごとに別々に保存し、自分が聴いたミックスも一緒に残します。</p>
-          <div class="demo">
-            <ul class="radio panel">
-              <li>WAV 16bit</li>
-              <li class="on">WAV 24bit</li>
-              <li>WAV 32bit float</li>
-              <li>FLAC 24bit<small>可逆圧縮</small></li>
-            </ul>
-          </div>
-        </article>
-        <article class="card tile">
-          <span class="tag">Metronome</span>
-          <h3>全員が同じタイミングで</h3>
-          <p>BPM、拍子、カウントインを決めれば、ルーム全体で同じ瞬間に鳴ります。</p>
-          <div class="demo">
-            <div class="panel">
-              <div class="metro"><span class="bpm">120<small>BPM</small></span><span class="beats" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></span></div>
-              <div class="metro-row"><span class="chip mono">4/4</span><span class="chip">カウントイン 1小節</span></div>
-            </div>
-          </div>
-        </article>
-        <article class="card tile wide">
-          <span class="tag">VST3</span>
-          <h3>DAWと一緒に</h3>
-          <p>VST3プラグインをDAWのトラックの最後に挿せば、エフェクトを通した音でセッションでき、ほかのメンバーの音がその場でミックスされます。DAWに遅延を加えません。</p>
-          <div class="demo">
-            <div class="chain">
-              <span class="node">ギタートラック<small>アンプ · リバーブ</small></span>
-              <span class="arrow" aria-hidden="true">→</span>
-              <span class="node me">gachi VST3<small>ルームに送って、受け取る</small></span>
-              <span class="arrow" aria-hidden="true">→</span>
-              <span class="node">DAW出力<small>自分の音 + 全員の音</small></span>
-            </div>
-          </div>
-        </article>
-        <article class="card tile">
-          <span class="tag">E2E</span>
-          <h3>エンドツーエンド暗号化</h3>
-          <p>音とチャットは、同じルームのメンバーにしか開けません。ルームのパスワードもサーバーには送りません。</p>
-          <div class="demo">
-            <div class="panel">
-              <div class="safety"><span>3231</span><span>4173</span><span>8947</span></div>
-              <p class="safety-note">全員の画面に同じ数字が出ていれば、途中で聞いている人はいません。</p>
-            </div>
-          </div>
-        </article>
-        <article class="card tile wide">
-          <span class="tag">Reconnect</span>
-          <h3>途切れても、そのまま続く</h3>
-          <p>インターネットが一時的に切れても、自動でルームに戻ります。ホストが抜けると、次の人がホストを引き継ぎます。</p>
-          <div class="demo">
-            <ul class="nearby">
-              <li><i style="background:var(--warn)"></i><span>接続が一時的に切れました。再接続中…</span></li>
-              <li><i></i><b>ルームに戻りました</b><span class="num">0:03</span></li>
-            </ul>
-          </div>
-        </article>
-        <article class="card tile wide">
-          <span class="tag">Nearby</span>
-          <h3>同じルーターのルーム</h3>
-          <p>同じルーターにつながった友だちがルームを開くと、最初の画面に表示されます。コードを入力せず、クリックですぐに参加できます。</p>
-          <div class="demo">
-            <ul class="nearby">
-              <li><i></i><b>木曜の練習</b><span class="num">2/4</span></li>
-              <li><i></i><b>バンド練習</b><span class="num">3/8</span></li>
-            </ul>
-          </div>
-        </article>
-      </div>
+  <section class="row" id="features">
+    <div class="wrap row-in">
+      <h2>機能</h2>
+      <ul class="feats">
+        <li><h3>サーバーを通さず直接接続</h3><p>音は中継サーバーを通らず、お互いに直接届きます。16・24ビットの無圧縮で送ります。</p></li>
+        <li><h3>コードひとつで最大16人</h3><p>6文字のコード、招待リンク、QRコードで参加できます。</p></li>
+        <li><h3>エンドツーエンド暗号化</h3><p>音とチャットは、同じルームのメンバーにしか開けません。ルームのパスワードもサーバーには送りません。</p></li>
+        <li><h3>DAWと一緒に</h3><p>VST3プラグインをDAWのトラックの最後に挿せば、エフェクトを通した音でセッションできます。DAWに遅延を加えません。</p></li>
+        <li><h3>トラックごとの録音</h3><p>メンバーごとに別々に保存し、自分が聴いたミックスも一緒に残します。</p></li>
+        <li><h3>全員が同じタイミングで</h3><p>BPM、拍子、カウントインを決めれば、ルーム全体で同じ瞬間に鳴ります。</p></li>
+      </ul>
     </div>
   </section>
 
-  <section class="band" id="start" style="padding-top:0">
-    <div class="wrap">
-      <div class="sec-head">
-        <p class="eyebrow">Get started</p>
-        <h2>3ステップではじめられます</h2>
-      </div>
+  <section class="row" id="start">
+    <div class="wrap row-in">
+      <h2>はじめかた</h2>
+      <div>
       <ol class="steps">
-        <li class="card"><span class="n">01</span><h3>インストール</h3><p>インストーラーを実行し、設定でオーディオインターフェイスを選びます。</p></li>
-        <li class="card"><span class="n">02</span><h3>ルームを作る</h3><p>ルームを作り、コードか招待リンクを一緒に演奏する人に送ります。</p></li>
-        <li class="card"><span class="n">03</span><h3>一緒に演奏する</h3><p>友だちがコードで入ると、すぐにお互いの音が聞こえます。</p></li>
+        <li><h3>インストール</h3><p>インストーラーを実行し、設定でオーディオインターフェイスを選びます。</p></li>
+        <li><h3>ルームを作る</h3><p>ルームを作り、コードか招待リンクを一緒に演奏する人に送ります。</p></li>
+        <li><h3>一緒に演奏する</h3><p>友だちがコードで入ると、すぐにお互いの音が聞こえます。</p></li>
       </ol>
-      <div class="card needs">
+      <div class="needs">
         <h3>必要なもの</h3>
         <ul>
           <li>Windows 10 / 11（64ビット）</li>
@@ -281,46 +141,27 @@
           <li>有線のインターネット接続をおすすめします。人数の多いルームでは、十分なアップロード速度が必要です。</li>
         </ul>
       </div>
+      </div>
     </div>
   </section>
 
-  <section class="band" style="padding-top:0">
-    <div class="wrap open-in">
-      <div class="sec-head">
-        <p class="eyebrow">Open source</p>
-        <h2>すべてのコードを公開しています</h2>
-        <p>アプリ、VST3プラグイン、接続サーバーまで、すべてGitHubで公開しています。誰でも仕組みを確かめたり、改変して使ったり、自分の接続サーバーを立てたりできます。</p>
-        <a href="https://github.com/aape133/gachi">github.com/aape133/gachi →</a>
-      </div>
-      <dl class="card credits">
-        <div><dt>アプリ</dt><dd>Rust · Tauri</dd></div>
-        <div><dt>VST3プラグイン</dt><dd>Rust</dd></div>
-        <div><dt>接続サーバー</dt><dd>Cloudflare Workers</dd></div>
-        <div><dt>ライセンス</dt><dd>GPLv3</dd></div>
-      </dl>
-    </div>
-  </section>
-
-  <section class="band" id="faq" style="padding-top:0">
-    <div class="wrap narrow">
-      <div class="sec-head">
-        <p class="eyebrow">FAQ</p>
-        <h2>よくある質問</h2>
-      </div>
-      <div class="faq-list">
-        <details class="card">
+  <section class="row" id="faq">
+    <div class="wrap row-in">
+      <h2>よくある質問</h2>
+      <div class="faq">
+        <details>
           <summary>遅延はどのくらいですか？</summary>
           <p>距離、インターネット、オーディオ機器によって変わります。同じ都市くらいの近さで有線接続なら、お互いの音を聴いて合わせられるほど短くなります。アプリがメンバーごとの遅延を、相手の機器、ネットワーク、バッファ、自分の機器に分けて表示するので、どこを改善すればよいかがわかります。</p>
         </details>
-        <details class="card">
+        <details>
           <summary>無料ですか？</summary>
-          <p>はい、無料です。広告もなく、ソースコードもすべて公開しています。</p>
+          <p>はい、無料です。広告もなく、アプリ、プラグイン、接続サーバーまで、ソースコードをすべて<a href="https://github.com/aape133/gachi">GitHub</a>で公開しています。</p>
         </details>
-        <details class="card">
+        <details>
           <summary>接続できません</summary>
           <p>gachiは中継サーバーを使わずに直接接続します。双方がモバイルホットスポットの場合や、会社・学校のネットワークのように直接接続を遮断する環境では、接続できないことがあります。その場合は、アプリが原因と対処法を表示します。ルーターにUPnPがない場合は、設定の固定ポートをルーターでポート転送してみてください。</p>
         </details>
-        <details class="card">
+        <details>
           <summary>個人情報はどう扱われますか？</summary>
           <p>音とチャットはサーバーを通らず、暗号化されてやり取りされます。接続サーバーは最初にお互いをつなぐだけで、誰が接続したかを保存しません。</p>
           <p>アプリの画面にほかの人のIPアドレスが表示されることはなく、問題調査用の記録（ログ）にもアドレスの一部しか残しません。ただし、音をお互いに直接送るにはコンピューター同士が相手のアドレスを知る必要があるため、ネットワーク解析ツールを使えば同じルームのメンバーのIPアドレスを確認できます。知らない人と一緒に使うときは、この点にご注意ください。</p>
@@ -328,35 +169,11 @@
       </div>
     </div>
   </section>
-
-  <section class="band final">
-    <div class="wrap">
-      <p class="eyebrow">Encore</p>
-      <h2>さあ、一緒に演奏しましょう</h2>
-      <div class="cta">
-        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-          Windows版をダウンロード
-        </a>
-        <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V14M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
-          VST3プラグインをダウンロード
-        </a>
-      </div>
-      <p class="meta"><span class="num" data-ver>最新バージョン</span> · 無料 · GPLv3</p>
-    </div>
-  </section>
 </main>
 
 <footer class="foot">
   <div class="wrap foot-in">
-    <div class="foot-row">
-      <div class="brand sm">
-        <svg class="mark" viewBox="-5.6 -5.6 35.2 35.2" aria-hidden="true"><rect x="-5.6" y="-5.6" width="35.2" height="35.2" rx="9.6"/><path d="M4 10v4M8 7v10M12 4.5v15M16 7v10M20 10v4"/></svg>
-        gachi
-      </div>
-      <p><a href="https://github.com/aape133/gachi/blob/main/LICENSE">GPLv3</a> オープンソース · <a href="https://github.com/aape133/gachi">GitHub</a> · <a href="https://github.com/aape133/gachi/releases">すべてのバージョン</a></p>
-    </div>
+    <p><a href="https://github.com/aape133/gachi/blob/main/LICENSE">GPLv3</a> オープンソース · <a href="https://github.com/aape133/gachi">GitHub</a> · <a href="https://github.com/aape133/gachi/releases">すべてのバージョン</a></p>
     <p class="fine">gachiはGPLv3に基づき「現状のまま」提供される無料ソフトウェアで、いかなる保証もありません。ご利用によって生じた結果については、ご自身の責任でお願いします。大切な録音は、必ずバックアップを取っておいてください。</p>
     <div class="compat">
       <img src="/img/asio-compatible-bw.svg?v=eed7e2dbd5" alt="ASIO Compatible" width="78" height="72" loading="lazy">
@@ -366,6 +183,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=e09ab05d1a" defer></script>
+<script src="/main.js?v=e4a7d967f3" defer></script>
 </body>
 </html>

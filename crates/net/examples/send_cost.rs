@@ -269,7 +269,7 @@ fn nic(secs: f64, copies: usize) {
     )
     .unwrap();
     let _ = sock.set_send_buffer_size(1 << 20);
-    let _ = sock.set_tos(46 << 2);
+    let _ = sock.set_tos_v4(46 << 2);
     sock.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into())
         .unwrap();
     let sock: UdpSocket = sock.into();

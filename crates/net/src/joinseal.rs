@@ -76,7 +76,7 @@ fn password_key_rounds(code: &str, password: &str, rounds: u32) -> [u8; 32] {
 
 /// PBKDF2-HMAC-SHA256, one block (RFC 8018), of `secret` with the salt `label` + `salt`.
 pub(crate) fn stretch(label: &[u8], salt: &[u8], secret: &[u8], rounds: u32) -> [u8; 32] {
-    let mac = <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("any key length");
+    let mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("any key length");
     let mut u = mac
         .clone()
         .chain_update(label)
@@ -99,14 +99,14 @@ pub struct OneKey([u8; 32]);
 
 impl OneKey {
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        ChaCha20Poly1305::new(Key::from_slice(&self.0))
-            .encrypt(Nonce::from_slice(&[0; 12]), plain)
+        ChaCha20Poly1305::new(&Key::from(self.0))
+            .encrypt(&Nonce::from([0u8; 12]), plain)
             .expect("in memory")
     }
 
     pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        ChaCha20Poly1305::new(Key::from_slice(&self.0))
-            .decrypt(Nonce::from_slice(&[0; 12]), sealed)
+        ChaCha20Poly1305::new(&Key::from(self.0))
+            .decrypt(&Nonce::from([0u8; 12]), sealed)
             .ok()
     }
 }
@@ -147,7 +147,7 @@ pub struct JoinKey {
 
 impl JoinKey {
     pub fn generate() -> Self {
-        let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let secret = StaticSecret::random();
         let public = PublicKey::from(&secret).to_bytes();
         Self { secret, public }
     }
@@ -177,7 +177,7 @@ pub fn seal(
     password: Option<&[u8; 32]>,
     plain: &[u8],
 ) -> Option<([u8; 32], Vec<u8>, OneKey)> {
-    let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+    let secret = StaticSecret::random();
     let eph = PublicKey::from(&secret).to_bytes();
     let shared = secret.diffie_hellman(&PublicKey::from(*host));
     if !shared.was_contributory() {
@@ -258,11 +258,37 @@ mod tests {
         assert!(seal(&[0; 32], None, b"x").is_none());
     }
 
+    /// The password's key and a sealed request, to the byte, for inputs given: what a host
+    /// on 0.9.0 opens. (See `crypto::tests::a_sealed_packet_is_what_it_was_in_0_9_0`.)
+    #[test]
+    fn a_join_request_is_what_it_was_in_0_9_0() {
+        let pw = password_key("K7MQ2X", "secret");
+        assert_eq!(
+            gachi_proto::to_hex(&pw),
+            "43a781afd9d78816961233e6eef9ed1fc5ed060908803bff428e49a791f53d42"
+        );
+        let (shared, eph, host) = ([0x41u8; 32], [0x42u8; 32], [0x43u8; 32]);
+        let (request, answer) = keys(&shared, Some(&pw), &eph, &host);
+        assert_eq!(
+            gachi_proto::to_hex(&request.seal(b"let me in")),
+            "cd90cd128a9281f60495dd05d8b195cb5bb39634a0a591adb3"
+        );
+        assert_eq!(
+            gachi_proto::to_hex(&answer.seal(b"welcome")),
+            "88cb7fafcd91bd65880d78cb267a08fc3d17f0bdfa1c99"
+        );
+        let (open_request, _) = keys(&shared, None, &eph, &host);
+        assert_eq!(
+            gachi_proto::to_hex(&open_request.seal(b"let me in")),
+            "b62ab62f614087117020a5aceebc7c2fd2d8d8f09c49b5ae8d"
+        );
+    }
+
     #[test]
     fn pbkdf2_matches_the_standard() {
         // RFC 7914 §11 test vector for PBKDF2-HMAC-SHA256 ("passwd", "salt", 1 round),
         // with our salt prefix taken out of the picture
-        let mac = <Hmac<Sha256> as Mac>::new_from_slice(b"passwd").unwrap();
+        let mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"passwd").unwrap();
         let t = mac
             .chain_update(b"salt")
             .chain_update(1u32.to_be_bytes())

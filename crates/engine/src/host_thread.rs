@@ -48,11 +48,14 @@ impl Kept {
         self.streams.remove(&id);
     }
 
-    /// An engine of ours has the driver open. Nothing else may load a driver then: each
-    /// cpal host keeps its own count of who uses the driver, so a second one (another
-    /// engine, a listing of the devices) loads it anew and, done, unloads it under the
-    /// engine that runs. The driver's thread then writes into buffers that are gone, and
-    /// Windows closes the program.
+    /// An engine of ours has the driver open. Nothing else may load a driver then. Up to
+    /// cpal 0.16 each cpal host kept its own count of who uses the driver, so a second one
+    /// (another engine, a listing of the devices) loaded it anew and, done, unloaded it
+    /// under the engine that ran: the driver's thread then wrote into buffers that were
+    /// gone, and Windows closed the program. Since 0.17 the hosts share one count, and a
+    /// second driver is refused while one is loaded (ASIO has one at a time): no crash
+    /// any more, but a listing made then would show the loaded driver alone, and a second
+    /// engine would not open. So this stays what decides.
     pub fn busy(&self) -> bool {
         !self.streams.is_empty()
     }

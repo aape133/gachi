@@ -77,6 +77,7 @@ struct Mapping {
 // SAFETY: the view is shared memory accessed only through atomics and the ring protocol
 // (each ring has one writer and one reader); the handle may be closed from any thread.
 unsafe impl Send for Mapping {}
+// SAFETY: as above: what is shared is read and written through atomics and the rings alone.
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
@@ -145,6 +146,7 @@ struct Event(HANDLE);
 
 // SAFETY: event handles may be used and closed from any thread.
 unsafe impl Send for Event {}
+// SAFETY: as above: setting and waiting on one event from several threads is what it is for.
 unsafe impl Sync for Event {}
 
 impl Event {
@@ -243,15 +245,55 @@ fn consume(ring: *const f32, write: &Line, read: &Line, dst: &mut [f32]) -> usiz
     n
 }
 
-/// Raises the calling thread to MMCSS "Pro Audio" (the app's bridge thread waits on the
-/// plugin's blocks and must wake at once). Best effort; returns whether it worked.
+/// The calling thread in MMCSS "Pro Audio" for as long as this lives (the app's bridge
+/// thread waits on the plugin's blocks and must wake at once). Dropped on the same thread,
+/// at its end: the registration is a handle Windows does not close with the thread, and one
+/// was left behind every time the bridge was opened.
+pub struct ProAudio {
+    handle: HANDLE,
+    /// (belongs to the thread that made it)
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl ProAudio {
+    /// Best effort: see [`ProAudio::joined`].
+    pub fn join() -> Self {
+        use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+        let task = wide("Pro Audio");
+        let mut index = 0u32;
+        // SAFETY: NUL-terminated task name and a valid out-pointer.
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
+        Self {
+            handle,
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Whether Windows took the thread in.
+    pub fn joined(&self) -> bool {
+        !self.handle.is_null()
+    }
+}
+
+impl Drop for ProAudio {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: the handle `AvSetMmThreadCharacteristicsW` gave this thread, given
+            // back once, on that thread.
+            unsafe {
+                windows_sys::Win32::System::Threading::AvRevertMmThreadCharacteristics(self.handle)
+            };
+        }
+    }
+}
+
+/// [`ProAudio`] for a thread that lasts as long as the program (the measuring tools'):
+/// never given back. Returns whether it worked.
 pub fn pro_audio() -> bool {
-    use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
-    let task = wide("Pro Audio");
-    let mut index = 0u32;
-    // SAFETY: NUL-terminated task name and a valid out-pointer; the registration lasts for
-    // the thread's life.
-    !unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) }.is_null()
+    let p = ProAudio::join();
+    let joined = p.joined();
+    std::mem::forget(p);
+    joined
 }
 
 /// The app's end: creates the bridge, waits for blocks from the plugin, sends the mix back.

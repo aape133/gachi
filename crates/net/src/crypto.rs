@@ -22,7 +22,7 @@
 //! Sealing runs on the audio thread: in place, no allocation, no locks.
 
 use aes_gcm::Aes256Gcm;
-use chacha20poly1305::aead::AeadInPlace;
+use chacha20poly1305::aead::AeadInOut;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 use gachi_proto::audio::{self, SEALED_HEADER, TAG_LEN};
 use gachi_proto::PeerId;
@@ -110,26 +110,35 @@ enum Aead {
     ChaCha(ChaCha20Poly1305),
 }
 
+/// The 32 bytes of a key, as the ciphers take it.
+fn key32(key: &[u8]) -> &Key {
+    key.try_into().expect("a 32-byte key")
+}
+
 impl Aead {
     fn new(cipher: Cipher, key: &[u8]) -> Self {
         match cipher {
-            Cipher::Aes256Gcm => Self::Aes(Box::new(Aes256Gcm::new(Key::from_slice(key)))),
-            Cipher::ChaCha20Poly1305 => Self::ChaCha(ChaCha20Poly1305::new(Key::from_slice(key))),
+            Cipher::Aes256Gcm => Self::Aes(Box::new(Aes256Gcm::new(key32(key)))),
+            Cipher::ChaCha20Poly1305 => Self::ChaCha(ChaCha20Poly1305::new(key32(key))),
         }
     }
 
     fn seal(&self, nonce: &Nonce, aad: &[u8], buf: &mut [u8]) -> Tag {
         let r = match self {
-            Self::Aes(k) => k.encrypt_in_place_detached(nonce, aad, buf),
-            Self::ChaCha(k) => k.encrypt_in_place_detached(nonce, aad, buf),
+            Self::Aes(k) => k.encrypt_inout_detached(nonce, aad, buf.into()),
+            Self::ChaCha(k) => k.encrypt_inout_detached(nonce, aad, buf.into()),
         };
         r.expect("payload is far below either cipher's length limit")
     }
 
     fn open(&self, nonce: &Nonce, aad: &[u8], buf: &mut [u8], tag: &Tag) -> bool {
         match self {
-            Self::Aes(k) => k.decrypt_in_place_detached(nonce, aad, buf, tag).is_ok(),
-            Self::ChaCha(k) => k.decrypt_in_place_detached(nonce, aad, buf, tag).is_ok(),
+            Self::Aes(k) => k
+                .decrypt_inout_detached(nonce, aad, buf.into(), tag)
+                .is_ok(),
+            Self::ChaCha(k) => k
+                .decrypt_inout_detached(nonce, aad, buf.into(), tag)
+                .is_ok(),
         }
     }
 }
@@ -145,7 +154,7 @@ pub struct Identity {
 
 impl Identity {
     pub fn generate() -> Self {
-        let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let secret = StaticSecret::random();
         let public = PublicKey::from(&secret).to_bytes();
         Self {
             secret,
@@ -262,7 +271,7 @@ fn safety_code_rounds(members: &[(PeerId, [u8; 32])], rounds: u32) -> String {
 fn nonce(counter: u64) -> Nonce {
     let mut n = [0u8; 12];
     n[..8].copy_from_slice(&counter.to_le_bytes());
-    *Nonce::from_slice(&n)
+    Nonce::from(n)
 }
 
 /// Keys for one peer. Shared (via `Arc`) by the audio thread (sending audio) and the
@@ -299,7 +308,7 @@ impl PeerCrypto {
         let n = body.len().checked_sub(TAG_LEN)?;
         let out = out.get_mut(..n)?;
         out.copy_from_slice(&body[..n]);
-        let tag = Tag::from_slice(&body[n..]);
+        let tag: &Tag = body[n..].try_into().ok()?;
         self.recv.open(&nonce(counter), aad, out, tag).then_some(n)
     }
 }
@@ -490,10 +499,10 @@ mod tests {
         Hkdf::<Sha256>::new(None, shared.as_bytes())
             .expand(&info, &mut okm)
             .unwrap();
-        let old = ChaCha20Poly1305::new(Key::from_slice(&okm[..32]));
+        let old = ChaCha20Poly1305::new(key32(&okm[..32]));
         let mut plain = *b"older build says hi";
         let tag = old
-            .encrypt_in_place_detached(&nonce(0), b"hdr", &mut plain)
+            .encrypt_inout_detached(&nonce(0), b"hdr", plain.as_mut_slice().into())
             .unwrap();
         let mut body = plain.to_vec();
         body.extend_from_slice(&tag);
@@ -593,6 +602,59 @@ mod tests {
                 }
             )
             .is_none());
+    }
+
+    /// A key pair from a secret given (the tests' fixed ones).
+    fn identity_of(secret: [u8; 32]) -> Identity {
+        let secret = StaticSecret::from(secret);
+        let public = PublicKey::from(&secret).to_bytes();
+        Identity {
+            secret,
+            public,
+            born: std::time::Instant::now(),
+        }
+    }
+
+    /// What goes over the wire, to the byte, for keys and a counter given: the key
+    /// exchange, the key derivation and both ciphers as the versions out there do them.
+    /// A library changed under this (or a label, or the order of what goes into a key)
+    /// shows here, before two versions fail to hear each other.
+    #[test]
+    fn a_sealed_packet_is_what_it_was_in_0_9_0() {
+        let (a, b) = (identity_of([0x11; 32]), identity_of([0x22; 32]));
+        assert_eq!(
+            gachi_proto::to_hex(&a.public),
+            "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13"
+        );
+        for (cipher, golden) in [
+            (Cipher::Aes256Gcm, "a70a01000700000000000000a20c10d9be46d9931a0f14059cff3e247692bbdea0f2db9e164885e785b9c1b446db3293355097"),
+            (Cipher::ChaCha20Poly1305, "a70a01000700000000000000faca2e900a3abfed6bc29e1ae374544b8656f94e9caa1e5a337dea8cca2eea38e758a212a93eef"),
+        ] {
+            let ka = a.session_using(cipher, 1, 2, &b.public).unwrap();
+            ka.counter.store(7, Ordering::Relaxed);
+            let plain = b"a packet of gachi 0.9.0";
+            let mut wire = [0u8; 64];
+            let n = ka.seal(1, plain, &mut wire);
+            assert_eq!(
+                gachi_proto::to_hex(&wire[..n]),
+                golden,
+                "{}",
+                cipher.label()
+            );
+            // and the other side opens it
+            let kb = b.session_using(cipher, 2, 1, &a.public).unwrap();
+            let mut out = [0u8; 64];
+            let (aad, body) = wire[..n].split_at(SEALED_HEADER);
+            assert_eq!(kb.open(7, aad, body, &mut out), Some(plain.len()));
+            assert_eq!(&out[..plain.len()], plain);
+        }
+    }
+
+    /// The room's safety code for members given, as every 0.9 shows it.
+    #[test]
+    fn the_room_code_is_what_it_was_in_0_9_0() {
+        let members = [(1, [0x11u8; 32]), (2, [0x22u8; 32]), (7, [0x33u8; 32])];
+        assert_eq!(room_safety_code(&members), "9346 7256 0616 8844");
     }
 
     #[test]

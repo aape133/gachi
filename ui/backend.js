@@ -174,7 +174,7 @@
             const lv = await this._invoke('take_levels');
             if (lv) this.emit('levels', lv);
           }
-        } catch (e) { /* the next one may do better */ }
+        } catch { /* the next one may do better */ }
         setTimeout(ask, wanted ? Math.max(0, EVERY - (performance.now() - t0)) : IDLE);
       };
       ask();
@@ -421,7 +421,7 @@
     }
     setSelf(patch) { Object.assign(this.self, patch); }
     setMaster(db) { this.master = db; }
-    sendChat(text) { /* would go over the data channel */ }
+    sendChat(_text) { /* would go over the data channel */ }
     setMetronome(m) { this.metronome = m; }
     async setRecording(on) {
       this.recording = on;
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.9.0'; }
+    async appVersion() { return '0.10.0'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));

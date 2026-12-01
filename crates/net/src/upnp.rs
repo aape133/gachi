@@ -39,12 +39,14 @@ fn search_once(
         .checked_sub(start.elapsed())
         .filter(|d| *d > Duration::from_millis(200))
     {
-        match igd_next::search_gateway(SearchOptions {
-            bind_addr: bind,
-            broadcast_address: to,
-            timeout: Some(left),
-            single_search_timeout: Some(left),
-        }) {
+        // (the rest as the library has it: among them, since 0.17, that a router's
+        // answer must name its own address for what it offers)
+        let mut options = SearchOptions::default();
+        options.bind_addr = bind;
+        options.broadcast_address = to;
+        options.timeout = Some(left);
+        options.single_search_timeout = Some(left);
+        match igd_next::search_gateway(options) {
             Ok(gw) => return Some(gw),
             Err(e) => {
                 tracing::debug!(to = %crate::logaddr::Shown(to), from = %crate::logaddr::opt_ip(from), "UPnP search: {e}");

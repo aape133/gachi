@@ -1,0 +1,14 @@
+{
+  "name": "gachi-tools",
+  "private": true,
+  "type": "module",
+  "description": "Tools for the whole repository (the app's own are in app/, the server's in worker/).",
+  "scripts": {
+    "lint": "eslint ui worker/public/main.js worker/scripts worker/test scripts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0"
+  }
+}

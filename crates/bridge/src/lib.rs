@@ -23,7 +23,7 @@
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{pro_audio, AppEnd, PluginEnd};
+pub use win::{pro_audio, AppEnd, PluginEnd, ProAudio};
 
 /// Layout version: the app and the plugin must agree (checked on open).
 /// 2: `waiting_ms` (another plugin instance is waiting for the bridge).

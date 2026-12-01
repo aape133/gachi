@@ -2,32 +2,73 @@
 //! behind the UI or a browser. On Windows this joins MMCSS "Pro Audio", the same class
 //! audio drivers use, so the scheduler runs it promptly without starving the system.
 
-/// Raises the calling thread's priority for audio work (best effort; failures are logged).
-pub fn pro_audio() {
+/// The calling thread in MMCSS "Pro Audio" (or, where that service is off, at a high
+/// priority) for as long as this lives. Dropped on the same thread, at its end.
+///
+/// The registration is a handle (`\Device\MMCSS`) that Windows does not close when the
+/// thread ends: one was left behind with every room, for as long as the program ran.
+pub struct ProAudio {
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Threading::{
-            AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
-            THREAD_PRIORITY_TIME_CRITICAL,
-        };
-        let task: Vec<u16> = "Pro Audio".encode_utf16().chain(Some(0)).collect();
-        let mut index = 0u32;
-        // SAFETY: `task` is a NUL-terminated UTF-16 string that outlives the call; `index` is
-        // a valid out-pointer. The returned handle stays registered for the thread's life.
-        let handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
-        if handle.is_null() {
-            // MMCSS service off: at least ask for a high priority
-            // SAFETY: the pseudo-handle of the current thread is always valid.
-            let ok =
-                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
-            tracing::info!(
-                ok = ok != 0,
-                "MMCSS unavailable; raised thread priority instead"
-            );
-        } else {
-            tracing::debug!("receiver thread joined MMCSS Pro Audio");
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    /// (belongs to the thread that made it)
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl ProAudio {
+    /// Best effort; failures are logged.
+    pub fn join() -> Self {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{
+                AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
+                THREAD_PRIORITY_TIME_CRITICAL,
+            };
+            let task: Vec<u16> = "Pro Audio".encode_utf16().chain(Some(0)).collect();
+            let mut index = 0u32;
+            // SAFETY: `task` is a NUL-terminated UTF-16 string that outlives the call;
+            // `index` is a valid out-pointer.
+            let handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
+            if handle.is_null() {
+                // MMCSS service off: at least ask for a high priority
+                // SAFETY: the pseudo-handle of the current thread is always valid.
+                let ok =
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+                tracing::info!(
+                    ok = ok != 0,
+                    "MMCSS unavailable; raised thread priority instead"
+                );
+            } else {
+                tracing::debug!("receiver thread joined MMCSS Pro Audio");
+            }
+            Self {
+                handle,
+                _thread: std::marker::PhantomData,
+            }
+        }
+        #[cfg(not(windows))]
+        Self {
+            _thread: std::marker::PhantomData,
         }
     }
+}
+
+impl Drop for ProAudio {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if !self.handle.is_null() {
+            // SAFETY: the handle `AvSetMmThreadCharacteristicsW` gave this thread, given
+            // back once, on that thread.
+            unsafe {
+                windows_sys::Win32::System::Threading::AvRevertMmThreadCharacteristics(self.handle)
+            };
+        }
+    }
+}
+
+/// [`ProAudio`] for a thread that lasts as long as the program (the measuring tools'):
+/// never given back.
+pub fn pro_audio() {
+    std::mem::forget(ProAudio::join());
 }
 
 /// Windows power throttling ("EcoQoS") for this whole process: `Some(false)` opts out (the

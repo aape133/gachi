@@ -21,7 +21,12 @@ fn main() {
         .default_input_device()
         .or_else(|| host.input_devices().ok()?.next())
         .expect("an ASIO device");
-    println!("device: {}", dev.name().unwrap_or_default());
+    println!(
+        "device: {}",
+        dev.description()
+            .map(|x| x.name().to_string())
+            .unwrap_or_default()
+    );
     match dev.default_input_config() {
         Ok(c) => println!("default input : {c:?}"),
         Err(e) => println!("default input : error {e}"),
@@ -91,12 +96,12 @@ fn main() {
         let acc = acc.clone();
         match fmt {
             cpal::SampleFormat::F32 => {
-                dev.build_input_stream(&cfg, move |d: &[f32], _: &_| feed(&acc, ch, d), err, None)
+                dev.build_input_stream(cfg, move |d: &[f32], _: &_| feed(&acc, ch, d), err, None)
             }
             cpal::SampleFormat::I32 => {
                 let mut buf = Vec::new();
                 dev.build_input_stream(
-                    &cfg,
+                    cfg,
                     move |d: &[i32], _: &_| {
                         buf.clear();
                         buf.extend(d.iter().map(|&s| s as f32 / 2_147_483_648.0));
@@ -109,7 +114,7 @@ fn main() {
             cpal::SampleFormat::I16 => {
                 let mut buf = Vec::new();
                 dev.build_input_stream(
-                    &cfg,
+                    cfg,
                     move |d: &[i16], _: &_| {
                         buf.clear();
                         buf.extend(d.iter().map(|&s| s as f32 / 32768.0));
@@ -131,7 +136,7 @@ fn main() {
         println!("also opening output: {ocfg:?} {:?}", oc.sample_format());
         let s = dev
             .build_output_stream(
-                &ocfg,
+                ocfg,
                 |d: &mut [i32], _: &_| d.fill(0),
                 |e| eprintln!("out error: {e}"),
                 None,
@@ -158,8 +163,8 @@ fn main() {
         "\ncallbacks {} · frames {} ({:.2} s at {} Hz) · frames per callback {}..{}",
         a.calls,
         a.frames,
-        a.frames as f64 / cfg.sample_rate.0 as f64,
-        cfg.sample_rate.0,
+        a.frames as f64 / cfg.sample_rate as f64,
+        cfg.sample_rate,
         a.min_len,
         a.max_len
     );
