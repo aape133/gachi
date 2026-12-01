@@ -122,7 +122,7 @@
       ['stats', 'peer-joined', 'peer-left', 'chat', 'settings', 'notice', 'room', 'room-lost', 'kicked', 'metronome', 'recording'].forEach((ev) =>
         listen(ev, (e) => {
           if (ev === 'settings') this.settings = e.payload;
-          // in a room: our real input+output buffer (WASAPI often differs from the setting)
+          // in a room: our real input+output buffer (the driver may differ from the setting)
           if (ev === 'stats' && typeof e.payload.localMs === 'number') this._localMs = e.payload.localMs;
           // the device's real format (it decides: ASIO panel / Windows settings)
           if (ev === 'stats' && e.payload.bufferFrames) this._bufferFrames = this.settings.bufferSize = e.payload.bufferFrames;
@@ -396,7 +396,7 @@
 
     _openRoom(r) {
       this.leaveRoom();
-      this.room = { open: true, ...r, startedAt: Date.now(), safetyCode: '4829 1305 7716' };
+      this.room = { open: true, ...r, startedAt: Date.now(), safetyCode: '4829 1305 7716 0042', safetyBehind: [] };
     }
     _later(ms, fn) { this._timers.push(setTimeout(fn, ms)); }
     _addPeer(def, { isHost = false, silent = false } = {}) {
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.8.1'; }
+    async appVersion() { return '0.9.0'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));

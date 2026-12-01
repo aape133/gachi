@@ -466,6 +466,9 @@ test("invite page and health", async () => {
   assert.equal((await fetch(`http://${BASE}/j/%3Cscript%3E`)).status, 404);
   assert.equal((await fetch(`http://${BASE}/j/%E0%A4%A`)).status, 404, "a broken escape is not a server error");
   assert.match(ok.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(ok.headers.get("strict-transport-security"), "max-age=31536000", "HTTPS only from the second visit on");
+  assert.equal((await fetch(`http://${BASE}/j/%3Cscript%3E`)).headers.get("strict-transport-security"), "max-age=31536000");
+  assert.equal((await fetch(`http://${BASE}/`)).headers.get("strict-transport-security"), "max-age=31536000", "the landing page too");
   assert.match(await (await fetch(`http://${BASE}/j/k7m-q2x`)).text(), /<link rel="icon" href="\/favicon.svg"/, "the tab shows gachi's icon");
   assert.equal((await fetch(`http://${BASE}/favicon.svg`)).status, 200);
   assert.equal(ok.headers.get("referrer-policy"), "no-referrer");

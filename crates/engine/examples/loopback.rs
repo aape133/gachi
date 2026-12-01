@@ -4,7 +4,7 @@
 //! Also records 3 s of tracks (you + the looped-back peer) into the temp folder and, with
 //! `--sounds`, plays the test tone and a 120 BPM metronome (turn your volume down).
 //!
-//! cargo run -p gachi-engine --example loopback --features asio -- [asio|default] [device name] [buffer] [--sounds]
+//! cargo run -p gachi-engine --example loopback --features asio -- asio [device name] [buffer] [--sounds]
 
 use gachi_engine::{Engine, EngineConfig, Frame, HostChoice, InputChannels, PacketSink};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -32,10 +32,7 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let sounds = args.iter().any(|a| a == "--sounds");
     args.retain(|a| a != "--sounds");
-    let host = match args.first().map(String::as_str) {
-        Some("default") => HostChoice::Default,
-        _ => HostChoice::Asio,
-    };
+    let host = HostChoice::Asio;
     let device = args.get(1).cloned().filter(|s| !s.is_empty());
     let buffer_size = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(64);
 

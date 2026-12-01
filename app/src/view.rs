@@ -93,8 +93,10 @@ pub struct RoomView {
     pub peers: Vec<PeerView>,
     /// https link to share (opens the app through the server's invite page)
     pub invite_url: String,
-    /// 12 digits from every member's key; the same on every screen unless a key was swapped
+    /// 16 digits from every member's key; the same on every screen unless a key was swapped
     pub safety_code: Option<String>,
+    /// members whose version shows another code (theirs cannot be compared with ours)
+    pub safety_behind: Vec<String>,
 }
 
 /// Mixer state for one peer, in UI units.

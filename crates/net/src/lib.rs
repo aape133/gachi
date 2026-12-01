@@ -539,7 +539,7 @@ pub fn router_key() -> Option<String> {
             return Some(key.clone());
         }
     }
-    let key: String = joinseal::password_key("gachi nearby v1", &mac)[..16]
+    let key: String = joinseal::password_key_before("gachi nearby v1", &mac)[..16]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();

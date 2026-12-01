@@ -138,7 +138,7 @@ async fn open_once(
 /// Answers join requests until the connection ends; then tries to get the code back.
 async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<FromWorker>) {
     // the room password stretched into a key (slow: done once per code and password)
-    let mut pw_cache: Option<((String, String), [u8; 32])> = None;
+    let mut pw_cache: Option<((String, String), joinseal::PasswordKeys)> = None;
     while let Some(msg) = rx.recv().await {
         let state = app.state::<AppState>();
         if let FromWorker::JoinRequest { join, .. } = &msg {
@@ -154,7 +154,7 @@ async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<From
                 if pw_cache.as_ref().is_none_or(|(r, _)| *r != room) {
                     let (code, pw) = room.clone();
                     let key = tauri::async_runtime::spawn_blocking(move || {
-                        joinseal::password_key(&code, &pw)
+                        joinseal::PasswordKeys::of(&code, &pw)
                     })
                     .await;
                     if let Ok(key) = key {

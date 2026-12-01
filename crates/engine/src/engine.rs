@@ -1,4 +1,4 @@
-use crate::device::{find_device, host, HostChoice};
+use crate::device::{asio_host, find_device, HostChoice};
 use crate::extras::{
     Metronome, MetronomeParams, RecOptions, RecTap, Recorder, RecordingResult, ToneGen, MIX_TRACK,
     SELF_TRACK,
@@ -14,7 +14,7 @@ use gachi_proto::PeerId;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -168,8 +168,8 @@ pub struct PeerHandle {
 
 const WARMUP_CALLBACKS: u32 = 8;
 
-/// Frames per callback as the driver actually delivers them (WASAPI shared mode usually
-/// ignores the requested buffer and runs ~10 ms). Written by the audio callbacks.
+/// Frames per callback as the driver actually delivers them (not always what was asked
+/// for). Written by the audio callbacks.
 pub struct CallbackStats {
     pub last: AtomicU32,
     pub min: AtomicU32,
@@ -199,8 +199,8 @@ impl CallbackStats {
     #[inline]
     fn record(&self, frames: u32) {
         self.last.store(frames, Relaxed);
-        // the first callbacks are not typical: WASAPI fills its whole output buffer once
-        // (e.g. 1056 frames) before settling into its period (480)
+        // the first callbacks are not typical (a driver may fill its whole output buffer
+        // once before settling into its period)
         if self.count.fetch_add(1, Relaxed) >= WARMUP_CALLBACKS {
             self.min.fetch_min(frames, Relaxed);
             self.max.fetch_max(frames, Relaxed);
@@ -292,11 +292,6 @@ fn unpack_latency(v: u64) -> Option<(u32, u32)> {
 
 /// Where the cpal streams live (they cannot move between threads).
 enum Owner {
-    /// our own small thread, parked until the engine is dropped
-    Thread {
-        stop_tx: mpsc::Sender<()>,
-        thread: Option<thread::JoinHandle<()>>,
-    },
     /// the shared ASIO thread (see `host_thread`), by stream id
     Asio(u64),
     /// DAW mode: our bridge thread, woken by each block the plugin hands over
@@ -385,7 +380,8 @@ impl Engine {
         let daw = cfg.host == HostChoice::Daw;
         let (owner, info) = if daw {
             start_bridge(&cfg, sink, cmd_rx, garbage_tx, shared)?
-        } else if cfg.host == HostChoice::Asio && crate::device::ASIO_AVAILABLE {
+        } else {
+            // (a build without ASIO has the thread too, and finds no device on it)
             let opened = crate::host_thread::run(crate::host_thread::SLOW, move |kept| {
                 // (whoever opens one closes the other first; this is for the case that
                 // slipped through: an error to show, where it was a crash)
@@ -398,35 +394,6 @@ impl Engine {
             })
             .ok_or_else(|| EngineError::Thread(gachi_lang::tr!("audio.asio_driver_not")))??;
             (Owner::Asio(opened.0), opened.1)
-        } else {
-            let (ready_tx, ready_rx) = mpsc::channel();
-            let (stop_tx, stop_rx) = mpsc::channel::<()>();
-            let thread = thread::Builder::new()
-                .name("gachi-audio-owner".into())
-                .spawn(
-                    move || match open_streams(&cfg, sink, cmd_rx, garbage_tx, shared) {
-                        Ok((input, output, info)) => {
-                            let _ = ready_tx.send(Ok(info));
-                            let _ = stop_rx.recv(); // park until Engine is dropped
-                            drop(input);
-                            drop(output);
-                        }
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(e));
-                        }
-                    },
-                )
-                .map_err(|e| EngineError::Thread(e.to_string()))?;
-            let info = ready_rx
-                .recv()
-                .map_err(|e| EngineError::Thread(e.to_string()))??;
-            (
-                Owner::Thread {
-                    stop_tx,
-                    thread: Some(thread),
-                },
-                info,
-            )
         };
         // the first callbacks tell the real buffer size (the driver's own): wait for them
         // briefly, so what we report right after opening is not a guess
@@ -605,7 +572,7 @@ impl Engine {
 
     /// Input + output buffer latency in ms (what this machine adds on its own).
     /// Input + output buffer in ms, from what the callbacks really get once they ran
-    /// (WASAPI shared mode ignores the requested size and usually runs ~10 ms).
+    /// (a driver does not always run at the size asked for).
     pub fn local_latency_ms(&self) -> f32 {
         let (i, o) = self.device_latency();
         (i + o) as f32 / self.info.sample_rate as f32 * 1000.0
@@ -802,12 +769,6 @@ impl Drop for Engine {
             let _ = t.join();
         }
         match &mut self.owner {
-            Owner::Thread { stop_tx, thread } => {
-                let _ = stop_tx.send(());
-                if let Some(t) = thread.take() {
-                    let _ = t.join();
-                }
-            }
             #[cfg(windows)]
             Owner::Bridge { stop, thread, .. } => {
                 stop.store(true, Relaxed);
@@ -839,8 +800,8 @@ impl Drop for Engine {
 
 /* ───────────────────────── stream setup ───────────────────────── */
 
-/// The device's own format: its current sample rate (ASIO: set in the interface's control
-/// panel; WASAPI: Windows sound settings) and its own buffer. We never ask for others:
+/// The device's own format: its current sample rate (set in the interface's control
+/// panel) and its own buffer. We never ask for others:
 /// many USB drivers restart the whole device when an app does, which also scrambles their
 /// Windows playback/loopback routing for every other program.
 fn pick_config(
@@ -893,7 +854,7 @@ fn open_streams(
         fb_sent,
         fb_played,
     } = shared;
-    let host = host(cfg.host);
+    let host = asio_host().ok_or(EngineError::NoDevice("ASIO"))?;
     let in_dev = find_device(&host, cfg.input_device.as_deref(), true)
         .ok_or(EngineError::NoDevice("input"))?;
     let out_dev = find_device(&host, cfg.output_device.as_deref(), false)
@@ -902,7 +863,7 @@ fn open_streams(
     // `Device` value. Opening the output on a second `Device` for the same driver rebuilds
     // the driver buffers without the inputs: the input then delivers only zeros. Use the
     // same `Device` for both.
-    let out_dev = if cfg.host == HostChoice::Asio && in_dev.name().ok() == out_dev.name().ok() {
+    let out_dev = if in_dev.name().ok() == out_dev.name().ok() {
         in_dev.clone()
     } else {
         out_dev
@@ -968,11 +929,7 @@ fn open_streams(
         output_device: out_dev.name().unwrap_or_default(),
         input_channels: in_cfg.channels,
         // (on the ASIO thread with the streams running: what the driver says now)
-        driver_latency: if cfg.host == HostChoice::Asio {
-            crate::device::asio_latencies()
-        } else {
-            None
-        },
+        driver_latency: crate::device::asio_latencies(),
     };
     Ok((in_stream, out_stream, info))
 }
@@ -1666,12 +1623,15 @@ impl OutputProcessor {
             .iter()
             .flatten()
             .any(|p| p.handle.params.solo.load(Relaxed));
+        // (one time for this callback's reads: see `JitterBuffer::push_at`)
+        let now = crate::frame::now_us();
         for (slot, p) in self.peers.iter_mut().enumerate() {
             let Some(p) = p else { continue };
             while let Ok(f) = p.rx.pop() {
                 p.channels = f.channels;
-                p.jitter.push(f);
+                p.jitter.push_at(f, f.at_us);
             }
+            p.jitter.set_clock(now);
             let params = &p.handle.params;
             p.jitter
                 .set_target_f(params.jitter_target.load(Relaxed) as f64 / 100.0);

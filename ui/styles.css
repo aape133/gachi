@@ -161,6 +161,7 @@ a { color: var(--accent-text); }
 .label { font-size: 12px; color: var(--text-3); }
 .note { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-3); }
 .note.faint { color: var(--text-4); }
+.note.warn { color: var(--warn); }
 .note b, .note strong { color: var(--text-2); }
 .q-good { color: var(--good); } .q-warn { color: var(--warn); } .q-bad { color: var(--bad-text); } .q-accent { color: var(--accent); }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--good); display: inline-block; }
@@ -541,6 +542,15 @@ input[type=range]:disabled { opacity: .45; }
 .pk { border: 0; padding: 0; background: none; font: 10px/12px var(--num); color: var(--text-3); text-align: center; white-space: nowrap; cursor: pointer; }
 .pk:hover { color: var(--text); }
 .pk.over { color: var(--bad); font-weight: 600; }
+/* small things to click (the peak figure is 19 by 12, the delay 20 high): what takes the
+   click reaches 24 by 24 around them (WCAG 2.2, 2.5.8); how they look and where they sit
+   stays as it is */
+/* (the delay clips its own text, in `.t`: the box itself must not, or it would clip the
+   click area too; the peak figure lies over the dB figure in the track view) */
+.pk, .lat { position: relative; }
+.lat { overflow: visible; }
+.pk { z-index: 1; }
+.pk::after, .lat::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 24px); height: max(100%, 24px); transform: translate(-50%, -50%); }
 .stage.mixer .pk { grid-area: pk; margin-bottom: -2px; }
 /* (the tracks view: over the volume's figure, at the row's right) */
 .stage.tracks .pk { grid-area: db; justify-self: end; transform: translateY(-8px); }

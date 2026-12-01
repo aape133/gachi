@@ -16,25 +16,23 @@ pub struct DeviceInfo {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostChoice {
-    /// Steinberg ASIO (Windows, `asio` feature). Falls back to the default host if unavailable.
+    /// Steinberg ASIO (Windows, `asio` feature): the one way to a device of our own. Windows'
+    /// own sound system (WASAPI) is not used, not even when no ASIO driver is there.
     Asio,
-    /// The platform default: WASAPI on Windows, CoreAudio on macOS, ALSA/JACK on Linux.
-    Default,
     /// DAW mode: no device of our own. The DAW owns the interface; the gachi plugin hands
     /// each block over the same-PC bridge and plays back what we mix (Windows).
     Daw,
 }
 
-pub(crate) fn host(choice: HostChoice) -> cpal::Host {
+/// The ASIO host. `None` in a build without ASIO, or when ASIO cannot be had: there is
+/// then no device (nothing else is fallen back to).
+pub(crate) fn asio_host() -> Option<cpal::Host> {
     #[cfg(all(windows, feature = "asio"))]
-    if choice == HostChoice::Asio {
-        match cpal::host_from_id(cpal::HostId::Asio) {
-            Ok(h) => return h,
-            Err(e) => tracing::warn!("ASIO unavailable ({e}), using default host"),
-        }
+    match cpal::host_from_id(cpal::HostId::Asio) {
+        Ok(h) => return Some(h),
+        Err(e) => tracing::warn!("ASIO unavailable: {e}"),
     }
-    let _ = choice;
-    cpal::default_host()
+    None
 }
 
 /// Whether this build can talk to ASIO drivers.
@@ -52,11 +50,11 @@ fn asio_listing() -> Option<(Vec<DeviceInfo>, u16)> {
     crate::host_thread::run(crate::host_thread::SLOW, |kept| {
         let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
         if !kept.busy() {
-            let first = host(HostChoice::Asio)
-                .default_input_device()
+            let first = asio_host()
+                .and_then(|h| h.default_input_device())
                 .map(|d| input_channels(&d))
                 .unwrap_or(0);
-            *listed = Some((list_on_this_thread(HostChoice::Asio), first));
+            *listed = Some((list_on_this_thread(), first));
         }
         listed.clone()
     })
@@ -80,11 +78,14 @@ pub fn list_devices(choice: HostChoice) -> Vec<DeviceInfo> {
     if choice == HostChoice::Asio && ASIO_AVAILABLE {
         return asio_listing_soon().0;
     }
-    list_on_this_thread(choice)
+    // (DAW mode, or a build without ASIO: no devices of our own)
+    Vec::new()
 }
 
-fn list_on_this_thread(choice: HostChoice) -> Vec<DeviceInfo> {
-    let host = host(choice);
+fn list_on_this_thread() -> Vec<DeviceInfo> {
+    let Some(host) = asio_host() else {
+        return Vec::new();
+    };
     let mut out: Vec<DeviceInfo> = Vec::new();
     let mut add = |name: String, input: bool, inputs: u16, input_names: Vec<String>| {
         if let Some(d) = out.iter_mut().find(|d| d.id == name) {
@@ -110,12 +111,7 @@ fn list_on_this_thread(choice: HostChoice) -> Vec<DeviceInfo> {
             if let Ok(n) = d.name() {
                 let inputs = input_channels(&d);
                 // cpal has just loaded this device's driver: ask it for the channel names
-                let names = if choice == HostChoice::Asio {
-                    asio_input_names(inputs)
-                } else {
-                    Vec::new()
-                };
-                add(n, true, inputs, names);
+                add(n, true, inputs, asio_input_names(inputs));
             }
         }
     }
@@ -138,10 +134,7 @@ pub fn default_input_channels(choice: HostChoice) -> u16 {
             .map(|l| l.1);
         return listed.unwrap_or_else(|| asio_listing_soon().1);
     }
-    host(choice)
-        .default_input_device()
-        .map(|d| input_channels(&d))
-        .unwrap_or(0)
+    0
 }
 
 /// Names of the loaded ASIO driver's input channels (call on the ASIO thread, right after

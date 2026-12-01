@@ -1,15 +1,11 @@
-//! Lists audio devices for each host this build supports.
+//! Lists the ASIO devices (none in a build without ASIO).
 //!
 //! cargo run -p gachi-engine --example devices [--features asio]
 
-use gachi_engine::{list_devices, HostChoice, ASIO_AVAILABLE};
+use gachi_engine::{list_devices, HostChoice};
 
 fn main() {
-    let mut hosts = vec![("Default", HostChoice::Default)];
-    if ASIO_AVAILABLE {
-        hosts.insert(0, ("ASIO", HostChoice::Asio));
-    }
-    for (name, host) in hosts {
+    for (name, host) in [("ASIO", HostChoice::Asio)] {
         println!("== {name}");
         let devs = list_devices(host);
         if devs.is_empty() {

@@ -18,6 +18,10 @@ pub enum PeerMsg {
     },
     Status {
         audio: AudioInfo,
+        /// which safety code this member shows (`gachi_net::crypto::SAFETY_VERSION`); the
+        /// versions up to 0.8 do not say (0)
+        #[serde(default)]
+        safety: u8,
     },
     /// From the host: the room metronome. Beat 0 is at `start_us` on the **host's** clock;
     /// each peer converts with its measured clock offset to the host.
@@ -132,6 +136,23 @@ pub fn clip_chat(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::audio::MAX_CONTROL_PAYLOAD;
+
+    /// A status as the versions up to 0.8 send it (no word of the safety code) reads as
+    /// "the earlier code"; and one with a field this version does not know still reads
+    /// (as ours, with `safety`, does on those versions).
+    #[test]
+    fn a_status_reads_across_versions() {
+        let old = br#"{"t":"status","audio":{"input_ms":1.5,"sample_rate":48000,"link":"wired"}}"#;
+        let Some(PeerMsg::Status { safety, audio }) = PeerMsg::from_bytes(old) else {
+            panic!("an earlier status");
+        };
+        assert_eq!((safety, audio.sample_rate), (0, 48000));
+        let later = br#"{"t":"status","audio":{"input_ms":1.5,"sample_rate":48000,"link":"wired"},"safety":2,"later":true}"#;
+        assert!(matches!(
+            PeerMsg::from_bytes(later),
+            Some(PeerMsg::Status { safety: 2, .. })
+        ));
+    }
 
     #[test]
     fn typed_text_loses_what_cannot_be_seen() {

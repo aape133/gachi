@@ -46,6 +46,8 @@ pub const ERR_WRONG_PASSWORD: &str = "wrong_password";
 
 pub struct PeerEntry {
     pub info: PeerInfo,
+    /// which safety code it shows, once it has said (see `PeerMsg::Status`)
+    pub safety: Option<u8>,
     pub handle: Option<PeerHandle>,
     pub ui: PeerUi,
     /// the peer's address once punching got through
@@ -370,7 +372,19 @@ pub struct Session {
     pub code_since: Option<Instant>,
     /// host: members just put out, still here for a moment so the message reaches them
     kicked: Vec<(PeerId, Instant)>,
+    /// the room's safety code as last made (see `Session::safety_code`)
+    safety: Arc<std::sync::Mutex<SafetyCode>>,
     tasks: Vec<JoinHandle<()>>,
+}
+
+/// The safety code of one set of members: made on a thread of its own (it is slow on
+/// purpose), `None` until it is there.
+#[derive(Default)]
+struct SafetyCode {
+    members: Vec<(PeerId, [u8; 32])>,
+    code: Option<String>,
+    /// made since the room was last told
+    fresh: bool,
 }
 
 impl Drop for Session {
@@ -688,6 +702,7 @@ impl Session {
             id,
             PeerEntry {
                 info,
+                safety: None,
                 handle,
                 ui: PeerUi::default(),
                 route: None,
@@ -721,6 +736,7 @@ impl Session {
             id,
             &PeerMsg::Status {
                 audio: self.my_audio(),
+                safety: gachi_net::crypto::SAFETY_VERSION,
             },
         );
     }
@@ -1044,13 +1060,13 @@ impl Session {
     }
 
     /// Host: a sealed join request (passed on by the connection server). Opens it with our
-    /// join key and the room password's key (`pw`: `joinseal::password_key` of this room),
+    /// join key and the room password's key (`pw`: `joinseal::PasswordKeys` of this room),
     /// admits the newcomer, and seals the answer for it alone.
     pub fn admit_sealed(
         &mut self,
         app: &AppHandle,
         sj: &SealedJoin,
-        pw: Option<&[u8; 32]>,
+        pw: Option<&gachi_net::joinseal::PasswordKeys>,
     ) -> Admission {
         let reject = |kind, message: &str| Admission::Reject {
             kind,
@@ -1087,7 +1103,20 @@ impl Session {
                 "방장이 아직 준비 중이에요. 다시 시도해 주세요.",
             );
         }
-        let Some((plain, answer_key)) = crate::gate::JOIN_KEY.open(&eph, pw, &sealed) else {
+        let key = pw.map(|k| &k.now);
+        let Some((plain, answer_key)) = crate::gate::JOIN_KEY.open(&eph, key, &sealed) else {
+            // the right password, stretched the way the versions up to 0.8 did: not let
+            // in (that key is the weaker one), and told why. Not a wrong try either.
+            let before = pw.map(|k| &k.before);
+            if locked && crate::gate::JOIN_KEY.open(&eph, before, &sealed).is_some() {
+                tracing::info!(
+                    "join refused: the newcomer's version stretches passwords the old way"
+                );
+                return reject(
+                    ErrorKind::BadRequest,
+                    "앱을 최신 버전으로 업데이트해 주세요.",
+                );
+            }
             if locked {
                 self.bad_tries.push(now);
                 tracing::info!(tries = self.bad_tries.len(), "join with a wrong password");
@@ -1251,7 +1280,17 @@ impl Session {
                 );
             }
             PeerMsg::Profile { profile } => self.on_peer_profile(app, from, profile),
-            PeerMsg::Status { audio } => self.on_peer_status(app, from, audio),
+            PeerMsg::Status { audio, safety } => {
+                // (which safety code it shows: told with its first status)
+                let told = self.peers.get(&from).map(|p| p.safety);
+                if let Some(p) = self.peers.get_mut(&from) {
+                    p.safety = Some(safety);
+                }
+                self.on_peer_status(app, from, audio);
+                if told != Some(Some(safety)) {
+                    let _ = app.emit("room", self.room_view());
+                }
+            }
             PeerMsg::RoomState(state) => {
                 // only the host's word counts
                 if from == self.host_id() {
@@ -1485,13 +1524,55 @@ impl Session {
     }
 
     /// One code for the whole room from everyone's public key (see `room_safety_code`).
-    /// `None` until every member's key is known.
+    /// `None` until every member's key is known, and for the moment the code takes to make
+    /// after the members changed (it is made on a thread of its own; the ticker tells the
+    /// room when it is there, see `safety_code_ready`).
     pub fn safety_code(&self) -> Option<String> {
         let mut members = vec![(self.me, self.net.public_key)];
         for (&id, p) in &self.peers {
             members.push((id, p.info.key?));
         }
-        Some(gachi_net::crypto::room_safety_code(&members))
+        members.sort_by_key(|m| m.0);
+        let mut made = self.safety.lock().unwrap_or_else(|e| e.into_inner());
+        if made.members != members {
+            *made = SafetyCode {
+                members: members.clone(),
+                code: None,
+                fresh: false,
+            };
+            let slot = self.safety.clone();
+            let _ = std::thread::Builder::new()
+                .name("gachi-safety".into())
+                .spawn(move || {
+                    let code = gachi_net::crypto::room_safety_code(&members);
+                    let mut made = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    // (the members changed meanwhile: another thread is making theirs)
+                    if made.members == members {
+                        made.code = Some(code);
+                        made.fresh = true;
+                    }
+                });
+        }
+        made.code.clone()
+    }
+
+    /// Whether a safety code has been made that the room has not been told of yet.
+    fn safety_code_ready(&self) -> bool {
+        let mut made = self.safety.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut made.fresh)
+    }
+
+    /// Members whose version shows another safety code (the versions up to 0.8): their
+    /// screen cannot be compared with ours.
+    fn safety_behind(&self) -> Vec<String> {
+        self.peers
+            .values()
+            .filter(|p| {
+                p.safety
+                    .is_some_and(|v| v < gachi_net::crypto::SAFETY_VERSION)
+            })
+            .map(|p| p.info.profile.name.clone())
+            .collect()
     }
 
     /// Resample a peer whose sample rate differs from ours (known from its status).
@@ -1762,6 +1843,7 @@ impl Session {
     pub fn announce_status(&self) {
         self.broadcast(&PeerMsg::Status {
             audio: self.my_audio(),
+            safety: gachi_net::crypto::SAFETY_VERSION,
         });
     }
 
@@ -1978,7 +2060,7 @@ impl Session {
                 continue;
             };
             if st.restarts != p.restarts_seen {
-                // they changed their audio (e.g. WASAPI → ASIO): measure afresh
+                // they changed their audio (another device or buffer): measure afresh
                 p.restarts_seen = st.restarts;
                 p.settled = false;
             }
@@ -2272,6 +2354,7 @@ impl Session {
             peers: self.views(),
             invite_url: crate::deeplink::invite_url(&self.server, &self.room_state.code),
             safety_code: self.safety_code(),
+            safety_behind: self.safety_behind(),
         }
     }
 
@@ -2610,6 +2693,7 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
         jitter_worth: jitter_worth(&settings),
         show_nearby: settings.show_nearby,
         announced_in_ms: 0.0,
+        safety: Arc::default(),
         cb_seen: (0, 0),
         driver_hung: false,
         changed_in_row: 0,
@@ -2725,12 +2809,15 @@ async fn ticker(app: AppHandle) {
             }
             s.send_link_reports();
             // the device's real buffer is known once its callbacks ran: tell the room
-            // (WASAPI usually runs ~10 ms whatever was asked)
+            // (not always what was asked for)
             let now_ms = s.my_audio().input_ms;
             if (now_ms - s.announced_in_ms).abs() > 0.05 {
                 s.announced_in_ms = now_ms;
                 s.announce_status();
             }
+        }
+        if s.safety_code_ready() {
+            let _ = app.emit("room", s.room_view());
         }
         if n.is_multiple_of(15) {
             if let Some(r) = tokio::task::block_in_place(|| s.recording_failed()) {
@@ -3273,6 +3360,7 @@ mod tests {
 
     fn entry(now: Instant) -> PeerEntry {
         PeerEntry {
+            safety: None,
             info: PeerInfo {
                 seats: 0,
                 nat: None,

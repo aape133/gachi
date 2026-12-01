@@ -10,3 +10,6 @@ node_modules/
 
 # per-machine Claude Code settings
 .claude/settings.local.json
+
+# reference papers and standards: fetched per machine (the list is docs/references/README.md)
+docs/references/*/

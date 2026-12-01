@@ -52,6 +52,9 @@ fn known(m: &str) -> Option<String> {
         "비밀번호가 맞지 않아요." => tr!("app.wrong_password"),
         "이 방은 8명보다 크게 열려 있어서 gachi 새 버전이 필요해요. 업데이트한 뒤 다시 들어와 주세요." => tr!("refusal.room_open_more"),
         "이 방에는 들어갈 수 없어요." => tr!("refusal.cant_join_room"),
+        // (the host to a newcomer whose version stretches the room password the old way; the
+        // server to a host too old to seal join requests)
+        "앱을 최신 버전으로 업데이트해 주세요." => tr!("refusal.update_app"),
         _ => return None,
     })
 }

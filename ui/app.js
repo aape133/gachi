@@ -971,6 +971,7 @@
     if (!room) return;
     room.isHost = r.isHost;
     room.safetyCode = r.safetyCode;
+    room.safetyBehind = r.safetyBehind || [];
     // code, on/off and size can change (host settings, a new host, a new code)
     if (r.code && r.code !== room.code) {
       room.code = r.code;
@@ -1550,6 +1551,11 @@
     const code = room?.safetyCode;
     el.textContent = code || tr('invite.shows_once_connected');
     el.classList.toggle('pending', !code);
+    // members on a version that shows another code: theirs will not match, and that is why
+    const behind = room?.safetyBehind || [];
+    const note = $('#safety-behind');
+    note.hidden = !behind.length;
+    note.textContent = behind.length ? tr('dialog.safety_behind', { names: behind.join(', ') }) : '';
   }
   $('#btn-room').addEventListener('click', openInvite);
   $('#copy-code').addEventListener('click', () => copy(fmtCode(room.code), tr('invite.code_copied')));

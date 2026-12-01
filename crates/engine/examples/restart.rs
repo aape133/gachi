@@ -1,7 +1,7 @@
 //! Opens and closes the engine several times (like changing device settings in a room)
 //! and checks that input still arrives after each reopen.
 //!
-//! cargo run -p gachi-engine --example restart --features asio -- [asio|default] [rounds]
+//! cargo run -p gachi-engine --example restart --features asio -- asio [rounds]
 
 use gachi_engine::{Engine, EngineConfig, Frame, HostChoice, InputChannels, PacketSink};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,11 +29,7 @@ impl PacketSink for Sink {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let host = if args.first().map(String::as_str) == Some("default") {
-        HostChoice::Default
-    } else {
-        HostChoice::Asio
-    };
+    let host = HostChoice::Asio;
     let rounds: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4);
     for round in 1..=rounds {
         let c = Arc::new(Count::default());

@@ -16,7 +16,7 @@
 //!   which is authenticated too.
 //! - The receiver keeps a sliding window of seen counters, so recorded packets cannot be
 //!   replayed.
-//! - Both sides can show a short **safety code** made from the two public keys. If it
+//! - Both sides can show a short **safety code** made from the room's public keys. If it
 //!   matches on both screens, nobody (not even the signaling server) swapped the keys.
 //!
 //! Sealing runs on the audio thread: in place, no allocation, no locks.
@@ -138,13 +138,20 @@ impl Aead {
 pub struct Identity {
     secret: StaticSecret,
     pub public: [u8; 32],
+    /// when the pair was made: what the send counters of its keys start from (see
+    /// [`Identity::session_using`])
+    born: std::time::Instant,
 }
 
 impl Identity {
     pub fn generate() -> Self {
         let secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
         let public = PublicKey::from(&secret).to_bytes();
-        Self { secret, public }
+        Self {
+            secret,
+            public,
+            born: std::time::Instant::now(),
+        }
     }
 
     /// Keys for talking to one peer, with the cipher both sides pick. `None` if their key is
@@ -195,32 +202,58 @@ impl Identity {
             send: Aead::new(cipher, send),
             recv: Aead::new(cipher, recv),
             cipher,
-            counter: AtomicU64::new(0),
+            // The counter is the nonce, and the same two key pairs always give the same
+            // keys: derived a second time (a peer forgotten and back, see
+            // `Receiver::retired`), a counter from 0 would use the first one's nonces
+            // again, which breaks either cipher. So it starts at the pair's age in
+            // nanoseconds: more than any counter of earlier keys has reached, as none
+            // seals a packet per nanosecond (one takes ~200 ns).
+            counter: AtomicU64::new(self.born.elapsed().as_nanos() as u64),
         })
     }
 }
 
-/// One twelve-digit code for the whole room, e.g. "4829 1305 7716", from every member's
-/// public key. Everyone sees the same code unless someone's key was swapped on the way
-/// (a man in the middle): then that person's code differs. The host reads it out, the
-/// others compare.
+/// Rounds of stretching for the room's safety code: about a third of a second in a release
+/// build, once per change of members (see [`room_safety_code`]).
+pub const SAFETY_ROUNDS: u32 = 4_000_000;
+
+/// The version of the safety code a member shows, as it tells the room (`PeerMsg::Status`):
+/// 2 for this one. The versions up to 0.8 say nothing (0) and show twelve digits of
+/// another making, so a room with one of them in it cannot compare.
+pub const SAFETY_VERSION: u8 = 2;
+
+/// One sixteen-digit code for the whole room, e.g. "4829 1305 7716 0042", from every
+/// member's public key. Everyone sees the same code unless someone's key was swapped on
+/// the way (a man in the middle): then that person's code differs. The host reads it out,
+/// the others compare.
 ///
-/// Why 12 digits: a server in the middle would have to find keys that make the codes match.
-/// Keys are new every session, so it must do that within the seconds of connecting;
-/// 10^12 possibilities (~2^40) is far beyond that, while 6 digits would take about a second.
+/// Why sixteen digits and slow to make: whoever swaps keys does so on both sides, and is
+/// free to try key after key on each until the two codes come out alike (a birthday
+/// search: the square root of the possibilities on each side, not all of them). The
+/// twelve digits of one hash the versions up to 0.8 showed took two million tries a side:
+/// seconds, with the keys made beforehand. Sixteen digits take a hundred million a side,
+/// and every try costs `SAFETY_ROUNDS` now: about two years of one processor core for a
+/// room, where the keys are new every session and it has the moments of connecting.
+/// Slow (see `SAFETY_ROUNDS`): not for an async thread or the audio thread.
 pub fn room_safety_code(members: &[(PeerId, [u8; 32])]) -> String {
+    safety_code_rounds(members, SAFETY_ROUNDS)
+}
+
+fn safety_code_rounds(members: &[(PeerId, [u8; 32])], rounds: u32) -> String {
+    const LABEL: &[u8] = b"gachi v2 room safety";
     let mut sorted = members.to_vec();
     sorted.sort_by_key(|m| m.0);
-    let mut h = Sha256::new().chain_update(b"gachi v1 room safety");
+    let mut h = Sha256::new().chain_update(LABEL);
     for (id, key) in &sorted {
         h.update(id.to_le_bytes());
         h.update(key);
     }
-    let h = h.finalize();
-    let n = u64::from_le_bytes(h[..8].try_into().expect("8 bytes")) % 1_000_000_000_000;
+    let slow = crate::joinseal::stretch(LABEL, &[], &h.finalize(), rounds);
+    let n = u64::from_le_bytes(slow[..8].try_into().expect("8 bytes")) % 10_000_000_000_000_000;
     format!(
-        "{:04} {:04} {:04}",
-        n / 100_000_000,
+        "{:04} {:04} {:04} {:04}",
+        n / 1_000_000_000_000,
+        n / 100_000_000 % 10_000,
         n / 10_000 % 10_000,
         n % 10_000
     )
@@ -271,18 +304,38 @@ impl PeerCrypto {
     }
 }
 
-/// Remembers which counters arrived recently (WireGuard-style sliding window), so a packet
-/// is accepted at most once. Allows reordering within the window.
-#[derive(Default)]
+/// Remembers which counters arrived recently (a sliding window as in WireGuard, kept the
+/// way RFC 6479 does: a ring of words, nothing shifted), so a packet is accepted at most
+/// once. Allows reordering within the window.
+///
+/// The window is 2048 counters minus the word being filled, at least 1984: with the
+/// smallest packets and a copy of each (6000 a second) a third of a second, more than
+/// any jitter buffer holds. (It was 128: 21 ms then, less than the buffer on a bad link.)
 pub struct ReplayWindow {
     /// highest counter seen + 1 (0 = nothing yet)
     top: u64,
-    /// bit i = counter (top - 1 - i) was seen
-    bits: u128,
+    /// bit (c % 64) of word (c / 64 % WORDS) = counter c was seen, for the counters in
+    /// the window; words the window has moved past are cleared as it reaches them again
+    bits: [u64; Self::WORDS],
+}
+
+impl Default for ReplayWindow {
+    fn default() -> Self {
+        Self {
+            top: 0,
+            bits: [0; Self::WORDS],
+        }
+    }
 }
 
 impl ReplayWindow {
-    const SIZE: u64 = 128;
+    const WORDS: usize = 32;
+    /// Counters this far behind the highest are still told apart.
+    const SIZE: u64 = (Self::WORDS as u64 - 1) * 64;
+
+    fn word(counter: u64) -> usize {
+        (counter / 64) as usize % Self::WORDS
+    }
 
     /// Returns true (and records it) if `counter` is new.
     pub fn accept(&mut self, counter: u64) -> bool {
@@ -291,14 +344,23 @@ impl ReplayWindow {
         if counter == u64::MAX {
             return false;
         }
+        let bit = 1u64 << (counter % 64);
         if counter >= self.top {
-            let shift = counter + 1 - self.top;
-            self.bits = if shift >= Self::SIZE {
-                0
+            // the words the window moves into held counters a ring ago: cleared first
+            // (all of them when it moves further than the ring is long)
+            let newest = if self.top == 0 {
+                None
             } else {
-                self.bits << shift
+                Some((self.top - 1) / 64)
             };
-            self.bits |= 1;
+            let fresh = match newest {
+                Some(w) => (counter / 64 - w).min(Self::WORDS as u64),
+                None => Self::WORDS as u64,
+            };
+            for k in 0..fresh {
+                self.bits[(Self::word(counter) + Self::WORDS - k as usize) % Self::WORDS] = 0;
+            }
+            self.bits[Self::word(counter)] |= bit;
             self.top = counter + 1;
             return true;
         }
@@ -306,11 +368,11 @@ impl ReplayWindow {
         if age >= Self::SIZE {
             return false; // too old to tell: drop
         }
-        let bit = 1u128 << age;
-        if self.bits & bit != 0 {
+        let w = &mut self.bits[Self::word(counter)];
+        if *w & bit != 0 {
             return false;
         }
-        self.bits |= bit;
+        *w |= bit;
         true
     }
 }
@@ -446,19 +508,36 @@ mod tests {
     #[test]
     fn room_code_is_order_independent_and_catches_a_swapped_key() {
         let (k1, k2, k3) = ([1u8; 32], [2u8; 32], [3u8; 32]);
-        let code = room_safety_code(&[(1, k1), (2, k2), (3, k3)]);
-        assert_eq!(code, room_safety_code(&[(3, k3), (1, k1), (2, k2)]));
-        assert_eq!(code.chars().filter(|c| c.is_ascii_digit()).count(), 12);
+        let code = safety_code_rounds(&[(1, k1), (2, k2), (3, k3)], 10);
+        assert_eq!(code, safety_code_rounds(&[(3, k3), (1, k1), (2, k2)], 10));
+        assert_eq!(code.chars().filter(|c| c.is_ascii_digit()).count(), 16);
+        assert_eq!(code.len(), 19, "four groups of four: {code}");
         assert_ne!(
             code,
-            room_safety_code(&[(1, k1), (2, [9u8; 32]), (3, k3)]),
+            safety_code_rounds(&[(1, k1), (2, [9u8; 32]), (3, k3)], 10),
             "swapped key"
         );
         assert_ne!(
             code,
-            room_safety_code(&[(1, k1), (2, k2)]),
+            safety_code_rounds(&[(1, k1), (2, k2)], 10),
             "someone missing"
         );
+    }
+
+    /// The real thing: slow on purpose, and the same for the same members.
+    #[test]
+    fn the_room_code_takes_its_time() {
+        let members = [(1, [1u8; 32]), (2, [2u8; 32])];
+        let t = std::time::Instant::now();
+        let code = room_safety_code(&members);
+        let took = t.elapsed();
+        assert_eq!(code, room_safety_code(&members));
+        assert_ne!(
+            code,
+            safety_code_rounds(&members, 10),
+            "the rounds are part of it"
+        );
+        assert!(took.as_millis() >= 20, "stretched: {took:?}");
     }
 
     #[test]
@@ -517,6 +596,23 @@ mod tests {
     }
 
     #[test]
+    fn keys_made_again_do_not_take_up_used_counters() {
+        let (a, b) = (Identity::generate(), Identity::generate());
+        let first = a.session_using(Cipher::Aes256Gcm, 1, 2, &b.public).unwrap();
+        let (plain, mut wire) = ([7u8; 200], [0u8; 300]);
+        let mut last = 0;
+        for _ in 0..5000 {
+            first.seal(1, &plain, &mut wire);
+            last = u64::from_le_bytes(wire[4..12].try_into().unwrap());
+        }
+        // the same pairs again: the same keys, and so no counter the first has used
+        let again = a.session_using(Cipher::Aes256Gcm, 1, 2, &b.public).unwrap();
+        again.seal(1, &plain, &mut wire);
+        let next = u64::from_le_bytes(wire[4..12].try_into().unwrap());
+        assert!(next > last, "{next} after {last}");
+    }
+
+    #[test]
     fn replay_window() {
         let mut w = ReplayWindow::default();
         assert!(w.accept(0));
@@ -525,8 +621,58 @@ mod tests {
         assert!(w.accept(3), "late but new");
         assert!(!w.accept(3));
         assert!(w.accept(500));
-        assert!(!w.accept(5), "fell out of the window");
+        assert!(w.accept(5 + 1), "still inside the window");
         assert!(w.accept(450));
         assert!(!w.accept(450));
+        assert!(w.accept(5000));
+        assert!(!w.accept(500), "fell out of the window");
+        assert!(
+            !w.accept(5000 - ReplayWindow::SIZE),
+            "the first one too old"
+        );
+        assert!(
+            w.accept(5000 - ReplayWindow::SIZE + 1),
+            "the last one inside"
+        );
+    }
+
+    /// Against a plain record of what was seen: every counter once and no more, whatever
+    /// the order, and none refused that is inside the window and new.
+    #[test]
+    fn replay_window_takes_each_counter_once() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..20 {
+            let mut w = ReplayWindow::default();
+            let mut seen = std::collections::HashSet::new();
+            let (mut top, mut base) = (0u64, rnd() % 1000);
+            for _ in 0..20_000 {
+                // mostly near the newest, now and then far behind, a jump ahead, or a repeat
+                let c = match rnd() % 100 {
+                    0 => base + 3000 + rnd() % 5000,
+                    1..=4 => base.saturating_sub(rnd() % 4000),
+                    5..=30 => base.saturating_sub(rnd() % 300),
+                    _ => base + rnd() % 4,
+                };
+                base = base.max(c);
+                let fresh = !seen.contains(&c);
+                let inside = top == 0 || c >= top || top - 1 - c < ReplayWindow::SIZE;
+                let took = w.accept(c);
+                assert_eq!(
+                    took,
+                    fresh && inside,
+                    "round {round}: counter {c}, top {top}"
+                );
+                if took {
+                    seen.insert(c);
+                    top = top.max(c + 1);
+                }
+            }
+        }
     }
 }

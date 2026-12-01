@@ -32,7 +32,7 @@ pub use engine::{
     PeerHandle, RecordingFiles, StreamInfo,
 };
 pub use extras::{safe_name, MetronomeParams, RecOptions, RecordingResult, MIX_TRACK, SELF_TRACK};
-pub use frame::Frame;
+pub use frame::{now_us, Frame};
 pub use jitter::{JitterBuffer, JitterStats};
 pub use load::{CallbackLoad, LoadWindow};
 pub use meter::{ChannelMeters, Meter};

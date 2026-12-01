@@ -188,8 +188,10 @@ pub(crate) struct Receiver {
     /// after our network changed: punch every peer until then
     repunch_all_until: Option<Instant>,
     /// keys of removed peers. If one comes back with the same key, its keys (and their
-    /// send counter) are taken up again: deriving them anew would restart the counter at 0
-    /// and reuse nonces under the same key, which breaks the encryption.
+    /// send counter) are taken up again, and its replay window with them: the packets it
+    /// sent before are not taken a second time. (Keys derived anew do not reuse a nonce
+    /// either: their counter starts where no earlier one has been, see
+    /// `Identity::session_using`.)
     /// (and when it was removed: kept for `RETIRED_KEEP`)
     retired: HashMap<
         PeerId,
@@ -809,6 +811,8 @@ impl Receiver {
                 frame.seq = header.seq;
                 frame.frames = header.frames;
                 frame.channels = header.channels;
+                // (when it came: the jitter buffer times the sender's deliveries by it)
+                frame.at_us = gachi_engine::now_us();
                 audio::decode_samples(&header, payload, &mut frame.data);
                 if p.tx.push(*frame).is_err() {
                     tracing::trace!(sender, "peer ring full, dropping packet");
