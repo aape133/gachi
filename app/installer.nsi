@@ -224,6 +224,78 @@ Function FindWixInstall
   wix_loop_done:
 FunctionEnd
 
+; gachi: the installer carries no nsis_tauri_utils.dll. Tauri's helper did three things
+; here, and several virus scanners take it for a trojan by its looks alone (12 of 68 on
+; VirusTotal for 0.6.1, and so the whole installer with it). NSIS does them by itself:
+; - versions are compared by its own VersionCompare. The answer is as the helper gave it:
+;   0 the same, 1 this installer is newer (or what is installed is unknown), -1 it is older.
+; - the program is started through Explorer, which starts it as the signed-in user even
+;   when the installer itself was run as another (this installer never asks to be).
+; - the program's name is put into the "it is running" messages by WordReplace: the macro
+;   below is Tauri's CheckIfAppIsRunning (process.nsh of Tauri 2.13) with that one change.
+;   When Tauri's own changes, this copy is to follow it.
+!macro GachiVersionCompare installed out
+  ${VersionCompare} "${VERSION}" "${installed}" ${out}
+  ${IfThen} ${out} = 2 ${|} StrCpy ${out} -1 ${|}
+!macroend
+
+!macro GachiCheckIfAppIsRunning executablePath productName
+  !define UniqueID ${__LINE__}
+
+  ; Replace {{product_name}} placeholder in the messages with the passed product name
+  ${WordReplace} "$(appRunning)" "{{product_name}}" "${productName}" "+" $AppRunningMessage
+  ${WordReplace} "$(appRunningOkKill)" "{{product_name}}" "${productName}" "+" $AppRunningPrompt
+  ${WordReplace} "$(failedToKillApp)" "{{product_name}}" "${productName}" "+" $FailedToKillAppMessage
+
+  !insertmacro RestartManager_StartSession $RestartManagerSession
+  ${If} $RestartManagerSession != ""
+    ; The restart manager results have to stay in the registers,
+    ; the System plugin can only write its output to one of them.
+    ; `RestartManager_RegisterFile` writes its result to `$0`
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "${executablePath}"
+    ${If} $0 = 0
+      System::Call 'RSTRTMGR::RmGetList(p $RestartManagerSession, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+      ; ERROR_SUCCESS means no running processes, ERROR_MORE_DATA means there're some
+      ${If} $0 = ${ERROR_MORE_DATA}
+        ; The installer doesn't have permission to shut down the app (for example when the app runs elevated),
+        ; so RmShutdown would fail with ERROR_FAIL_SHUTDOWN. Ask the user to close it instead of offering to kill it.
+        ; `RmGetList` writes the reboot reasons to `$3`
+        IntOp $0 $3 & ${RmRebootReasonPermissionDenied}
+        ${If} $0 <> 0
+          ${WordReplace} "$(noPermissionToCloseApp)" "{{product_name}}" "${productName}" "+" $AppRunningMessage
+          StrCpy $FailedToKillAppMessage $AppRunningMessage
+          Goto kill_failed_${UniqueID}
+        ${EndIf}
+        IfSilent kill_${UniqueID} 0
+        ${IfThen} $PassiveMode != 1 ${|} MessageBox MB_OKCANCEL $AppRunningPrompt IDOK kill_${UniqueID} IDCANCEL cancel_${UniqueID} ${|}
+        kill_${UniqueID}:
+          ; Call manually here to get the result
+          ; !insertmacro RestartManager_Shutdown $RestartManagerSession
+          System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0) i .r0'
+          ${If} $0 = 0
+            Goto app_check_done_${UniqueID}
+          ${EndIf}
+        kill_failed_${UniqueID}:
+          IfSilent silent_${UniqueID} ui_${UniqueID}
+          silent_${UniqueID}:
+            !insertmacro WriteErrorToConsole "$AppRunningMessage$\n"
+            !insertmacro RestartManager_EndSession $RestartManagerSession
+            Abort
+          ui_${UniqueID}:
+            !insertmacro RestartManager_EndSession $RestartManagerSession
+            Abort $FailedToKillAppMessage
+        cancel_${UniqueID}:
+          !insertmacro RestartManager_EndSession $RestartManagerSession
+          Abort $AppRunningMessage
+        app_check_done_${UniqueID}:
+      ${EndIf}
+    ${EndIf}
+    !insertmacro RestartManager_EndSession $RestartManagerSession
+  ${EndIf}
+
+  !undef UniqueID
+!macroend
+
 Function PageReinstall
   ; Uninstall previous WiX installation if exists.
   Call FindWixInstall
@@ -248,8 +320,7 @@ Function PageReinstall
   ${EndIf}
   ${IfThen} $R0 == "" ${|} StrCpy $R4 "$(unknown)" ${|}
 
-  nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-  Pop $R0
+  !insertmacro GachiVersionCompare "$R0" $R0
 
   ; gachi: a newer version over an older one is installed over it, without asking whether
   ; to uninstall first (the files are replaced, the settings stay). The page is still shown
@@ -466,7 +537,7 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
-  nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${MAINBINARYNAME}.exe"'
 FunctionEnd
 
 ; Uninstaller Pages
@@ -590,8 +661,7 @@ Function .onInit
     ${Else}
       ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
     ${EndIf}
-    nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-    Pop $R0
+    !insertmacro GachiVersionCompare "$R0" $R0
     ; If downgrading
     ${If} $R0 = -1
       ${If} ${Silent}
@@ -709,7 +779,7 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro GachiCheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -815,7 +885,12 @@ Function .onInstSuccess
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
-      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+      ; (with arguments Explorer cannot pass on: started directly)
+      ${If} $R0 == ""
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\${MAINBINARYNAME}.exe"'
+      ${Else}
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $R0'
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -846,7 +921,7 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro GachiCheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
