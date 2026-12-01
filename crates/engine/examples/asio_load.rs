@@ -30,6 +30,7 @@ fn main() {
         buffer_size: 64,
         packet_frames: 32,
         input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
     };
     let mut engine = Engine::start(cfg, Box::new(Drop_)).expect("ASIO engine");
     engine.self_params.master.store(0.0);

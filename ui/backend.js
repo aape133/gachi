@@ -32,7 +32,7 @@
 
   const DEVICES = {
     ASIO: [
-      { id: 'focusrite', label: 'Focusrite USB ASIO', inputs: 10, inputNames: ['Analogue 1', 'Analogue 2', 'Mobile 1', 'Mobile 2', 'Loopback 1', 'Loopback 2', 'Loopback 3', 'Loopback 4', 'Loopback 5', 'Loopback 6'] },
+      { id: 'focusrite', label: 'Focusrite USB ASIO', outputs: 6, outputNames: ['Monitor 1', 'Monitor 2', 'Line 3', 'Line 4', 'Headphones 1', 'Headphones 2'], inputs: 10, inputNames: ['Analogue 1', 'Analogue 2', 'Mobile 1', 'Mobile 2', 'Loopback 1', 'Loopback 2', 'Loopback 3', 'Loopback 4', 'Loopback 5', 'Loopback 6'] },
       { id: 'volt', label: 'UA Volt ASIO' },
     ],
   };
@@ -110,7 +110,7 @@
       this._invoke = invoke;
       this._listen = listen;
       this.settings = {
-        device: '', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2',
+        device: '', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2', outputChannel: '1-2',
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3, name: '나', instrument: '기타',
         metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, cipher: 'hardware',
         // (the saved language: the app hands it to the page before it runs)
@@ -252,7 +252,7 @@
       this.ready = true;
       this._sampleRate = 48000; this._bufferFrames = 64;
       this.settings = {
-        device: 'focusrite', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2',
+        device: 'focusrite', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2', outputChannel: '1-2',
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3,
         name: WORDS.me, instrument: WORDS.inst, metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620,
         // ?theme=dark|light: the preview (and the website's demo) in that look
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.10.0'; }
+    async appVersion() { return '0.10.1'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));

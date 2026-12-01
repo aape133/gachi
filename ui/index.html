@@ -202,6 +202,9 @@
         </div>
         <div class="master">
           <span class="label" data-i18n="room.master">Master</span>
+          <label class="output-pick" id="room-output-pick" title="Output channel" data-i18n-title="settings.output_channel" hidden>
+            <select class="select" id="room-output" aria-label="Output channel" data-i18n-aria="settings.output_channel"></select>
+          </label>
           <div class="master-in">
             <div class="meter" id="master-meter" aria-hidden="true"><i></i><i></i></div>
             <input type="range" id="master-vol" min="0" max="1000" step="5" value="850" aria-label="Master" data-i18n-aria="room.master">
@@ -339,6 +342,8 @@
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_listen">Listening</h4>
+            <span class="k" data-device-only data-i18n="settings.output_channel">Output channel</span>
+            <div class="v" data-device-only><select class="select grow" id="set-output" aria-label="Output channel" data-i18n-aria="settings.output_channel"></select></div>
             <span class="k" data-i18n="settings.metronome_volume">Metronome volume</span>
             <div class="v"><input type="range" id="set-metro-vol" min="0" max="100" step="1" class="grow" aria-label="Metronome volume" data-i18n-aria="settings.metronome_volume"><span class="num" id="metro-vol-val" style="width:40px;text-align:right;font-size:12px"></span></div>
             <p class="note" data-i18n="settings.only_hear_click">Only you hear the click; it isn't sent to the others.</p>

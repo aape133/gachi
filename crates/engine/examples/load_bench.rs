@@ -89,6 +89,7 @@ mod imp {
             buffer_size: block as u32,
             packet_frames: PACKET as u16,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let sent = Arc::new(AtomicUsize::new(0));
         let mut engine =

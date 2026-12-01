@@ -12,6 +12,11 @@ pub struct DeviceInfo {
     /// the driver's names for the input channels, e.g. "Analog In 1", "Loopback 1 L"
     /// (ASIO only; empty when unknown)
     pub input_names: Vec<String>,
+    /// output channels (0 for input-only devices)
+    pub outputs: u16,
+    /// the driver's names for the output channels, e.g. "Line 3", "Phones 2 L" (ASIO only;
+    /// empty when unknown)
+    pub output_names: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,23 +92,37 @@ fn list_on_this_thread() -> Vec<DeviceInfo> {
         return Vec::new();
     };
     let mut out: Vec<DeviceInfo> = Vec::new();
-    let mut add = |name: String, input: bool, inputs: u16, input_names: Vec<String>| {
-        if let Some(d) = out.iter_mut().find(|d| d.id == name) {
-            d.has_input |= input;
-            d.has_output |= !input;
-            d.inputs = d.inputs.max(inputs);
+    // (one side of a device at a time: `channels` are that side's count and names)
+    let mut add = |name: String, input: bool, channels: u16, names: Vec<String>| {
+        let at = match out.iter().position(|d| d.id == name) {
+            Some(at) => at,
+            None => {
+                out.push(DeviceInfo {
+                    label: name.clone(),
+                    id: name,
+                    has_input: false,
+                    has_output: false,
+                    inputs: 0,
+                    input_names: Vec::new(),
+                    outputs: 0,
+                    output_names: Vec::new(),
+                });
+                out.len() - 1
+            }
+        };
+        let d = &mut out[at];
+        if input {
+            d.has_input = true;
+            d.inputs = d.inputs.max(channels);
             if d.input_names.is_empty() {
-                d.input_names = input_names;
+                d.input_names = names;
             }
         } else {
-            out.push(DeviceInfo {
-                label: name.clone(),
-                id: name,
-                has_input: input,
-                has_output: !input,
-                inputs,
-                input_names,
-            });
+            d.has_output = true;
+            d.outputs = d.outputs.max(channels);
+            if d.output_names.is_empty() {
+                d.output_names = names;
+            }
         }
     };
     if let Ok(devs) = host.input_devices() {
@@ -111,13 +130,18 @@ fn list_on_this_thread() -> Vec<DeviceInfo> {
             if let Some(n) = name_of(&d) {
                 let inputs = input_channels(&d);
                 // cpal has just loaded this device's driver: ask it for the channel names
-                add(n, true, inputs, asio_input_names(inputs));
+                add(n, true, inputs, asio_channel_names(inputs, true));
             }
         }
     }
     if let Ok(devs) = host.output_devices() {
-        devs.filter_map(|d| name_of(&d))
-            .for_each(|n| add(n, false, 0, Vec::new()));
+        for d in devs {
+            if let Some(n) = name_of(&d) {
+                let outputs = output_channels(&d);
+                // (as above: the driver cpal has just loaded)
+                add(n, false, outputs, asio_channel_names(outputs, false));
+            }
+        }
     }
     out
 }
@@ -137,10 +161,10 @@ pub fn default_input_channels(choice: HostChoice) -> u16 {
     0
 }
 
-/// Names of the loaded ASIO driver's input channels (call on the ASIO thread, right after
-/// cpal touched the device, so that driver is the loaded one).
+/// Names of the loaded ASIO driver's input (or output) channels (call on the ASIO thread,
+/// right after cpal touched the device, so that driver is the loaded one).
 #[cfg(all(windows, feature = "asio"))]
-fn asio_input_names(n: u16) -> Vec<String> {
+fn asio_channel_names(n: u16, input: bool) -> Vec<String> {
     /// `ASIOChannelInfo` (asio.h; every field a `long` but the name)
     #[repr(C)]
     struct ChannelInfo {
@@ -160,7 +184,7 @@ fn asio_input_names(n: u16) -> Vec<String> {
     for ch in 0..n as i32 {
         let mut info = ChannelInfo {
             channel: ch,
-            is_input: 1,
+            is_input: input as i32,
             is_active: 0,
             channel_group: 0,
             sample_type: 0,
@@ -185,7 +209,7 @@ fn asio_input_names(n: u16) -> Vec<String> {
 }
 
 #[cfg(not(all(windows, feature = "asio")))]
-fn asio_input_names(_n: u16) -> Vec<String> {
+fn asio_channel_names(_n: u16, _input: bool) -> Vec<String> {
     Vec::new()
 }
 
@@ -319,6 +343,15 @@ fn input_channels(d: &cpal::Device) -> u16 {
         .and_then(|it| it.map(|c| c.channels()).max())
         .unwrap_or(0);
     max.max(d.default_input_config().map(|c| c.channels()).unwrap_or(0))
+}
+
+fn output_channels(d: &cpal::Device) -> u16 {
+    let max = d
+        .supported_output_configs()
+        .ok()
+        .and_then(|it| it.map(|c| c.channels()).max())
+        .unwrap_or(0);
+    max.max(d.default_output_config().map(|c| c.channels()).unwrap_or(0))
 }
 
 pub(crate) fn find_device(

@@ -657,6 +657,11 @@ input[type=range]:disabled { opacity: .45; }
   border: 1px solid var(--hair); border-radius: var(--r); background: var(--surface);
 }
 .master .label { font-weight: 600; color: var(--text-2); white-space: nowrap; }
+/* which outputs the mix goes to, beside the word: only on a device with more than two (the
+   box is wider by about what it takes, so the fader keeps its length) */
+.master:has(.output-pick:not([hidden])) { width: 460px; }
+.output-pick { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; max-width: 132px; margin-left: -4px; }
+.output-pick .cselect { height: 26px; min-width: 0; padding: 0 8px; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); background: var(--field); }
 .master-in { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .master .meter { flex-direction: column; gap: 2px; }
 .master .meter i { height: 3px; width: 100%; border-radius: 2px; }
@@ -831,6 +836,13 @@ input[type=range]:disabled { opacity: .45; }
   .btn.leave:not(.arm) { width: 28px; padding: 0; }
   .btn.leave:not(.arm) .leave-label { display: none; }
 }
+/* the chat lies over the room until the window is wide enough for both side by side: beside
+   it the room keeps 900, which is what its wide layout (the tracks' columns, the bottom
+   row with its words) needs. Between 900 and 1220 it used to push the room into 580. */
+@media (max-width: 1219px) {
+  .chat { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(320px, 100%); box-shadow: -16px 0 40px rgba(0, 0, 0, .5); }
+  .chat-open .chat-veil { display: block; position: absolute; inset: 0; z-index: 29; background: var(--veil); border: 0; }
+}
 @media (max-width: 899px) {
   .stage.mixer { padding-left: 12px; }
   .stage.tracks { padding: 10px 12px 14px; }
@@ -846,8 +858,9 @@ input[type=range]:disabled { opacity: .45; }
   .dock .wide-label { display: none; }
   .dbtn { padding: 0 10px; }
   .master { width: auto; flex: 1; min-width: 0; }
-  .chat { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(320px, 100%); box-shadow: -16px 0 40px rgba(0, 0, 0, .5); }
-  .chat-open .chat-veil { display: block; position: absolute; inset: 0; z-index: 29; background: var(--veil); border: 0; }
+  .master:has(.output-pick:not([hidden])) { width: auto; }
+  .output-pick { max-width: 72px; }
+  .master-in { min-width: 64px; }
   .toasts { left: 12px; right: 12px; width: auto; bottom: 66px; }
   .tab-panel { padding: 20px; }
 }
@@ -889,3 +902,9 @@ input[type=range]:disabled { opacity: .45; }
 .about-ver,
 .invite-code,
 .update-versions { font-variant-numeric: tabular-nums; }
+
+/* the narrowest windows, on a device whose outputs can be picked: the input's name gives up
+   some of its width, so the master fader stays about as long as it was without the picker */
+@media (max-width: 699px) {
+  .dock:has(.output-pick:not([hidden])) .input-pick { max-width: 156px; }
+}

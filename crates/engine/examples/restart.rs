@@ -41,6 +41,7 @@ fn main() {
             buffer_size: 64,
             packet_frames: 32,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let t = std::time::Instant::now();
         let engine = match Engine::start(cfg, Box::new(Sink(c.clone()))) {

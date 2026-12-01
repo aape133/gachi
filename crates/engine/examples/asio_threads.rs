@@ -21,6 +21,7 @@ fn open(device: &str) -> Result<String, String> {
         buffer_size: 64,
         packet_frames: 32,
         input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
     };
     Engine::start(cfg, Box::new(Nowhere))
         .map(|e| format!("{} / {}", e.info.input_device, e.info.output_device))

@@ -1778,6 +1778,13 @@ impl Session {
         }
     }
 
+    /// Other outputs of the device for the mix, without reopening it.
+    pub fn set_output_live(&self, pair: (usize, usize)) {
+        if let Some(e) = &self.engine {
+            e.set_output(pair);
+        }
+    }
+
     /// Our own input + output latency (ms): what the ASIO driver reports (its buffer plus
     /// safety offset and USB transfer), else the callback sizes.
     pub fn local_ms(&self) -> f32 {
@@ -2873,14 +2880,20 @@ pub async fn reopen(
             // what was set while there was no engine to set it on (the mute button, a fader,
             // another input channel) is in what the app keeps: the newest of it goes in
             let self_ui = state.self_ui.lock().map(|u| u.clone()).unwrap_or(self_ui);
-            let input = state
+            let routing = state
                 .settings
                 .lock()
-                .map(|now| crate::settings::parse_input(&now.input_channel))
+                .map(|now| {
+                    (
+                        crate::settings::parse_input(&now.input_channel),
+                        crate::settings::parse_output(&now.output_channel),
+                    )
+                })
                 .ok();
             let said = opened.map(|engine| s.reopen_finish(engine, &settings, &self_ui));
-            if let (Ok(_), Some(input), false) = (&said, input, settings.daw_mode()) {
+            if let (Ok(_), Some((input, output)), false) = (&said, routing, settings.daw_mode()) {
                 s.set_input_live(input);
+                s.set_output_live(output);
             }
             (rec, said)
         }
@@ -3498,7 +3511,7 @@ mod tests {
         assert_eq!(clean_room_state(fine.clone(), &ours), fine);
         assert_eq!(
             gachi_lang::with("ko-KR", || clip_room_name("   ")),
-            "새 합주실"
+            "새 합주방"
         );
     }
 

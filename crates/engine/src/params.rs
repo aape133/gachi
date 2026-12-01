@@ -91,8 +91,22 @@ pub struct SelfParams {
     pub test_tone: AtomicU32,
     /// which input channels are sent (`InputChannels::encode`); changeable while running
     pub input_map: AtomicU64,
+    /// which two of the device's outputs get the mix ([`encode_output`]); changeable while
+    /// running
+    pub output_pair: AtomicU32,
     /// a recording takes your own track (on unless turned off on your card)
     pub rec: AtomicBool,
+}
+
+/// An output pair (0-based channels of the device: left, right) as one number, so the audio
+/// thread can pick up a change from an atomic.
+pub fn encode_output(pair: (usize, usize)) -> u32 {
+    (pair.0 as u32 & 0xFFFF) | (pair.1 as u32 & 0xFFFF) << 16
+}
+
+/// The pair in [`encode_output`]'s number.
+pub fn decode_output(v: u32) -> (usize, usize) {
+    ((v & 0xFFFF) as usize, (v >> 16) as usize)
 }
 
 impl Default for SelfParams {
@@ -106,6 +120,7 @@ impl Default for SelfParams {
             master: AtomicF32::new(1.0),
             test_tone: AtomicU32::new(0),
             input_map: AtomicU64::new(0),
+            output_pair: AtomicU32::new(encode_output((0, 1))),
             rec: AtomicBool::new(true),
         }
     }

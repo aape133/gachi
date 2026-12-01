@@ -53,6 +53,16 @@ pub async fn update_settings(app: AppHandle, patch: Value) -> Result<Settings, S
         }
         restart = false;
     }
+    // other outputs of the same device: live as well (not among the keys that reopen it)
+    if changed("outputChannel") {
+        let output = crate::settings::parse_output(&s.output_channel);
+        if let Some(sess) = state.session.lock().await.as_ref() {
+            sess.set_output_live(output);
+        }
+        if let Some(p) = state.preview.lock().await.as_ref() {
+            p.engine.set_output(output);
+        }
+    }
     let jitter = changed("jitterMode") || changed("jitterPackets") || changed("jitterStyle");
     if changed("verboseLog") {
         crate::settings::VERBOSE_LOG.store(s.verbose_log, std::sync::atomic::Ordering::Relaxed);
@@ -123,22 +133,25 @@ pub async fn list_devices() -> Result<Value, String> {
 }
 
 fn list_devices_now() -> Value {
-    // `inputs` = input channel count, so the UI can offer every channel / pair / mic+loopback mix
+    // `inputs` = input channel count, so the UI can offer every channel / pair / mic+loopback mix;
+    // `outputs` likewise, for the pair the mix is played on
     let map = |host| {
         // (the listing first: the first driver's channels come from it)
         let devices = engine_devices(host);
         let default_inputs = gachi_engine::device::default_input_channels(host);
         // "system default" on ASIO is the first driver: borrow its channel names
-        let default_names = devices
+        let first = devices
             .iter()
-            .find(|d| d.has_input && d.inputs == default_inputs)
-            .map(|d| d.input_names.clone())
+            .find(|d| d.has_input && d.inputs == default_inputs);
+        let default_names = first.map(|d| d.input_names.clone()).unwrap_or_default();
+        let (default_outputs, default_out_names) = first
+            .map(|d| (d.outputs, d.output_names.clone()))
             .unwrap_or_default();
         let mut list = vec![
-            json!({ "id": "", "label": gachi_lang::tr!("app.default_asio_device"), "inputs": default_inputs, "inputNames": default_names }),
+            json!({ "id": "", "label": gachi_lang::tr!("app.default_asio_device"), "inputs": default_inputs, "inputNames": default_names, "outputs": default_outputs, "outputNames": default_out_names }),
         ];
         list.extend(devices.into_iter().map(
-            |d| json!({ "id": d.id, "label": d.label, "inputs": d.inputs, "inputNames": d.input_names }),
+            |d| json!({ "id": d.id, "label": d.label, "inputs": d.inputs, "inputNames": d.input_names, "outputs": d.outputs, "outputNames": d.output_names }),
         ));
         list
     };

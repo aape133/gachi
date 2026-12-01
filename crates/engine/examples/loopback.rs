@@ -46,6 +46,7 @@ fn main() {
         buffer_size,
         packet_frames: 32,
         input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
     };
     let mut engine = match Engine::start(
         cfg,

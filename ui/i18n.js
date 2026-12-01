@@ -65,8 +65,10 @@
      (whole text on hover) if even that is not enough. Whatever a language's lengths. ── */
   const ONE_LINE = 'button, .btn, .seg > *, .label, .k, .rs-title, .dbtn';
   const ROWS = '.dock-me';
-  // (controls made of several lines on purpose)
-  const MANY_LINES = '.nearby-room, .status-strip, .invite-slot, .recent-bar, .code-chip, .plate, .lat, .swatch, .ms, .radio-row, [data-tab], .toast';
+  // (controls made of several lines on purpose; and the peak figure, which is no wider than
+  // its digits with a larger area to click around it: taken for too long, it was cut to its
+  // own width in the tracks view, and that area with it)
+  const MANY_LINES = '.nearby-room, .status-strip, .invite-slot, .recent-bar, .code-chip, .plate, .lat, .pk, .swatch, .ms, .radio-row, [data-tab], .toast';
   // (text only: an icon's shapes are not lines)
   const lines = (el) => {
     const tops = [], r = document.createRange(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);

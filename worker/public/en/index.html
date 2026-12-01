@@ -6,8 +6,8 @@
 <title>gachi - Miles apart, jam together</title>
 <meta name="description" content="gachi is an app for jamming with others over the internet. Your sound goes straight to each other, never through a server. Free and open source (GPLv3), for Windows.">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#07080a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon.svg?v=de0973a509" type="image/svg+xml">
 <link rel="canonical" href="https://gachi.band/en/">
 <link rel="alternate" hreflang="ko" href="https://gachi.band/">
@@ -39,7 +39,7 @@
   })();
 </script>
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=f50cffd323">
+<link rel="stylesheet" href="/style.css?v=3f797fb89f">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -75,6 +75,10 @@
       gachi
     </a>
     <nav class="nav">
+      <a href="#direct">Direct</a>
+      <a href="#features">Features</a>
+      <a href="#start">Get started</a>
+      <a href="#faq">FAQ</a>
       <a href="https://github.com/aape133/gachi">GitHub</a>
       <button class="icon-btn theme-btn" type="button" data-act="theme" title="Light/dark mode" aria-label="Light/dark mode"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg></button>
       <details class="lang">
@@ -85,15 +89,18 @@
           <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
         </ul>
       </details>
+      <a class="btn sm primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">Download</a>
     </nav>
   </div>
 </header>
 
 <main>
+  <!-- the headline: its second line is lit like the app's level meter -->
   <section class="hero">
-    <div class="wrap">
-      <h1>Miles apart,<br>jam together</h1>
-      <p class="lead">gachi is an app for jamming with others over the internet. Your sound goes straight to each other, never through a server.</p>
+    <div class="wrap hero-in">
+      <p class="pill"><i></i><span class="num" data-ver>Latest version</span> · Free and open source · Windows</p>
+      <h1>Miles apart,<br><span class="lit">jam together</span></h1>
+      <p class="lead">gachi is an app for jamming with others over the internet. <br>Your sound goes straight to each other, never through a server.</p>
       <div class="cta">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
@@ -101,39 +108,185 @@
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">Get the VST3 plugin</a>
       </div>
-      <p class="meta"><span class="num" data-ver>Latest version</span> · Free and open source · Windows 10 / 11 (64-bit)</p>
-      <figure class="shot">
-        <img class="shot-dark" src="/img/mixer-en-dark-1280.webp?v=74af9eeb30" srcset="/img/mixer-en-dark-1280.webp?v=74af9eeb30 1280w, /img/mixer-en-dark.webp?v=530a28c7f4 2560w" sizes="(max-width: 1040px) calc(100vw - 48px), 992px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks, each with a name plate, latency, a level meter and a volume fader" decoding="async">
-        <img class="shot-light" src="/img/mixer-en-light-1280.webp?v=c755b64aa8" srcset="/img/mixer-en-light-1280.webp?v=c755b64aa8 1280w, /img/mixer-en-light.webp?v=dd055ec935 2560w" sizes="(max-width: 1040px) calc(100vw - 48px), 992px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks, each with a name plate, latency, a level meter and a volume fader" loading="lazy" decoding="async">
+      <p class="meta">Windows 10 / 11 (64-bit) · ASIO audio interface</p>
+    </div>
+    <div class="wrap">
+      <figure class="stage-shot">
+        <div class="tilt">
+          <img class="shot-dark" src="/img/mixer-en-dark-1280.webp?v=ff498cc48e" srcset="/img/mixer-en-dark-1280.webp?v=ff498cc48e 1280w, /img/mixer-en-dark.webp?v=8828e2d00b 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" decoding="async">
+          <img class="shot-light" src="/img/mixer-en-light-1280.webp?v=2c4bbf3a14" srcset="/img/mixer-en-light-1280.webp?v=2c4bbf3a14 1280w, /img/mixer-en-light.webp?v=636e208601 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" loading="lazy" decoding="async">
+          <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
+          <div class="meters" data-master="75.706,15.935" aria-hidden="true"></div>
+        </div>
         <figcaption>Names and codes on screen are examples</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="row" id="features">
-    <div class="wrap row-in">
-      <h2>Features</h2>
-      <ul class="feats">
-        <li><h3>Direct, no server in between</h3><p>Sound goes straight between players with no relay server, uncompressed at 16 or 24 bits.</p></li>
-        <li><h3>One code, up to 16 people</h3><p>Join with a six-character code, an invite link or a QR code.</p></li>
-        <li><h3>End-to-end encrypted</h3><p>Only the people in the room can open the sound and chat. Room passwords are never sent to the server.</p></li>
-        <li><h3>Works with your DAW</h3><p>Put the VST3 plugin at the end of a DAW track to jam with your effects on. It adds no latency to your DAW.</p></li>
-        <li><h3>Per-track recording</h3><p>Each player is saved to their own file, along with the mix as you heard it.</p></li>
-        <li><h3>Everyone on the same beat</h3><p>Set the BPM, time signature and count-in, and the click sounds at the same moment for the whole room.</p></li>
-      </ul>
+  <section class="figures">
+    <div class="wrap figures-in">
+      <div><b class="num">16</b><span>People in one room</span></div>
+      <div><b class="num">24<small>bit</small></b><span>Uncompressed sound</span></div>
+      <div><b class="num">0<small>ms</small></b><span>Codec delay</span></div>
+      <div><b class="num">256<small>bit</small></b><span>End-to-end encryption (AES)</span></div>
     </div>
   </section>
 
-  <section class="row" id="start">
-    <div class="wrap row-in">
-      <h2>Get started</h2>
-      <div>
+  <!-- direct: everyone to everyone, the server only introduces -->
+  <section class="band" id="direct">
+    <div class="wrap direct-in">
+      <div class="copy reveal">
+        <p class="kicker">P2P</p>
+        <h2>No server for<br>your sound to pass</h2>
+        <p>The computers of the people in the room send sound straight to each other. There is no trip out to a relay server and back, and that's time saved.</p>
+        <ul class="ticks">
+          <li><b>The connection server only introduces you.</b> Once you have found each other, sound and chat never pass through it.</li>
+          <li><b>It's sent as it is, uncompressed.</b> Sound goes out at 16 or 24 bits with no codec, so no time is spent packing and unpacking it.</li>
+          <li><b>The buffer sets itself.</b> It watches each person's connection and stays at the smallest size that doesn't drop out.</li>
+        </ul>
+      </div>
+      <figure class="mesh reveal" aria-label="Five people connected directly to one another, with the connection server off to the side, only introducing them">
+        <svg viewBox="0 0 520 440" role="img" aria-hidden="true">
+          <g class="wires">
+            <path d="M260 70 L420 186"/><path d="M260 70 L359 374"/><path d="M260 70 L161 374"/><path d="M260 70 L100 186"/>
+            <path d="M420 186 L359 374"/><path d="M420 186 L161 374"/><path d="M420 186 L100 186"/>
+            <path d="M359 374 L161 374"/><path d="M359 374 L100 186"/>
+            <path d="M161 374 L100 186"/>
+          </g>
+          <g class="pulses">
+            <path d="M260 70 L420 186"/><path d="M359 374 L260 70"/><path d="M260 70 L161 374"/><path d="M100 186 L260 70"/>
+            <path d="M420 186 L359 374"/><path d="M161 374 L420 186"/><path d="M420 186 L100 186"/>
+            <path d="M359 374 L161 374"/><path d="M100 186 L359 374"/>
+            <path d="M161 374 L100 186"/>
+          </g>
+          <g class="server">
+            <path d="M428 66 L352 134"/>
+            <rect x="388" y="22" width="130" height="44" rx="6"/>
+            <text x="453" y="41">Connection server</text>
+            <text class="sub" x="453" y="56">introduces only</text>
+          </g>
+          <g class="people">
+            <g style="--c:#6e8bff"><circle cx="260" cy="70" r="30"/><text x="260" y="75">Alex</text></g>
+            <g style="--c:#ff7a7a"><circle cx="420" cy="186" r="30"/><text x="420" y="191">Mia</text></g>
+            <g style="--c:#3ddc84"><circle cx="359" cy="374" r="30"/><text x="359" y="379">Leo</text></g>
+            <g style="--c:#f5c04a"><circle cx="161" cy="374" r="30"/><text x="161" y="379">Chloe</text></g>
+            <g style="--c:#b08cff"><circle cx="100" cy="186" r="30"/><text x="100" y="191">Noah</text></g>
+          </g>
+        </svg>
+      </figure>
+    </div>
+  </section>
+
+  <!-- features, each with a piece of the app -->
+  <section class="band" id="features">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">Features</p>
+        <h2>Just what a jam needs, done right</h2>
+      </div>
+      <div class="bento">
+        <article class="tile w4 reveal">
+          <h3>See where the delay comes from</h3>
+          <p>Each person's delay is split into their device, the network, the buffer and your device, so you can tell at once what to fix.</p>
+          <div class="demo lat">
+            <div class="lat-total"><b class="num">14.8</b><span>ms · from Mia to me <em>example</em></span></div>
+            <div class="lat-bar" aria-hidden="true"><i style="flex:2.4;background:var(--seg-in)"></i><i style="flex:6.1;background:var(--seg-net)"></i><i style="flex:4;background:var(--seg-jit)"></i><i style="flex:2.3;background:var(--seg-out)"></i></div>
+            <ul class="legend">
+              <li><i style="background:var(--seg-in)"></i>Their device<span class="num">2.4</span></li>
+              <li><i style="background:var(--seg-net)"></i>Network<span class="num">6.1</span></li>
+              <li><i style="background:var(--seg-jit)"></i>Buffer<span class="num">4.0</span></li>
+              <li><i style="background:var(--seg-out)"></i>My device<span class="num">2.3</span></li>
+            </ul>
+          </div>
+        </article>
+        <article class="tile w2 reveal">
+          <h3>One code gets you in</h3>
+          <p>A six-character code, an invite link or a QR code, whichever is handy.</p>
+          <div class="demo">
+            <div class="code num" aria-label="Room code example K7M-Q2X"><span>K</span><span>7</span><span>M</span><em></em><span>Q</span><span>2</span><span>X</span></div>
+          </div>
+        </article>
+        <article class="tile w2 reveal">
+          <h3>Only the room can open it</h3>
+          <p>Sound and chat are end-to-end encrypted. Room passwords are never sent to the server.</p>
+          <div class="demo">
+            <div class="safety num" aria-label="Security check code example"><span>9346</span><span>7256</span><span>0616</span><span>8844</span></div>
+            <p class="fine">If everyone sees the same numbers, no one is listening in between.</p>
+          </div>
+        </article>
+        <article class="tile w2 reveal">
+          <h3>Everyone on the same beat</h3>
+          <p>The metronome clicks at the same moment for the whole room.</p>
+          <div class="demo metro">
+            <span class="bpm num">120<small>BPM</small></span>
+            <span class="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          </div>
+        </article>
+        <article class="tile w2 reveal">
+          <h3>A recording per person</h3>
+          <p>A WAV or FLAC file for each track, along with the mix as you heard it.</p>
+          <ul class="demo files num" aria-hidden="true">
+            <li><i style="--c:#ff7a7a"></i>01 Mia (Vocals).wav</li>
+            <li><i style="--c:#3ddc84"></i>02 Leo (Bass).wav</li>
+            <li><i style="--c:#f5c04a"></i>03 Chloe (Drums).wav</li>
+            <li><i style="--c:var(--text-3)"></i>Mix.wav</li>
+          </ul>
+        </article>
+        <article class="tile w3 reveal">
+          <h3>Works with your DAW</h3>
+          <p>Put the VST3 plugin at the end of a track to jam with your effects on. It adds no latency to your DAW.</p>
+          <div class="demo chain">
+            <span class="node">Guitar track<small>Amp · reverb</small></span>
+            <span class="arrow" aria-hidden="true">→</span>
+            <span class="node me">gachi VST3<small>Sends and receives</small></span>
+            <span class="arrow" aria-hidden="true">→</span>
+            <span class="node">DAW output<small>You + everyone</small></span>
+          </div>
+        </article>
+        <article class="tile w3 reveal">
+          <h3>Pick your output channels <span class="new">New</span></h3>
+          <p>On an audio interface with several outputs, choose which pair the jam plays on. Switching makes no gap in the sound.</p>
+          <div class="demo outs num" aria-hidden="true">
+            <span>1/2</span><span class="on">3/4</span><span>5/6</span><span>7/8</span>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- the room's two views -->
+  <section class="band" id="views">
+    <div class="wrap views-in">
+      <div class="copy reveal">
+        <p class="kicker">Two views</p>
+        <h2>A mixer for a wide window,<br>tracks for a narrow one</h2>
+        <p>It opens in the view that fits your window and remembers the one you pick. Everyone has a color, so they are easy to find.</p>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" data-view="mixer" aria-pressed="false">Mixer</button>
+          <button type="button" data-view="tracks" aria-pressed="true">Tracks</button>
+        </div>
+      </div>
+      <figure class="view-shot reveal" data-view="tracks">
+        <img class="v-tracks shot-dark" src="/img/tracks-en-dark.webp?v=4295ac837b" width="1240" height="1560" alt="Tracks view: one row per person, with the name plate, buttons, meter and volume side by side" loading="lazy" decoding="async">
+        <img class="v-tracks shot-light" src="/img/tracks-en-light.webp?v=59c6b1b835" width="1240" height="1560" alt="Tracks view: one row per person, with the name plate, buttons, meter and volume side by side" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-en-dark.webp?v=8828e2d00b" width="2560" height="1600" alt="Mixer view: one vertical strip per person" loading="lazy" decoding="async">
+        <img class="v-mixer shot-light" src="/img/mixer-en-light.webp?v=636e208601" width="2560" height="1600" alt="Mixer view: one vertical strip per person" loading="lazy" decoding="async">
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="start">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">Get started</p>
+        <h2>Start in three steps</h2>
+      </div>
       <ol class="steps">
-        <li><h3>Install</h3><p>Run the installer, then pick your audio interface in Settings.</p></li>
-        <li><h3>Create a room</h3><p>Create a room and send the code or invite link to the people you play with.</p></li>
-        <li><h3>Play together</h3><p>When your friends join with the code, you hear each other right away.</p></li>
+        <li class="reveal"><h3>Install</h3><p>Run the installer, then pick your audio interface in Settings.</p></li>
+        <li class="reveal"><h3>Create a room</h3><p>Create a room and send the code or invite link to the people you play with.</p></li>
+        <li class="reveal"><h3>Play together</h3><p>When your friends join with the code, you hear each other right away.</p></li>
       </ol>
-      <div class="needs">
+      <div class="needs reveal">
         <h3>What you need</h3>
         <ul>
           <li>Windows 10 / 11 (64-bit)</li>
@@ -141,13 +294,15 @@
           <li>A wired connection is recommended. Bigger rooms need plenty of upload speed.</li>
         </ul>
       </div>
-      </div>
     </div>
   </section>
 
-  <section class="row" id="faq">
-    <div class="wrap row-in">
-      <h2>FAQ</h2>
+  <section class="band" id="faq">
+    <div class="wrap narrow">
+      <div class="head reveal">
+        <p class="kicker">FAQ</p>
+        <h2>FAQ</h2>
+      </div>
       <div class="faq">
         <details>
           <summary>How much delay is there?</summary>
@@ -169,6 +324,22 @@
       </div>
     </div>
   </section>
+
+  <!-- the last call -->
+  <section class="final">
+    <div class="eq" aria-hidden="true"></div>
+    <div class="wrap final-in">
+      <h2>Start playing <span class="lit">together</span></h2>
+      <div class="cta">
+        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+          Download for Windows
+        </a>
+        <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">Get the VST3 plugin</a>
+      </div>
+      <p class="meta"><span class="num" data-ver>Latest version</span> · Free · GPLv3</p>
+    </div>
+  </section>
 </main>
 
 <footer class="foot">
@@ -183,6 +354,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=e4a7d967f3" defer></script>
+<script src="/main.js?v=3bbd543d99" defer></script>
 </body>
 </html>

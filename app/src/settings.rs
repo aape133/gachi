@@ -15,6 +15,10 @@ pub struct Settings {
     pub sample_rate: u32,
     pub buffer_size: u32,
     pub input_channel: String,
+    /// the two outputs of the device the mix is played on, 1-based: "1-2", "3-4"
+    /// (files from before 0.10.1 lack it: the first two, as it always was)
+    #[serde(default = "default_output")]
+    pub output_channel: String,
     pub quality: String,
     pub packet_size: u16,
     pub jitter_mode: String,
@@ -147,6 +151,7 @@ impl Default for Settings {
             sample_rate: 48_000,
             buffer_size: 64,
             input_channel: "1-2".into(),
+            output_channel: default_output(),
             // 16 bit unless picked otherwise: two thirds of the upload, which is what most
             // connections are short of; 24 bit is for those who want it
             quality: "pcm16".into(),
@@ -313,6 +318,7 @@ impl Settings {
             buffer_size: self.buffer_size,
             packet_frames: self.packet_size,
             input: parse_input(&self.input_channel),
+            output: parse_output(&self.output_channel),
         }
     }
 }
@@ -339,6 +345,26 @@ pub fn parse_input(s: &str) -> InputChannels {
         None => ch(s).map(InputChannels::Mono),
     };
     parsed.unwrap_or(InputChannels::Stereo(0, 1))
+}
+
+fn default_output() -> String {
+    "1-2".into()
+}
+
+/// The output pair from the UI's value (1-based channel numbers, `"3-4"`), 0-based. What
+/// cannot be read is the first two.
+pub fn parse_output(s: &str) -> (usize, usize) {
+    let ch = |t: &str| {
+        t.trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n >= 1)
+            .map(|n| n - 1)
+    };
+    s.split_once('-')
+        .and_then(|(a, b)| ch(a).zip(ch(b)))
+        .filter(|(a, b)| a != b)
+        .unwrap_or((0, 1))
 }
 
 #[cfg(test)]
@@ -437,6 +463,16 @@ mod tests {
         );
         assert_eq!(parse_input("0"), InputChannels::Stereo(0, 1), "1-based");
         assert_eq!(parse_input("x"), InputChannels::Stereo(0, 1));
+        assert_eq!(parse_output("1-2"), (0, 1));
+        assert_eq!(parse_output("5-6"), (4, 5));
+        for odd in ["", "3", "0-1", "2-2", "x-y"] {
+            assert_eq!(parse_output(odd), (0, 1), "{odd:?}");
+        }
+        // a settings file from before the output could be picked
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("outputChannel");
+        let read: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(read.output_channel, "1-2");
     }
 
     #[test]

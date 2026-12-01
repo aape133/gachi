@@ -90,6 +90,9 @@ pub struct EngineConfig {
     /// frames per network packet; 0 = follow the device's block (see [`auto_packet_frames`])
     pub packet_frames: u16,
     pub input: InputChannels,
+    /// the two outputs of the device (0-based: left, right) the mix is played on; the
+    /// device's other outputs get silence. A pair the device does not have: its first two.
+    pub output: (usize, usize),
 }
 
 /// The largest packet "automatic" makes: a lost packet is a hole this long (1.3 ms at
@@ -341,6 +344,11 @@ impl Engine {
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(128);
         let self_params = Arc::new(SelfParams::default());
         self_params.input_map.store(cfg.input.encode(), Relaxed);
+        if cfg.host != HostChoice::Daw {
+            self_params
+                .output_pair
+                .store(crate::params::encode_output(cfg.output), Relaxed);
+        }
         let self_meter = Arc::new(Meter::default());
         let input_meters = Arc::new(ChannelMeters::default());
         let master_meter = Arc::new(Meter::default());
@@ -600,6 +608,16 @@ impl Engine {
     pub fn set_input(&self, input: InputChannels) {
         if !self.is_daw() {
             self.self_params.input_map.store(input.encode(), Relaxed);
+        }
+    }
+
+    /// Plays on other outputs of the device from now on (no reopening of it). DAW mode always
+    /// hands the plugin its stereo.
+    pub fn set_output(&self, pair: (usize, usize)) {
+        if !self.is_daw() {
+            self.self_params
+                .output_pair
+                .store(crate::params::encode_output(pair), Relaxed);
         }
     }
 
@@ -1795,15 +1813,68 @@ impl OutputProcessor {
         // never past full scale: the driver would hard-clip (no delay added)
         self.limiter.process(mix);
 
-        let ch = self.channels;
-        for (o, m) in out.chunks_exact_mut(ch).zip(mix.as_chunks::<2>().0) {
-            if ch == 1 {
-                o[0] = (m[0] + m[1]) * 0.5;
-            } else {
-                o[0] = m[0];
-                o[1] = m[1];
-                o[2..].fill(0.0);
-            }
+        let pair = crate::params::decode_output(self.params.output_pair.load(Relaxed));
+        route_out(out, mix, self.channels, pair);
+    }
+}
+
+/// The stereo `mix` onto the device's `ch` interleaved outputs: on the two of `pair` (left,
+/// right), silence on the others. A pair the device does not have (or one output named
+/// twice) is its first two; a device with one output gets both sides, halved.
+fn route_out(out: &mut [f32], mix: &[f32], ch: usize, pair: (usize, usize)) {
+    let (a, b) = if pair.0 < ch && pair.1 < ch && pair.0 != pair.1 {
+        pair
+    } else {
+        (0, 1)
+    };
+    for (o, m) in out.chunks_exact_mut(ch).zip(mix.as_chunks::<2>().0) {
+        if ch == 1 {
+            o[0] = (m[0] + m[1]) * 0.5;
+        } else {
+            o.fill(0.0);
+            o[a] = m[0];
+            o[b] = m[1];
+        }
+    }
+}
+
+#[cfg(test)]
+mod output_route_tests {
+    use super::route_out;
+
+    #[test]
+    fn the_mix_goes_to_the_pair_picked_and_nowhere_else() {
+        let mix = [0.5, -0.25, 0.1, 0.2];
+        let mut out = [9.0f32; 12]; // (six outputs, two frames, with something left in them)
+        route_out(&mut out, &mix, 6, (2, 3));
+        assert_eq!(
+            out,
+            [0.0, 0.0, 0.5, -0.25, 0.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.0, 0.0]
+        );
+        // the sides the other way round, if asked so
+        route_out(&mut out, &mix, 6, (5, 4));
+        assert_eq!(out[..6], [0.0, 0.0, 0.0, 0.0, -0.25, 0.5]);
+    }
+
+    #[test]
+    fn a_pair_the_device_lacks_is_its_first_two() {
+        let mix = [0.5, -0.25];
+        for pair in [(2, 3), (1, 2), (0, 0), (7, 0)] {
+            let mut out = [9.0f32; 2];
+            route_out(&mut out, &mix, 2, pair);
+            assert_eq!(out, [0.5, -0.25], "{pair:?}");
+        }
+        // one output: both sides, halved
+        let mut out = [9.0f32; 1];
+        route_out(&mut out, &mix, 1, (2, 3));
+        assert_eq!(out, [0.125]);
+    }
+
+    #[test]
+    fn a_pair_survives_its_packing() {
+        use crate::params::{decode_output, encode_output};
+        for pair in [(0, 1), (2, 3), (30, 31), (5, 4)] {
+            assert_eq!(decode_output(encode_output(pair)), pair);
         }
     }
 }
@@ -1861,6 +1932,7 @@ mod daw_tests {
             buffer_size: 64,
             packet_frames: 32,
             input: InputChannels::Mono(0),
+            output: (0, 1),
         };
         let mut engine = Engine::start(cfg, Box::new(Count(sent.clone())))
             .expect("DAW mode starts without a plugin");
@@ -2005,6 +2077,7 @@ mod daw_tests {
             buffer_size: 64,
             packet_frames: 32,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let mut engine =
             Engine::start(cfg, Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
@@ -2132,6 +2205,7 @@ mod monitor_tests {
             buffer_size: 64, // asked for
             packet_frames: 0,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let sh = shared();
         let stats = sh.input_cb.clone();
@@ -2202,6 +2276,7 @@ mod monitor_tests {
             buffer_size: 96,
             packet_frames: 64,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (_cmd_tx, cmd_rx) = rtrb::RingBuffer::new(8);
@@ -2240,6 +2315,7 @@ mod monitor_tests {
             buffer_size: block as u32,
             packet_frames: packet,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let sh = shared();
         let params = sh.self_params.clone();
@@ -2337,6 +2413,7 @@ mod monitor_tests {
             buffer_size: 64,
             packet_frames: 32,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let sh = shared();
         sh.self_params.monitor.store(true, Relaxed);
@@ -2502,6 +2579,7 @@ mod monitor_tests {
             buffer_size: 64,
             packet_frames: 32,
             input: InputChannels::Stereo(0, 1),
+            output: (0, 1),
         };
         let wire = Arc::new(std::sync::Mutex::new(Vec::new()));
         // the player

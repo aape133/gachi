@@ -566,6 +566,9 @@
   }
 
   /** what changes on my own strip and the bottom bar (the settings, my buttons) */
+  /* (the narrow window of the stylesheet: there the bottom row's words give way to icons) */
+  const NARROW = matchMedia('(max-width: 899px)');
+  NARROW.addEventListener('change', () => { if (room) syncSelfControls(); });
   function syncSelfControls() {
     const s = backend.getSettings(), self = backend.self;
     const daw = s.connection === 'daw';
@@ -582,6 +585,9 @@
     $('#room-input-pick').hidden = daw;
     syncDawChip();
     fillInputSelect($('#room-input'), s);
+    // (a device with two outputs has nothing to pick; the DAW has its own outputs)
+    $('#room-output-pick').hidden = daw || (outputCount(s) <= 2 && (s.outputChannel || '1-2') === '1-2');
+    fillOutputSelect($('#room-output'), s, NARROW.matches);
     const st = strips.get('self'); if (!st) return;
     const el = st.el;
     el.style.setProperty('--tc', colorOf('self'));
@@ -807,6 +813,7 @@
     updatePeer(p);
   });
   $('#room-input').addEventListener('change', (e) => backend.updateSettings({ inputChannel: e.target.value }));
+  $('#room-output').addEventListener('change', (e) => backend.updateSettings({ outputChannel: e.target.value }));
   stage.addEventListener('dblclick', (e) => {
     const t = e.target; if (t.type !== 'range') return;
     // (a fader's 0 dB is not its slider's 0)
@@ -1618,12 +1625,18 @@
     return backend.getDevices().find((d) => d.id === s.device)?.inputNames || [];
   }
   const chName = (names, c) => names[c - 1] || tr('input.input_n', { n: c });
-  /** "Loopback 1" + "Loopback 2" → "Loopback 1/2" */
-  function pairName(names, c) {
+  /** "Loopback 1" + "Loopback 2" → "Loopback 1/2" (unnamed: "Input 1/2", or `unnamed`'s) */
+  function pairName(names, c, unnamed = 'input.input_n') {
     const a = names[c - 1], b = names[c];
-    if (!a || !b) return tr('input.input_n', { n: `${c}/${c + 1}` });
+    if (!a || !b) return tr(unnamed, { n: `${c}/${c + 1}` });
     const ma = a.match(/^(.*?)(\d+)\s*([LR]?)$/i), mb = b.match(/^(.*?)(\d+)\s*([LR]?)$/i);
     if (ma && mb && ma[1] === mb[1]) return ma[3] && mb[3] ? `${ma[1]}${ma[2]}` : `${ma[1]}${ma[2]}/${mb[2]}`;
+    // outputs named for two things at once ("Out 1/SPDIF 1", "Out 2/SPDIF 2"): by
+    // what they begin with, "Out 1/2" (the picker beside the master fader is narrow)
+    if (unnamed !== 'input.input_n') {
+      const sa = a.match(/^(\D*?)(\d+)(?!\d)/), sb = b.match(/^(\D*?)(\d+)(?!\d)/);
+      if (sa && sb && sa[1] && sa[1] === sb[1] && +sb[2] === +sa[2] + 1) return `${sa[1]}${sa[2]}/${sb[2]}`;
+    }
     return `${a} / ${b}`;
   }
   function inputOptions(n, names = []) {
@@ -1649,6 +1662,31 @@
       // a saved routing the device doesn't have (e.g. switched to a 2-channel device)
       const extra = new Option(tr('input.input_n_not', { n: s.inputChannel }), s.inputChannel);
       sel.add(extra); sel.value = s.inputChannel;
+    }
+  }
+  /* ── where the mix is played: a stereo pair of the device's outputs ── */
+  function outputCount(s) {
+    const dev = backend.getDevices().find((d) => d.id === s.device);
+    return Math.max(2, Math.min(64, dev?.outputs || 2));
+  }
+  /* (`short`: the numbers alone, "3/4": the room's own picker in a narrow window, where the
+     driver's names would leave the master fader no room) */
+  function fillOutputSelect(sel, s, short = false) {
+    const n = outputCount(s);
+    const names = backend.getDevices().find((d) => d.id === s.device)?.outputNames || [];
+    const now = s.outputChannel || '1-2';
+    const key = `${s.device}|${n}|${short}|${names.join(',')}`;
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key;
+      let html = '';
+      for (let c = 1; c + 1 <= n; c += 2) html += `<option value="${c}-${c + 1}">${esc(short ? `${c}/${c + 1}` : pairName(names, c, 'output.output_n'))}</option>`;
+      sel.innerHTML = html;
+    }
+    sel.value = now;
+    if (sel.value !== now) {
+      // a saved pair the device doesn't have (it plays on the first two meanwhile)
+      const extra = new Option(short ? now.replace('-', '/') : tr('output.output_n_not', { n: now.replace('-', '/') }), now);
+      sel.add(extra); sel.value = now;
     }
   }
   function usedChannels(v) {
@@ -1887,6 +1925,7 @@
     Promise.resolve(backend.openControlPanel?.()).catch((e) => toast(e.message));
   });
   $('#set-input').addEventListener('change', (e) => backend.updateSettings({ inputChannel: e.target.value }));
+  $('#set-output').addEventListener('change', (e) => backend.updateSettings({ outputChannel: e.target.value }));
   const jbRange = $('[data-key-range=jitterPackets]');
   jbRange.addEventListener('input', () => { paintRange(jbRange); backend.updateSettings({ jitterPackets: +jbRange.value }); });
   $('#set-nearby').addEventListener('change', (e) => backend.updateSettings({ showNearby: e.target.checked }));
@@ -2035,6 +2074,7 @@
     $('#device-warn').hidden = !dev?.warn;
     $('#device-warn').textContent = dev?.warn || '';
     fillInputSelect($('#set-input'), s);
+    fillOutputSelect($('#set-output'), s);
     buildChannelMeters(s);
     metroVol.value = s.metronomeVolume ?? 60; paintRange(metroVol);
     syncMetroVol();
