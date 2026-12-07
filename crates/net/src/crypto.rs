@@ -4,6 +4,21 @@
 //!   signaling with our candidates.
 //! - For each peer: shared secret → HKDF-SHA256 → one key per direction (so the two sides
 //!   never use the same key and nonce).
+//! - **Against a quantum computer later** (someone who keeps today's packets until one can
+//!   undo X25519): two peers of the versions from 0.11 on make a second shared secret with
+//!   ML-KEM-768 (FIPS 203) once they have found a path to each other, before anything is
+//!   sealed, and the keys come from both secrets together (a hybrid: as strong as the
+//!   stronger of the two, so a flaw found in the newer ML-KEM costs nothing). The peer with
+//!   the higher id sends its ML-KEM key (`KemOffer`), the other one encapsulates to it and
+//!   answers with the ciphertext (`KemAnswer`); see [`Identity::hybrid_to`] and
+//!   [`Identity::hybrid_from`].
+//!   Those two packets travel in the clear and nobody signs them. They need not be: both
+//!   go into the key derivation next to the X25519 secret, so whoever changes either on
+//!   the way gets two sides whose keys differ and who open nothing of each other's (and
+//!   try again), not a session it can read. What says the X25519 keys are the right ones
+//!   is the safety code, as before; it holds against a quantum computer too, since it
+//!   has to be forged while the room is on, not later.
+//!   With a peer on an older version the keys are X25519's alone, as they were.
 //! - The cipher is AES-256-GCM when both machines have AES in hardware (AES-NI + PCLMULQDQ
 //!   on x86, the crypto extensions on ARM; nearly every PC since 2011-2015), else
 //!   ChaCha20-Poly1305, which is fast without it. Both are equally strong; on a recent desktop CPU
@@ -24,9 +39,10 @@
 use aes_gcm::Aes256Gcm;
 use chacha20poly1305::aead::AeadInOut;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
-use gachi_proto::audio::{self, SEALED_HEADER, TAG_LEN};
+use gachi_proto::audio::{self, KEM_CT_LEN, KEM_KEY_LEN, SEALED_HEADER, TAG_LEN};
 use gachi_proto::PeerId;
 use hkdf::Hkdf;
+use libcrux_ml_kem::mlkem768;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -102,6 +118,14 @@ impl Cipher {
             Self::ChaCha20Poly1305 => b"gachi v1 audio",
         }
     }
+
+    /// The same for keys made from both secrets (X25519 and ML-KEM).
+    fn label_for_hybrid_keys(self) -> &'static [u8] {
+        match self {
+            Self::Aes256Gcm => b"gachi v2 audio x25519+ml-kem-768 aes-256-gcm",
+            Self::ChaCha20Poly1305 => b"gachi v2 audio x25519+ml-kem-768 chacha20-poly1305",
+        }
+    }
 }
 
 /// One direction's key.
@@ -143,10 +167,22 @@ impl Aead {
     }
 }
 
-/// Our key pair for one session.
+/// What the ML-KEM exchange adds to a peer's keys: the secret, and what was sent to make it.
+struct Kem<'a> {
+    shared: &'a [u8],
+    /// the higher id's ML-KEM key, as the encapsulating side got it
+    key: &'a [u8],
+    /// the ciphertext, as the decapsulating side got it
+    ct: &'a [u8],
+}
+
+/// Our key pairs for one session.
 pub struct Identity {
     secret: StaticSecret,
     pub public: [u8; 32],
+    /// our ML-KEM-768 pair (`None`: this side does as the versions before 0.11 did, in
+    /// tests)
+    kem: Option<Box<mlkem768::MlKem768KeyPair>>,
     /// when the pair was made: what the send counters of its keys start from (see
     /// [`Identity::session_using`])
     born: std::time::Instant,
@@ -156,15 +192,89 @@ impl Identity {
     pub fn generate() -> Self {
         let secret = StaticSecret::random();
         let public = PublicKey::from(&secret).to_bytes();
+        // (the thread's generator: a ChaCha stream keyed from the system's randomness)
+        let seed: [u8; 64] = rand::random();
         Self {
             secret,
             public,
+            kem: Some(Box::new(mlkem768::generate_key_pair(seed))),
             born: std::time::Instant::now(),
         }
     }
 
-    /// Keys for talking to one peer, with the cipher both sides pick. `None` if their key is
-    /// invalid (low-order point).
+    /// The same identity as the versions before 0.11 had it: no ML-KEM pair, so it makes
+    /// no offer and answers none.
+    #[cfg(test)]
+    pub(crate) fn before_0_11(mut self) -> Self {
+        self.kem = None;
+        self
+    }
+
+    /// Our ML-KEM key, to offer to a peer with a lower id (`None`: see [`Identity::kem`]).
+    pub fn kem_key(&self) -> Option<&[u8; KEM_KEY_LEN]> {
+        self.kem.as_deref().map(|k| k.pk())
+    }
+
+    /// The lower id's part of the ML-KEM exchange: encapsulates to the key the peer
+    /// offered. Returns the ciphertext to answer with and the keys for this peer (from
+    /// X25519 and ML-KEM together). `None` if either of the peer's keys is invalid, or we
+    /// have no ML-KEM pair ourselves (then we answer nothing, like an older version).
+    pub fn hybrid_to(
+        &self,
+        my_id: PeerId,
+        their_id: PeerId,
+        their: &PeerKey,
+        offered: &[u8],
+    ) -> Option<(Box<[u8; KEM_CT_LEN]>, PeerCrypto)> {
+        self.kem.as_ref()?;
+        let key = mlkem768::MlKem768PublicKey::try_from(offered).ok()?;
+        // (FIPS 203's check of an encapsulation key: every coefficient reduced)
+        if !mlkem768::validate_public_key(&key) {
+            return None;
+        }
+        let (ct, shared) = mlkem768::encapsulate(&key, rand::random());
+        let keys = self.derive(
+            Cipher::pick(aes_offered(), their.aes),
+            my_id,
+            their_id,
+            &their.public,
+            Some(Kem {
+                shared: shared.as_slice(),
+                key: offered,
+                ct: ct.as_slice(),
+            }),
+        )?;
+        Some((Box::new(*ct.as_slice()), keys))
+    }
+
+    /// The higher id's part: opens the ciphertext the peer answered our offer with.
+    /// A ciphertext that was not made for our key gives keys all the same (ML-KEM says
+    /// nothing about it, by design), which then open nothing.
+    pub fn hybrid_from(
+        &self,
+        my_id: PeerId,
+        their_id: PeerId,
+        their: &PeerKey,
+        ct: &[u8],
+    ) -> Option<PeerCrypto> {
+        let pair = self.kem.as_deref()?;
+        let sent = mlkem768::MlKem768Ciphertext::try_from(ct).ok()?;
+        let shared = mlkem768::decapsulate(pair.private_key(), &sent);
+        self.derive(
+            Cipher::pick(aes_offered(), their.aes),
+            my_id,
+            their_id,
+            &their.public,
+            Some(Kem {
+                shared: shared.as_slice(),
+                key: pair.pk(),
+                ct,
+            }),
+        )
+    }
+
+    /// Keys for talking to one peer from X25519 alone (what the versions before 0.11 use),
+    /// with the cipher both sides pick. `None` if their key is invalid (low-order point).
     pub fn session_with(
         &self,
         my_id: PeerId,
@@ -183,6 +293,17 @@ impl Identity {
         their_id: PeerId,
         their_public: &[u8; 32],
     ) -> Option<PeerCrypto> {
+        self.derive(cipher, my_id, their_id, their_public, None)
+    }
+
+    fn derive(
+        &self,
+        cipher: Cipher,
+        my_id: PeerId,
+        their_id: PeerId,
+        their_public: &[u8; 32],
+        kem: Option<Kem<'_>>,
+    ) -> Option<PeerCrypto> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(*their_public));
         if !shared.was_contributory() {
             return None;
@@ -193,12 +314,29 @@ impl Identity {
         } else {
             (their_public, &self.public)
         };
-        let mut info = Vec::with_capacity(64 + 32);
-        info.extend_from_slice(cipher.label_for_keys());
+        let mut info = Vec::with_capacity(64 + 128);
+        let mut secret = [0u8; 64];
+        secret[..32].copy_from_slice(shared.as_bytes());
+        let secret = match &kem {
+            None => {
+                info.extend_from_slice(cipher.label_for_keys());
+                &secret[..32]
+            }
+            // both secrets, X25519's first (each 32 bytes: nothing to tell apart), and
+            // everything the two sides sent each other for them: the keys only come out
+            // alike when both saw the same ML-KEM key and the same ciphertext
+            Some(k) => {
+                info.extend_from_slice(cipher.label_for_hybrid_keys());
+                info.extend_from_slice(&Sha256::digest(k.key));
+                info.extend_from_slice(&Sha256::digest(k.ct));
+                secret[32..].copy_from_slice(k.shared);
+                &secret[..]
+            }
+        };
         info.extend_from_slice(lo);
         info.extend_from_slice(hi);
         let mut okm = [0u8; 64];
-        Hkdf::<Sha256>::new(None, shared.as_bytes())
+        Hkdf::<Sha256>::new(None, secret)
             .expand(&info, &mut okm)
             .ok()?;
         let (lo_to_hi, hi_to_lo) = okm.split_at(32);
@@ -211,6 +349,7 @@ impl Identity {
             send: Aead::new(cipher, send),
             recv: Aead::new(cipher, recv),
             cipher,
+            hybrid: kem.is_some(),
             // The counter is the nonce, and the same two key pairs always give the same
             // keys: derived a second time (a peer forgotten and back, see
             // `Receiver::retired`), a counter from 0 would use the first one's nonces
@@ -280,12 +419,19 @@ pub struct PeerCrypto {
     send: Aead,
     recv: Aead,
     cipher: Cipher,
+    hybrid: bool,
     counter: AtomicU64,
 }
 
 impl PeerCrypto {
     pub fn cipher(&self) -> Cipher {
         self.cipher
+    }
+
+    /// The keys come from X25519 and ML-KEM together (false: from X25519 alone, with a
+    /// peer on a version before 0.11).
+    pub fn hybrid(&self) -> bool {
+        self.hybrid
     }
 
     /// Seals `plain` (an encoded inner packet) into `out` as a `Sealed` packet.
@@ -443,6 +589,118 @@ mod tests {
             let (wire, len) = sealed_audio(&b);
             assert!(open(&a, &wire[..len]).is_some());
         }
+    }
+
+    fn key_of(i: &Identity) -> PeerKey {
+        PeerKey {
+            public: i.public,
+            aes: aes_in_hardware(),
+        }
+    }
+
+    /// The ML-KEM exchange between `lo` (id 1) and `hi` (id 2), with what travels between
+    /// them passed through `offer` and `answer` (someone on the path).
+    fn hybrid_pair(
+        offer: impl Fn(&mut [u8]),
+        answer: impl Fn(&mut [u8]),
+    ) -> (PeerCrypto, PeerCrypto) {
+        let (lo, hi) = (Identity::generate(), Identity::generate());
+        let mut offered = *hi.kem_key().unwrap();
+        offer(&mut offered);
+        let (mut ct, k_lo) = lo.hybrid_to(1, 2, &key_of(&hi), &offered).unwrap();
+        answer(&mut ct[..]);
+        let k_hi = hi.hybrid_from(2, 1, &key_of(&lo), &ct[..]).unwrap();
+        (k_lo, k_hi)
+    }
+
+    #[test]
+    fn hybrid_keys_open_each_other_and_not_the_x25519_ones() {
+        let (lo, hi) = hybrid_pair(|_| {}, |_| {});
+        assert!(lo.hybrid() && hi.hybrid());
+        let (wire, len) = sealed_audio(&lo);
+        assert!(open(&hi, &wire[..len]).is_some());
+        assert!(open(&lo, &wire[..len]).is_none(), "one key per direction");
+        let (wire, len) = sealed_audio(&hi);
+        assert!(open(&lo, &wire[..len]).is_some());
+
+        // the same two identities with X25519 alone: other keys altogether
+        let (a, b) = (Identity::generate(), Identity::generate());
+        let (ct, k_a) = a
+            .hybrid_to(1, 2, &key_of(&b), b.kem_key().unwrap())
+            .unwrap();
+        let k_b = b.hybrid_from(2, 1, &key_of(&a), &ct[..]).unwrap();
+        let classic = b.session_with(2, 1, &key_of(&a)).unwrap();
+        assert!(!classic.hybrid());
+        let (wire, len) = sealed_audio(&k_a);
+        assert!(open(&k_b, &wire[..len]).is_some());
+        assert!(open(&classic, &wire[..len]).is_none());
+    }
+
+    /// Whoever undoes X25519 later has its secret and everything that was sent, and still
+    /// not the keys: with the ML-KEM secret wrong, nothing opens.
+    #[test]
+    fn the_x25519_secret_alone_does_not_give_the_hybrid_keys() {
+        let (lo, hi) = (Identity::generate(), Identity::generate());
+        let (ct, k_lo) = lo
+            .hybrid_to(1, 2, &key_of(&hi), hi.kem_key().unwrap())
+            .unwrap();
+        // the attacker: X25519's secret (it has hi's X25519 key pair here), the offered
+        // key and the ciphertext as they went by, but not hi's ML-KEM secret key
+        let stranger = Identity::generate();
+        let guess = mlkem768::decapsulate(
+            stranger.kem.as_deref().unwrap().private_key(),
+            &mlkem768::MlKem768Ciphertext::try_from(&ct[..]).unwrap(),
+        );
+        let attacker = hi
+            .derive(
+                k_lo.cipher(),
+                2,
+                1,
+                &lo.public,
+                Some(Kem {
+                    shared: guess.as_slice(),
+                    key: hi.kem_key().unwrap(),
+                    ct: &ct[..],
+                }),
+            )
+            .unwrap();
+        let (wire, len) = sealed_audio(&k_lo);
+        assert!(open(&attacker, &wire[..len]).is_none());
+        // (and with the right secret the same derivation does open it)
+        let k_hi = hi.hybrid_from(2, 1, &key_of(&lo), &ct[..]).unwrap();
+        assert!(open(&k_hi, &wire[..len]).is_some());
+    }
+
+    #[test]
+    fn an_offer_or_an_answer_changed_on_the_way_gives_keys_that_open_nothing() {
+        // one bit of the ciphertext
+        let (lo, hi) = hybrid_pair(|_| {}, |ct| ct[100] ^= 1);
+        let (wire, len) = sealed_audio(&lo);
+        assert!(open(&hi, &wire[..len]).is_none());
+        // one bit of the offered key (still a valid key: the low bit of a coefficient)
+        let (lo, hi) = hybrid_pair(|key| key[0] ^= 1, |_| {});
+        let (wire, len) = sealed_audio(&hi);
+        assert!(open(&lo, &wire[..len]).is_none());
+    }
+
+    #[test]
+    fn an_invalid_offer_or_answer_is_turned_down() {
+        let (lo, hi) = (Identity::generate(), Identity::generate());
+        // a coefficient that is not reduced (all ones: 4095 > 3328)
+        let mut bad = *hi.kem_key().unwrap();
+        bad[..3].fill(0xFF);
+        assert!(lo.hybrid_to(1, 2, &key_of(&hi), &bad).is_none());
+        assert!(lo.hybrid_to(1, 2, &key_of(&hi), &bad[..100]).is_none());
+        assert!(hi.hybrid_from(2, 1, &key_of(&lo), &[0u8; 100]).is_none());
+        // an identity as before 0.11 neither answers nor opens
+        let old = Identity::generate().before_0_11();
+        assert!(old.kem_key().is_none());
+        assert!(old
+            .hybrid_to(1, 2, &key_of(&hi), hi.kem_key().unwrap())
+            .is_none());
+        assert!(old
+            .hybrid_from(2, 1, &key_of(&lo), &[0u8; KEM_CT_LEN])
+            .is_none());
     }
 
     #[test]
@@ -611,6 +869,7 @@ mod tests {
         Identity {
             secret,
             public,
+            kem: None,
             born: std::time::Instant::now(),
         }
     }

@@ -21,7 +21,7 @@
 <meta property="og:locale:alternate" content="ja_JP">
 <meta property="og:title" content="gachi - Miles apart, jam together">
 <meta property="og:description" content="gachi is an app for jamming with others over the internet. Free and open source, for Windows.">
-<meta property="og:image" content="https://gachi.band/img/og-en.png?v=df27edac51">
+<meta property="og:image" content="https://gachi.band/img/og-en.png?v=babfdda8f6">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/en/">
@@ -38,8 +38,10 @@
     setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
   })();
 </script>
+<link rel="preload" as="image" href="/img/mixer-en-dark-1280.webp?v=1ae5439eac" imagesrcset="/img/mixer-en-dark-1280.webp?v=1ae5439eac 1280w, /img/mixer-en-dark.webp?v=707e1654ba 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-en-light-1280.webp?v=2c4bbf3a14" imagesrcset="/img/mixer-en-light-1280.webp?v=2c4bbf3a14 1280w, /img/mixer-en-light.webp?v=636e208601 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=3f797fb89f">
+<link rel="stylesheet" href="/style.css?v=4e59ad39b9">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -89,7 +91,7 @@
           <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
         </ul>
       </details>
-      <a class="btn sm primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">Download</a>
+      <a class="btn sm primary" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">Download</a>
     </nav>
   </div>
 </header>
@@ -101,20 +103,24 @@
       <p class="pill"><i></i><span class="num" data-ver>Latest version</span> · Free and open source · Windows</p>
       <h1>Miles apart,<br><span class="lit">jam together</span></h1>
       <p class="lead">gachi is an app for jamming with others over the internet. <br>Your sound goes straight to each other, never through a server.</p>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Download for Windows
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">Get the VST3 plugin</a>
       </div>
-      <p class="meta">Windows 10 / 11 (64-bit) · ASIO audio interface</p>
+      <p class="meta" data-for="pc">Windows 10 / 11 (64-bit) · ASIO audio interface</p>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="Link copied"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>Send the link to your PC</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachi runs on a Windows PC. Send yourself the link and download it there.</p>
     </div>
     <div class="wrap">
       <figure class="stage-shot">
         <div class="tilt">
-          <img class="shot-dark" src="/img/mixer-en-dark-1280.webp?v=ff498cc48e" srcset="/img/mixer-en-dark-1280.webp?v=ff498cc48e 1280w, /img/mixer-en-dark.webp?v=8828e2d00b 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" decoding="async">
-          <img class="shot-light" src="/img/mixer-en-light-1280.webp?v=2c4bbf3a14" srcset="/img/mixer-en-light-1280.webp?v=2c4bbf3a14 1280w, /img/mixer-en-light.webp?v=636e208601 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" loading="lazy" decoding="async">
+          <img class="shot-dark" src="/img/mixer-en-dark-1280.webp?v=1ae5439eac" srcset="/img/mixer-en-dark-1280.webp?v=1ae5439eac 1280w, /img/mixer-en-dark.webp?v=707e1654ba 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-light" src="/img/mixer-en-light-1280.webp?v=2c4bbf3a14" srcset="/img/mixer-en-light-1280.webp?v=2c4bbf3a14 1280w, /img/mixer-en-light.webp?v=636e208601 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="The gachi room in mixer view: eight tracks side by side, each with latency, a level meter and a volume fader; below, the input and output channel pickers and the master volume" loading="lazy" fetchpriority="high" decoding="async">
           <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
           <div class="meters" data-master="75.706,15.935" aria-hidden="true"></div>
         </div>
@@ -127,7 +133,7 @@
     <div class="wrap figures-in">
       <div><b class="num">16</b><span>People in one room</span></div>
       <div><b class="num">24<small>bit</small></b><span>Uncompressed sound</span></div>
-      <div><b class="num">0<small>ms</small></b><span>Codec delay</span></div>
+      <div><b class="num">100<small>%</small></b><span>Open source code</span></div>
       <div><b class="num">256<small>bit</small></b><span>End-to-end encryption (AES)</span></div>
     </div>
   </section>
@@ -267,9 +273,9 @@
         </div>
       </div>
       <figure class="view-shot reveal" data-view="tracks">
-        <img class="v-tracks shot-dark" src="/img/tracks-en-dark.webp?v=4295ac837b" width="1240" height="1560" alt="Tracks view: one row per person, with the name plate, buttons, meter and volume side by side" loading="lazy" decoding="async">
+        <img class="v-tracks shot-dark" src="/img/tracks-en-dark.webp?v=a316f7b832" width="1240" height="1560" alt="Tracks view: one row per person, with the name plate, buttons, meter and volume side by side" loading="lazy" decoding="async">
         <img class="v-tracks shot-light" src="/img/tracks-en-light.webp?v=59c6b1b835" width="1240" height="1560" alt="Tracks view: one row per person, with the name plate, buttons, meter and volume side by side" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-en-dark.webp?v=8828e2d00b" width="2560" height="1600" alt="Mixer view: one vertical strip per person" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-en-dark.webp?v=707e1654ba" width="2560" height="1600" alt="Mixer view: one vertical strip per person" loading="lazy" decoding="async">
         <img class="v-mixer shot-light" src="/img/mixer-en-light.webp?v=636e208601" width="2560" height="1600" alt="Mixer view: one vertical strip per person" loading="lazy" decoding="async">
       </figure>
     </div>
@@ -330,13 +336,17 @@
     <div class="eq" aria-hidden="true"></div>
     <div class="wrap final-in">
       <h2>Start playing <span class="lit">together</span></h2>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Download for Windows
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">Get the VST3 plugin</a>
       </div>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="Link copied"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>Send the link to your PC</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachi runs on a Windows PC. Send yourself the link and download it there.</p>
       <p class="meta"><span class="num" data-ver>Latest version</span> · Free · GPLv3</p>
     </div>
   </section>
@@ -354,6 +364,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=3bbd543d99" defer></script>
+<script src="/main.js?v=05ba721f47" defer></script>
 </body>
 </html>

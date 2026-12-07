@@ -92,6 +92,27 @@ async function openRoom(maxPeers = 4, locked = false) {
   return { host, code: opened.code, key: opened.host_key };
 }
 
+test("a host's ML-KEM join key is handed to newcomers; one that is no such key is left out", async () => {
+  const kem = "5a".repeat(1184);
+  for (const [given, handed] of [[kem, kem], [kem.slice(2), undefined], ["zz".repeat(1184), undefined], [7, undefined]]) {
+    const host = await connect("/ws/host");
+    host.send(hostOpen({ join_kem: given }));
+    const opened = await host.next();
+    assert.equal(opened.t, "opened");
+    const c = await connect(`/ws/join/${opened.code}`);
+    const hello = await c.next();
+    assert.deepEqual(hello, { t: "host", join_key: JOIN_KEY, ...(handed ? { join_kem: handed } : {}), locked: false });
+    // (a request with the ciphertext in front of it, as such a newcomer sends: passed on whole)
+    const sealed = "c1".repeat(1088 + 900);
+    c.send({ t: "join", eph: "11".repeat(32), pw: false, sealed });
+    const req = await host.next();
+    assert.equal(req.t, "join_request");
+    assert.equal(req.sealed, sealed);
+    c.close();
+    host.close();
+  }
+});
+
 test("host admits and rejects; the newcomer only ever talks to the Worker briefly", async () => {
   const { host, code } = await openRoom(4, true);
 

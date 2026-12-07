@@ -215,6 +215,10 @@ mod live {
     #[tokio::test]
     #[ignore]
     async fn github_answers() {
+        // (rustls marks ring as having no post-quantum key exchange, from 0.23.47 on. True, and
+        // known: what must outlast a quantum computer is sealed on top of TLS, see
+        // `gachi_net::joinseal`; the other provider needs a C toolchain to build)
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let reply = super::fetch().await.expect("reply");
         let (status, body) = super::split(&reply).expect("http");

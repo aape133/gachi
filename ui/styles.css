@@ -14,27 +14,27 @@
    button, a switch's knob, a menu's row) takes --r-in (4px) so its curve follows the outer
    one. Circles (dots, knobs) and hairline bars (meters) keep their own shape. */
 :root {
-  --bg: #0b0c0e;          /* the window */
-  --panel: #0e0f12;       /* bars, side panels */
-  --surface: #121317;     /* cards, strips, menus, windows */
-  --field: #16181d;       /* fields and lists inside them */
-  --well: #1b1d22;        /* meter and slider tracks */
-  --hair: #1e2026;        /* hairlines */
-  --line-2: #24262d;
-  --line: #2a2d35;        /* borders */
-  --line-3: #3a3e48;      /* strong borders, knob rings */
+  --bg: #1c1d22;          /* the window */
+  --panel: #1f2026;       /* bars, side panels */
+  --surface: #23252b;     /* cards, strips, menus, windows */
+  --field: #282a31;       /* fields and lists inside them */
+  --well: #2f3139;        /* meter and slider tracks */
+  --hair: #31333c;        /* hairlines */
+  --line-2: #373a43;
+  --line: #3e424c;        /* borders */
+  --line-3: #505461;      /* strong borders, knob rings */
   --text: #e8e9ec;
   --text-2: #b4b7bf;
-  --text-3: #8b8f99;
-  --text-4: #80848f;      /* the faintest text (4.5:1 on every ground) */
-  --dim: #6f7380;         /* not text: dots, strokes */
+  --text-3: #9fa3ad;
+  --text-4: #9a9ea9;      /* the faintest text (4.5:1 on every ground) */
+  --dim: #80848f;         /* not text: dots, strokes */
   --inv: #e8e9ec;         /* a filled button */
   --inv-text: #0b0c0e;    /* and its text; also text on any filled colour */
   --accent: #6e8bff;
-  --accent-bg: #11141f;
-  --accent-line: #2b3550;
+  --accent-bg: #1f2334;
+  --accent-line: #3a476a;
   --accent-text: #c9d6ff;
-  --accent-dim: #24305a;
+  --accent-dim: #323f70;
   --solo: #6ea8ff;
   --good: #3ddc84;
   /* the meters' green, yellow and red, apart from the text's (the light theme has its own,
@@ -42,24 +42,24 @@
   --m-good: #3ddc84;
   --m-warn: #f5c04a;
   --m-bad: #ff5a5f;
-  --good-bg: #0f2418;
-  --good-line: #1f5a36;
+  --good-bg: #193423;
+  --good-line: #2a6d43;
   --warn: #f5c04a;
-  --warn-bg: #1e1a10;
-  --warn-line: #5a4a1c;
+  --warn-bg: #2e291b;
+  --warn-line: #6b5a25;
   --bad: #ff5a5f;
   --bad-text: #ff7a7e;
-  --bad-line: #3a2326;
-  --rec-bg: #22121a;      /* a strip being recorded */
+  --bad-line: #4f3136;
+  --rec-bg: #331f29;      /* a strip being recorded */
   --veil: rgba(4, 5, 7, .72);
   --shadow: 0 12px 30px rgba(0, 0, 0, .5);
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, .5);
   --hi: inset 0 1px 0 rgba(255, 255, 255, .04);
-  --plate: 22%;           /* how much of a track's colour its name plate takes */
+  --plate: 24%;           /* how much of a track's colour its name plate takes */
   --seg-in: #e8e9ec;
   --seg-net: #6ea8ff;
-  --seg-jit: #3e5f99;
-  --seg-out: #6f7380;
+  --seg-jit: #4f72b3;
+  --seg-out: #868a96;
   --r: 6px;
   --r-in: 4px;
   --font: "Pretendard Variable", Pretendard, "Pretendard JP Variable", -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;

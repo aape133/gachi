@@ -551,6 +551,11 @@ fn parsers_survive_mutated_packets() {
     seeds.push(buf[..n].to_vec());
     let n = audio::encode_bye(&mut buf, 1);
     seeds.push(buf[..n].to_vec());
+    let mut kem = [0u8; audio::MAX_KEM];
+    let n = audio::encode_kem(&mut kem, false, 1, 0xDEAD_BEEF, a.kem_key().unwrap());
+    seeds.push(kem[..n].to_vec());
+    let n = audio::encode_kem(&mut kem, true, 1, 0xDEAD_BEEF, &[3u8; audio::KEM_CT_LEN]);
+    seeds.push(kem[..n].to_vec());
     // a STUN answer (binding success, XOR-MAPPED-ADDRESS) for the transaction below
     let txid = [7u8; 12];
     let mut stun_ok = vec![0x01, 0x01, 0x00, 0x0C, 0x21, 0x12, 0xA4, 0x42];
@@ -641,6 +646,14 @@ fn parsers_survive_mutated_packets() {
                         audio::decode_samples(&header, payload, &mut frames);
                     }
                 }
+            }
+            // (the ML-KEM library gets whatever has the right length: a key that is none
+            // is turned down, a ciphertext that is none gives keys that open nothing)
+            Ok(audio::Packet::KemOffer { key, .. }) => {
+                let _ = a.hybrid_to(1, 2, &peer(&b), key);
+            }
+            Ok(audio::Packet::KemAnswer { ct, .. }) => {
+                let _ = b.hybrid_from(2, 1, &peer(&a), ct);
             }
             _ => {}
         }
@@ -1135,5 +1148,169 @@ mod behind_routers {
         );
         assert!(outcome(&a).is_some(), "a did not get through");
         assert!(outcome(&b).is_some(), "b did not get through");
+    }
+}
+
+/// The ML-KEM exchange between two peers (see `recv::Pq`).
+mod kem {
+    use super::*;
+    use gachi_proto::audio::{KEM_CT_LEN, MAX_KEM};
+
+    /// A peer as the versions before 0.11 are: X25519 alone, and deaf to offers.
+    fn start_old(stun: &str, id: PeerId) -> Net {
+        let g = Gathered::gather(&[stun.to_string()]).unwrap().before_0_11();
+        Net::start(g, cfg(id)).unwrap()
+    }
+
+    /// Tells `net` of `of` as the room does. Returns where `of`'s audio comes out.
+    fn introduce(net: &Net, of: &Net) -> rtrb::Consumer<Frame> {
+        let (tx, rx) = rtrb::RingBuffer::<Frame>::new(64);
+        net.add_peer(of.cfg.my_id, tx);
+        net.set_candidates(of.cfg.my_id, of.candidates.clone(), of.token, of.peer_key());
+        rx
+    }
+
+    /// The keys `net`'s audio thread seals with for `peer`, once it has them.
+    fn keys_for(net: &Net, peer: PeerId) -> Arc<PeerCrypto> {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Some(r) = net.routes.load().iter().find(|r| r.0 == peer) {
+                return r.2.clone();
+            }
+            assert!(Instant::now() < deadline, "never got keys for peer {peer}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A packet of audio with this sequence number gets from `from` into `rx` (sent again
+    /// every 50 ms: the receiver takes one copy).
+    fn audio_arrives(from: &Net, rx: &mut rtrb::Consumer<Frame>, seq: u32) {
+        let mut sender = from.sender();
+        let f = Frame {
+            seq,
+            channels: 2,
+            frames: 32,
+            ..Frame::EMPTY
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut resend = Instant::now();
+        loop {
+            if Instant::now() >= resend {
+                sender.send(&f);
+                resend += Duration::from_millis(50);
+            }
+            while let Ok(got) = rx.pop() {
+                if got.seq == seq {
+                    return;
+                }
+            }
+            assert!(Instant::now() < deadline, "audio {seq} never arrived");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn two_peers_of_this_version_seal_with_keys_from_both_secrets() {
+        let stun = spawn_stun();
+        let (a, b) = (start(&stun, 1), start(&stun, 2));
+        let (mut a_rx, mut b_rx) = (introduce(&a, &b), introduce(&b, &a));
+        wait_connected(&a, 2);
+        wait_connected(&b, 1);
+        // (the app is told of the peer only once there are keys: see `Receiver::set_route`)
+        assert!(a.routes.load().iter().any(|r| r.0 == 2));
+        assert!(keys_for(&a, 2).hybrid() && keys_for(&b, 1).hybrid());
+        audio_arrives(&a, &mut b_rx, 1);
+        audio_arrives(&b, &mut a_rx, 1);
+        let t = Instant::now();
+        while !(a.stats(2).unwrap().hybrid && b.stats(1).unwrap().hybrid) {
+            assert!(t.elapsed() < Duration::from_secs(5), "the app is not told");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// With the lower id and with the higher one (the one that would offer, and the one
+    /// that would answer).
+    #[test]
+    fn a_peer_on_an_older_version_is_met_with_x25519_keys() {
+        for (old_id, new_id) in [(1, 2), (2, 1)] {
+            let stun = spawn_stun();
+            let (old, new) = (start_old(&stun, old_id), start(&stun, new_id));
+            let (mut old_rx, mut new_rx) = (introduce(&old, &new), introduce(&new, &old));
+            wait_connected(&old, new_id);
+            wait_connected(&new, old_id);
+            let (k_old, k_new) = (keys_for(&old, new_id), keys_for(&new, old_id));
+            assert!(!k_old.hybrid() && !k_new.hybrid());
+            assert_eq!(k_old.cipher(), k_new.cipher());
+            audio_arrives(&old, &mut new_rx, 1);
+            audio_arrives(&new, &mut old_rx, 1);
+            assert!(!new.stats(old_id).unwrap().hybrid);
+        }
+    }
+
+    #[test]
+    fn offers_and_answers_made_up_later_change_no_keys() {
+        let stun = spawn_stun();
+        let (a, b) = (start(&stun, 1), start(&stun, 2));
+        let (mut a_rx, mut b_rx) = (introduce(&a, &b), introduce(&b, &a));
+        audio_arrives(&a, &mut b_rx, 1);
+        audio_arrives(&b, &mut a_rx, 1);
+        let (k_a, k_b) = (keys_for(&a, 2), keys_for(&b, 1));
+
+        // someone who saw the punch tokens go by, from the peers' own addresses: an answer
+        // for b (the higher id), an offer for a
+        let mut out = [0u8; MAX_KEM];
+        let n = audio::encode_kem(&mut out, true, 1, a.token, &[0x55; KEM_CT_LEN]);
+        a.socket.send_to(&out[..n], b.candidates[0]).unwrap();
+        let other = crypto::Identity::generate();
+        let n = audio::encode_kem(&mut out, false, 2, b.token, other.kem_key().unwrap());
+        b.socket.send_to(&out[..n], a.candidates[0]).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        assert!(Arc::ptr_eq(&k_a, &keys_for(&a, 2)));
+        assert!(Arc::ptr_eq(&k_b, &keys_for(&b, 1)));
+        audio_arrives(&a, &mut b_rx, 2);
+        audio_arrives(&b, &mut a_rx, 2);
+    }
+
+    /// An answer nobody asked for, before the two have met: the keys from it open nothing,
+    /// and the real answer replaces them.
+    #[test]
+    fn a_made_up_answer_that_came_first_gives_way_to_the_real_one() {
+        let stun = spawn_stun();
+        let (a, b) = (start(&stun, 1), start(&stun, 2));
+        let mut b_rx = introduce(&b, &a);
+        thread::sleep(Duration::from_millis(100));
+        let mut out = [0u8; MAX_KEM];
+        let n = audio::encode_kem(&mut out, true, 1, a.token, &[0x55; KEM_CT_LEN]);
+        a.socket.send_to(&out[..n], b.candidates[0]).unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        let mut a_rx = introduce(&a, &b);
+        audio_arrives(&a, &mut b_rx, 1);
+        audio_arrives(&b, &mut a_rx, 1);
+        assert!(keys_for(&a, 2).hybrid() && keys_for(&b, 1).hybrid());
+    }
+
+    /// One side forgets the peer for longer than it keeps a departed peer's keys, and meets
+    /// it again; the other never noticed. Whichever of the two it is, they come to the
+    /// same keys again. (Takes ~15 s: the keys are kept for 5 s in tests.)
+    #[test]
+    fn a_side_that_forgot_the_keys_gets_keys_again() {
+        for forgets in [1, 2] {
+            let stun = spawn_stun();
+            let (a, b) = (start(&stun, 1), start(&stun, 2));
+            let (mut a_rx, mut b_rx) = (introduce(&a, &b), introduce(&b, &a));
+            audio_arrives(&a, &mut b_rx, 1);
+            audio_arrives(&b, &mut a_rx, 1);
+
+            let (x, y) = if forgets == 1 { (&a, &b) } else { (&b, &a) };
+            x.remove_peer(y.cfg.my_id);
+            thread::sleep(Duration::from_millis(5300));
+            let mut x_rx = introduce(x, y);
+            let y_rx = if forgets == 1 { &mut b_rx } else { &mut a_rx };
+            audio_arrives(x, y_rx, 2);
+            audio_arrives(y, &mut x_rx, 2);
+            assert!(keys_for(x, y.cfg.my_id).hybrid() && keys_for(y, x.cfg.my_id).hybrid());
+        }
     }
 }

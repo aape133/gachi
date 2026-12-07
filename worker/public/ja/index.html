@@ -21,7 +21,7 @@
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="gachi - 離れていても、一緒にセッション">
 <meta property="og:description" content="gachiは、インターネットで一緒に演奏できるセッションアプリです。無料のオープンソース、Windows用。">
-<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=d5202f80ef">
+<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=b5c9524829">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/ja/">
@@ -38,8 +38,10 @@
     setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
   })();
 </script>
+<link rel="preload" as="image" href="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" imagesrcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" imagesrcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=3f797fb89f">
+<link rel="stylesheet" href="/style.css?v=4e59ad39b9">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -89,7 +91,7 @@
           <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja" aria-current="page">日本語</a></li>
         </ul>
       </details>
-      <a class="btn sm primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">ダウンロード</a>
+      <a class="btn sm primary" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">ダウンロード</a>
     </nav>
   </div>
 </header>
@@ -101,20 +103,24 @@
       <p class="pill"><i></i><span class="num" data-ver>最新バージョン</span> · 無料のオープンソース · Windows</p>
       <h1>離れていても、<br><span class="lit">一緒にセッション</span></h1>
       <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。<br>音はサーバーを通らず、お互いに直接届きます。</p>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Windows版をダウンロード
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3プラグインをダウンロード</a>
       </div>
-      <p class="meta">Windows 10 / 11（64ビット） · ASIOオーディオインターフェイス</p>
+      <p class="meta" data-for="pc">Windows 10 / 11（64ビット） · ASIOオーディオインターフェイス</p>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="リンクをコピーしました"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PCにリンクを送る</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。</p>
     </div>
     <div class="wrap">
       <figure class="stage-shot">
         <div class="tilt">
-          <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=e82644f164" srcset="/img/mixer-ja-dark-1280.webp?v=e82644f164 1280w, /img/mixer-ja-dark.webp?v=4ff695efe1 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" decoding="async">
-          <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" srcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" decoding="async">
+          <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" srcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" srcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
           <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
           <div class="meters" data-master="76.178,15.463" aria-hidden="true"></div>
         </div>
@@ -127,7 +133,7 @@
     <div class="wrap figures-in">
       <div><b class="num">16</b><span>1ルームに最大16人</span></div>
       <div><b class="num">24<small>bit</small></b><span>無圧縮の音</span></div>
-      <div><b class="num">0<small>ms</small></b><span>コーデック遅延</span></div>
+      <div><b class="num">100<small>%</small></b><span>公開されたソースコード</span></div>
       <div><b class="num">256<small>bit</small></b><span>エンドツーエンド暗号化（AES）</span></div>
     </div>
   </section>
@@ -267,9 +273,9 @@
         </div>
       </div>
       <figure class="view-shot reveal" data-view="tracks">
-        <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=a2bb6c069d" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
+        <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=bacbe1b5d1" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
         <img class="v-tracks shot-light" src="/img/tracks-ja-light.webp?v=6c29b2f018" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=4ff695efe1" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=40668cb35a" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
         <img class="v-mixer shot-light" src="/img/mixer-ja-light.webp?v=c7651f6267" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
       </figure>
     </div>
@@ -330,13 +336,17 @@
     <div class="eq" aria-hidden="true"></div>
     <div class="wrap final-in">
       <h2>さあ、<span class="lit">一緒に</span>演奏しましょう</h2>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Windows版をダウンロード
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3プラグインをダウンロード</a>
       </div>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="リンクをコピーしました"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PCにリンクを送る</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。</p>
       <p class="meta"><span class="num" data-ver>最新バージョン</span> · 無料 · GPLv3</p>
     </div>
   </section>
@@ -354,6 +364,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=3bbd543d99" defer></script>
+<script src="/main.js?v=05ba721f47" defer></script>
 </body>
 </html>

@@ -8,25 +8,33 @@
 const FONT = '400 1em "Pretendard Variable"'; // (one face per piece covers every weight)
 const WAIT_MS = 3000;
 
-/** Every character shown in `root` (text, not scripts or styles), each once. */
-function charsOf(root) {
+/** Every character shown in `roots` (text, not scripts or styles), each once. */
+function charsOf(roots) {
   const seen = new Set();
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  });
-  while (walk.nextNode()) for (const c of walk.currentNode.nodeValue) seen.add(c);
+  for (const root of roots) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    while (walk.nextNode()) for (const c of walk.currentNode.nodeValue) seen.add(c);
+  }
   return [...seen].join('');
 }
 
-/** Resolves once the font pieces for `root`'s text are here (or failed, or `WAIT_MS`). */
-function fontFor(root) {
-  if (!document.fonts?.load) return Promise.resolve();
-  const loaded = document.fonts.load(FONT, charsOf(root)).catch(() => {});
+/** What a page shows before any scrolling: the top bar and the headline with what is under
+ * it. Only its letters are waited for: the whole page's are several times as many pieces of
+ * the font (a piece is some thirty kilobytes), and the rest of the page is not on screen
+ * yet; it takes the font as its pieces come. */
+const firstScreen = (doc) => [...doc.querySelectorAll('.top, .hero-in')];
+
+/** Resolves once the font pieces for the text in `roots` are here (or failed, or `WAIT_MS`). */
+function fontFor(roots) {
+  if (!document.fonts?.load || !roots.length) return Promise.resolve();
+  const loaded = document.fonts.load(FONT, charsOf(roots)).catch(() => {});
   return Promise.race([loaded, new Promise((r) => setTimeout(r, WAIT_MS))]);
 }
 
 // (this script runs after the stylesheets, so the font's pieces are known by now)
-fontFor(document.body).then(() => {
+fontFor(firstScreen(document)).then(() => {
   document.documentElement.classList.remove('fonts-wait');
   performance.mark?.('gachi-text-shown'); // (when, for a look in the browser's tools)
 });
@@ -146,6 +154,25 @@ async function showRelease() {
   if (/^\d+(\.\d+){1,3}$/.test(v)) for (const el of document.querySelectorAll('[data-ver]')) el.textContent = `v${v}`;
 }
 
+// ── on a phone the app cannot be used (it is for Windows): in place of the download buttons,
+//    one that sends the page's address on, to be opened on the PC (the phone's own share
+//    sheet; where there is none, the address is copied) ──
+const PHONE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+function wirePhone() {
+  if (!PHONE) return;
+  for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== 'phone';
+  for (const b of document.querySelectorAll('[data-act="send"]')) {
+    b.addEventListener('click', async () => {
+      const url = location.origin + location.pathname;
+      if (navigator.share) { try { await navigator.share({ title: document.title, url }); } catch { /* closed without sending */ } return; }
+      try { await navigator.clipboard.writeText(url); } catch { return; }
+      const words = b.lastChild.nodeValue;
+      b.lastChild.nodeValue = b.dataset.done;
+      setTimeout(() => { b.lastChild.nodeValue = words; }, 2000);
+    });
+  }
+}
+
 // ── the two views of the room: the switch shows one picture or the other ──
 function wireViews() {
   const frame = document.querySelector('.view-shot');
@@ -166,7 +193,7 @@ function page(path) {
     const got = fetch(path)
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })
       .then((t) => new DOMParser().parseFromString(t, 'text/html'))
-      .then(async (doc) => { await fontFor(doc.body); return doc; }); // (its font pieces first)
+      .then(async (doc) => { await fontFor([doc.body]); return doc; }); // (its font pieces first)
     got.catch(() => pages.delete(path));
     pages.set(path, got);
   }
@@ -203,6 +230,7 @@ function wire(swapped = false) {
   wireMeters();
   wireBars();
   wireViews();
+  wirePhone();
   if (swapped) document.querySelectorAll('.reveal').forEach((el) => el.classList.add('in'));
   else wireReveals();
   document.querySelector('[data-act="theme"]')?.addEventListener('click', () => setTheme(theme() === 'dark' ? 'light' : 'dark'));

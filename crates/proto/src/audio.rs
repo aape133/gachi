@@ -14,6 +14,14 @@
 //! per key.
 //! (Sealing itself lives in `gachi-net`; this crate only knows the layout.)
 //!
+//! Before the first `Sealed` packet, two peers of the versions from 0.11 on agree on a
+//! second secret that a quantum computer cannot work out later (ML-KEM-768, see
+//! `gachi_net::crypto`): the one with the higher id sends its ML-KEM key in a `KemOffer`,
+//! `[0..4] common  [4..8] punch token  [8..] key (1184 bytes)`, and the other answers with
+//! a `KemAnswer` of the same layout carrying the ciphertext (1088 bytes). Both travel in
+//! the clear, like punches: neither says anything about the secret, and the keys made
+//! from it only come out alike when both arrived untouched. Older versions drop both.
+//!
 //! Room messages between peers (chat, metronome, …) travel as `Control` packets inside
 //! `Sealed`: `[0..4] common  [4..8] seq u32  [8..] payload (JSON, see `crate::peer`)`, each
 //! acknowledged by a `ControlAck` with the same seq. `Bye` says "I'm leaving on purpose".
@@ -45,8 +53,15 @@ pub const MAX_INNER: usize = if MAX_PACKET > CONTROL_HEADER + MAX_CONTROL_PAYLOA
 };
 /// Largest sealed packet.
 pub const MAX_SEALED: usize = SEALED_OVERHEAD + MAX_INNER;
-/// Largest packet on the wire.
+/// Largest sealed packet on the wire (what the audio thread's buffer holds).
 pub const MAX_WIRE: usize = MAX_SEALED;
+pub const KEM_HEADER: usize = COMMON_HEADER + 4;
+/// An ML-KEM-768 encapsulation key, and a ciphertext (FIPS 203).
+pub const KEM_KEY_LEN: usize = 1184;
+pub const KEM_CT_LEN: usize = 1088;
+/// The largest packet of all, a `KemOffer`: 1192 bytes, 1240 with the UDP and IPv6
+/// headers, inside the smallest IPv6 path MTU (1280).
+pub const MAX_KEM: usize = KEM_HEADER + KEM_KEY_LEN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -64,6 +79,10 @@ pub enum Kind {
     ControlAck = 12,
     /// leaving on purpose (inside `Sealed`)
     Bye = 13,
+    /// the higher id's ML-KEM key (in the clear, see module docs)
+    KemOffer = 14,
+    /// the lower id's ML-KEM ciphertext
+    KemAnswer = 15,
 }
 
 impl Kind {
@@ -78,6 +97,8 @@ impl Kind {
             11 => Self::Control,
             12 => Self::ControlAck,
             13 => Self::Bye,
+            14 => Self::KemOffer,
+            15 => Self::KemAnswer,
             _ => return None,
         })
     }
@@ -166,6 +187,18 @@ pub enum Packet<'a> {
     },
     Bye {
         sender: PeerId,
+    },
+    /// `key`: `KEM_KEY_LEN` bytes
+    KemOffer {
+        sender: PeerId,
+        token: u32,
+        key: &'a [u8],
+    },
+    /// `ct`: `KEM_CT_LEN` bytes
+    KemAnswer {
+        sender: PeerId,
+        token: u32,
+        ct: &'a [u8],
     },
 }
 
@@ -285,6 +318,31 @@ pub fn decode(buf: &[u8]) -> Result<Packet<'_>, DecodeError> {
                 Packet::Punch { sender, token }
             } else {
                 Packet::PunchAck { sender, token }
+            }
+        }
+        Kind::KemOffer | Kind::KemAnswer => {
+            need(4)?;
+            let (token, rest) = (u32_at(body, 0), &body[4..]);
+            let len = if kind == Kind::KemOffer {
+                KEM_KEY_LEN
+            } else {
+                KEM_CT_LEN
+            };
+            if rest.len() != len {
+                return Err(LengthMismatch);
+            }
+            if kind == Kind::KemOffer {
+                Packet::KemOffer {
+                    sender,
+                    token,
+                    key: rest,
+                }
+            } else {
+                Packet::KemAnswer {
+                    sender,
+                    token,
+                    ct: rest,
+                }
             }
         }
         Kind::Sealed => {
@@ -456,6 +514,20 @@ pub fn encode_punch(out: &mut [u8], ack: bool, sender: PeerId, token: u32) -> us
     8
 }
 
+/// A `KemOffer` (`body`: the key) or a `KemAnswer` (`body`: the ciphertext). `out` holds
+/// `MAX_KEM` bytes.
+pub fn encode_kem(out: &mut [u8], answer: bool, sender: PeerId, token: u32, body: &[u8]) -> usize {
+    let kind = if answer {
+        Kind::KemAnswer
+    } else {
+        Kind::KemOffer
+    };
+    put_common(out, kind, sender);
+    out[4..8].copy_from_slice(&token.to_le_bytes());
+    out[KEM_HEADER..KEM_HEADER + body.len()].copy_from_slice(body);
+    KEM_HEADER + body.len()
+}
+
 /// Writes the 12-byte sealed header (the caller encrypts the inner packet after it).
 pub fn encode_sealed_header(out: &mut [u8], sender: PeerId, counter: u64) -> usize {
     put_common(out, Kind::Sealed, sender);
@@ -471,6 +543,35 @@ pub fn peek_sender(buf: &[u8]) -> Option<PeerId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kem_packets_roundtrip_and_only_at_their_own_length() {
+        let (key, ct) = ([7u8; KEM_KEY_LEN], [9u8; KEM_CT_LEN]);
+        let mut out = [0u8; MAX_KEM];
+        let n = encode_kem(&mut out, false, 5, 0xABCD_0123, &key);
+        assert_eq!(n, MAX_KEM);
+        assert_eq!(
+            decode(&out[..n]),
+            Ok(Packet::KemOffer {
+                sender: 5,
+                token: 0xABCD_0123,
+                key: &key
+            })
+        );
+        assert_eq!(decode(&out[..n - 1]), Err(DecodeError::LengthMismatch));
+        let n = encode_kem(&mut out, true, 3, 1, &ct);
+        assert_eq!(
+            decode(&out[..n]),
+            Ok(Packet::KemAnswer {
+                sender: 3,
+                token: 1,
+                ct: &ct
+            })
+        );
+        // (a ciphertext under an offer's kind is not a key)
+        out[1] = Kind::KemOffer as u8;
+        assert_eq!(decode(&out[..n]), Err(DecodeError::LengthMismatch));
+    }
 
     fn roundtrip(format: SampleFormat, tolerance: f32) {
         let samples: Vec<f32> = (0..64).map(|i| ((i as f32) * 0.1).sin() * 0.9).collect();

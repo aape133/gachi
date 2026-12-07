@@ -100,6 +100,7 @@ async fn open_once(
         max_peers,
         members,
         join_key: gachi_proto::to_hex(&JOIN_KEY.public),
+        join_kem: Some(gachi_proto::to_hex(JOIN_KEY.kem_public())),
         locked,
     };
     let url = Endpoint::parse(server).host_url(code.as_deref());

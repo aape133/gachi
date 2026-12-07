@@ -161,6 +161,14 @@ impl Gathered {
         }
     }
 
+    /// The same, as a version before 0.11 has it: no ML-KEM pair (see `recv::Pq`).
+    #[cfg(test)]
+    pub(crate) fn before_0_11(mut self) -> Self {
+        let identity = Arc::try_unwrap(self.identity).ok().expect("not shared yet");
+        self.identity = Arc::new(identity.before_0_11());
+        self
+    }
+
     /// Binds the socket and collects candidates. `stun_servers` are tried in order
     /// (`host:port`), see [`stun::DEFAULT_SERVERS`].
     pub fn gather(stun_servers: &[String]) -> io::Result<Self> {

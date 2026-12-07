@@ -33,7 +33,7 @@
 <meta property="og:locale:alternate" content="ja_JP">
 <meta property="og:title" content="gachi - 멀리 있어도, 같이 합주해요">
 <meta property="og:description" content="gachi (가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 무료 오픈소스, Windows용.">
-<meta property="og:image" content="https://gachi.band/img/og.png?v=f410d93cd8">
+<meta property="og:image" content="https://gachi.band/img/og.png?v=ecc07b11ae">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/">
@@ -50,8 +50,10 @@
     setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
   })();
 </script>
+<link rel="preload" as="image" href="/img/mixer-ko-dark-1280.webp?v=0bde474ebd" imagesrcset="/img/mixer-ko-dark-1280.webp?v=0bde474ebd 1280w, /img/mixer-ko-dark.webp?v=33003931ad 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ko-light-1280.webp?v=731ab424ab" imagesrcset="/img/mixer-ko-light-1280.webp?v=731ab424ab 1280w, /img/mixer-ko-light.webp?v=1658fc4b6a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=3f797fb89f">
+<link rel="stylesheet" href="/style.css?v=4e59ad39b9">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -102,7 +104,7 @@
           <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
         </ul>
       </details>
-      <a class="btn sm primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">내려받기</a>
+      <a class="btn sm primary" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">내려받기</a>
     </nav>
   </div>
 </header>
@@ -114,20 +116,24 @@
       <p class="pill"><i></i><span class="num" data-ver>최신 버전</span> · 무료 오픈소스 · Windows</p>
       <h1>멀리 있어도,<br><span class="lit">같이 합주해요</span></h1>
       <p class="lead">gachi (가치)는 인터넷으로 함께 연주하는 합주 앱이에요. <br>소리는 서버를 거치지 않고 서로에게 바로 가요.</p>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Windows용 내려받기
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3 플러그인 받기</a>
       </div>
-      <p class="meta">Windows 10 / 11 (64비트) · ASIO 오디오 인터페이스</p>
+      <p class="meta" data-for="pc">Windows 10 / 11 (64비트) · ASIO 오디오 인터페이스</p>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="링크를 복사했어요"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PC로 링크 보내기</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.</p>
     </div>
     <div class="wrap">
       <figure class="stage-shot">
         <div class="tilt">
-          <img class="shot-dark" src="/img/mixer-ko-dark-1280.webp?v=d7b8482e32" srcset="/img/mixer-ko-dark-1280.webp?v=d7b8482e32 1280w, /img/mixer-ko-dark.webp?v=7b2ff46b6e 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명의 트랙에 지연 시간, 레벨 미터, 볼륨 페이더가 나란히 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" decoding="async">
-          <img class="shot-light" src="/img/mixer-ko-light-1280.webp?v=731ab424ab" srcset="/img/mixer-ko-light-1280.webp?v=731ab424ab 1280w, /img/mixer-ko-light.webp?v=1658fc4b6a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명의 트랙에 지연 시간, 레벨 미터, 볼륨 페이더가 나란히 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" decoding="async">
+          <img class="shot-dark" src="/img/mixer-ko-dark-1280.webp?v=0bde474ebd" srcset="/img/mixer-ko-dark-1280.webp?v=0bde474ebd 1280w, /img/mixer-ko-dark.webp?v=33003931ad 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명의 트랙에 지연 시간, 레벨 미터, 볼륨 페이더가 나란히 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-light" src="/img/mixer-ko-light-1280.webp?v=731ab424ab" srcset="/img/mixer-ko-light-1280.webp?v=731ab424ab 1280w, /img/mixer-ko-light.webp?v=1658fc4b6a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명의 트랙에 지연 시간, 레벨 미터, 볼륨 페이더가 나란히 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
           <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
           <div class="meters" data-master="75.094,16.547" aria-hidden="true"></div>
         </div>
@@ -140,7 +146,7 @@
     <div class="wrap figures-in">
       <div><b class="num">16</b><span>한 방에 최대 16명</span></div>
       <div><b class="num">24<small>bit</small></b><span>압축하지 않은 소리</span></div>
-      <div><b class="num">0<small>ms</small></b><span>코덱 지연</span></div>
+      <div><b class="num">100<small>%</small></b><span>공개된 소스 코드</span></div>
       <div><b class="num">256<small>bit</small></b><span>종단 간 암호화 (AES)</span></div>
     </div>
   </section>
@@ -280,9 +286,9 @@
         </div>
       </div>
       <figure class="view-shot reveal" data-view="tracks">
-        <img class="v-tracks shot-dark" src="/img/tracks-ko-dark.webp?v=d9ff5fd64b" width="1240" height="1560" alt="트랙 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
+        <img class="v-tracks shot-dark" src="/img/tracks-ko-dark.webp?v=f28b34cd89" width="1240" height="1560" alt="트랙 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
         <img class="v-tracks shot-light" src="/img/tracks-ko-light.webp?v=0b7cfbbdc1" width="1240" height="1560" alt="트랙 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-ko-dark.webp?v=7b2ff46b6e" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-ko-dark.webp?v=33003931ad" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
         <img class="v-mixer shot-light" src="/img/mixer-ko-light.webp?v=1658fc4b6a" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
       </figure>
     </div>
@@ -343,13 +349,17 @@
     <div class="eq" aria-hidden="true"></div>
     <div class="wrap final-in">
       <h2>지금 <span class="lit">같이</span> 연주해 보세요</h2>
-      <div class="cta">
+      <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
           Windows용 내려받기
         </a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3 플러그인 받기</a>
       </div>
+      <div class="cta" data-for="phone" hidden>
+        <button class="btn primary" type="button" data-act="send" data-done="링크를 복사했어요"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PC로 링크 보내기</button>
+      </div>
+      <p class="meta" data-for="phone" hidden>gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.</p>
       <p class="meta"><span class="num" data-ver>최신 버전</span> · 무료 · GPLv3</p>
     </div>
   </section>
@@ -367,6 +377,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=3bbd543d99" defer></script>
+<script src="/main.js?v=05ba721f47" defer></script>
 </body>
 </html>

@@ -28,6 +28,9 @@ pub struct ConnView {
     pub encrypted: bool,
     /// with what: "AES-256-GCM" when both CPUs have AES in hardware, else "ChaCha20-Poly1305"
     pub cipher: &'static str,
+    /// the keys come from X25519 and ML-KEM-768 together: safe from a quantum computer
+    /// later (false with a member on a version before 0.11, and until the keys are made)
+    pub pq: bool,
 }
 
 /// What a member sends, as its packets say (zeros until the first one): shown in the

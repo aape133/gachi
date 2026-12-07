@@ -321,6 +321,9 @@ interface Stored {
   members: number;
   /** the host's public key newcomers seal their requests to (hex) */
   joinKey: string;
+  /** the host's ML-KEM-768 public key (hex), if its version has one (from 0.11 on): handed
+   * to newcomers next to `joinKey`; older ones do not look at it */
+  joinKem?: string;
   /** the room has a password */
   locked: boolean;
   /** the host key before the last `rekey`, and until when it still counts (see `PREV_KEY_MS`) */
@@ -361,6 +364,8 @@ const NO_HOST: [string, string] = ["not_found", "방을 찾을 수 없어요. �
 const HOST_MSGS_PER_MIN = 120;
 /** newcomers waiting for the host's answer, per room */
 const MAX_WAITING = 16;
+/** an ML-KEM-768 public key in hex (1184 bytes) */
+const JOIN_KEM = /^[0-9a-f]{2368}$/;
 /** a newcomer waits this long at most */
 const JOIN_WAIT_MS = 60_000;
 const HEX = /^[0-9a-f]*$/;
@@ -418,7 +423,7 @@ export class Jam extends DurableObject<Env> {
       const room = await this.room();
       const refusal = this.joinRefusal(room);
       if (refusal) this.fail(server, refusal[0], refusal[1]);
-      else this.send(server, { t: "host", join_key: room!.joinKey, locked: room!.locked });
+      else this.send(server, { t: "host", join_key: room!.joinKey, ...(room!.joinKem ? { join_kem: room!.joinKem } : {}), locked: room!.locked });
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -539,6 +544,8 @@ export class Jam extends DurableObject<Env> {
           maxPeers: clampSize(msg.max_peers),
           members: clampMembers(msg.members),
           joinKey: msg.join_key,
+          // (anything that is not such a key is left out: the room then works as before)
+          ...(typeof msg.join_kem === "string" && JOIN_KEM.test(msg.join_kem) ? { joinKem: msg.join_kem } : {}),
           locked: msg.locked === true,
           // a takeover from another network re-lists it with `lobby`
           lobby: room?.lobby?.net === att.net ? room?.lobby : undefined,

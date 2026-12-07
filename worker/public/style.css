@@ -70,7 +70,7 @@
 
 /* ───────── base ───────── */
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 80px; -webkit-text-size-adjust: 100%; }
+html { scroll-behavior: smooth; scroll-padding-top: 80px; -webkit-text-size-adjust: 100%; overflow-x: clip; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.7 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 :root[lang|="ko"] body { word-break: keep-all; overflow-wrap: anywhere; }
 :root[lang|="ja"] body { line-break: strict; word-break: auto-phrase; }
@@ -138,6 +138,7 @@ svg { flex: none; }
 .pill .num { color: var(--text); font-weight: 600; }
 .hero h1 { margin-top: 28px; font-size: clamp(44px, 9.2vw, 112px); line-height: 1.04; font-weight: 800; letter-spacing: -.05em; }
 .lead { margin-top: 28px; font-size: clamp(17px, 1.7vw, 20px); color: var(--text-2); max-width: 600px; }
+[hidden] { display: none !important; }
 .cta { margin-top: 36px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .meta { margin-top: 18px; font-size: 13px; color: var(--text-3); }
 
@@ -181,7 +182,7 @@ svg { flex: none; }
 .figures span { font-size: 14px; color: var(--text-3); }
 
 /* ───────── sections ───────── */
-.band { padding-block: clamp(88px, 12vw, 160px); position: relative; }
+.band { padding-block: clamp(88px, 12vw, 160px); position: relative; overflow-x: clip; }
 .kicker { font: 600 12px/1 var(--font); letter-spacing: .16em; text-transform: uppercase; color: var(--good); }
 .head { display: flex; flex-direction: column; gap: 16px; }
 .band h2, .final h2 { font-size: clamp(32px, 5vw, 60px); line-height: 1.12; font-weight: 800; letter-spacing: -.04em; }
@@ -273,7 +274,9 @@ svg { flex: none; }
 .seg button { border: 0; background: none; color: var(--text-3); font: 600 14.5px/1 var(--font); padding: 10px 18px; border-radius: 6px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--inv); color: var(--inv-text); }
 .view-shot { position: relative; }
-.view-shot::before { content: ""; position: absolute; inset: 10% -6% 0; background: radial-gradient(60% 60% at 50% 50%, var(--glow), transparent 70%); filter: blur(40px); z-index: -1; }
+/* (the glow stays inside the picture's own width: reaching 6% past it, it stood 5px out of
+   a phone's screen, and the phone opened the page that much wider, a little zoomed) */
+.view-shot::before { content: ""; position: absolute; inset: 10% 0 0; background: radial-gradient(60% 60% at 50% 50%, var(--glow), transparent 70%); filter: blur(40px); z-index: -1; }
 .view-shot img { width: 100%; height: auto; aspect-ratio: 620 / 780; object-fit: cover; object-position: left top; border-radius: 12px; border: 1px solid var(--line); box-shadow: var(--shadow); }
 .view-shot[data-view="mixer"] .v-tracks, .view-shot[data-view="tracks"] .v-mixer { display: none !important; }
 

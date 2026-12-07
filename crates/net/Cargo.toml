@@ -22,6 +22,7 @@ x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
 socket2 = { version = "0.6", features = ["all"] }
 igd-next = "0.18"
 netdev = "0.48"
+libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
 
 
 [target.'cfg(windows)'.dependencies]

@@ -4,8 +4,9 @@ use crate::sock::Sock;
 use crate::stats::{PeerNetStats, StreamTracker};
 use crate::{now_us, Ctl, NetConfig, NetEvent, Routes};
 use gachi_engine::Frame;
-use gachi_proto::audio::{self, Packet, MAX_INNER, MAX_SEALED, MAX_WIRE};
+use gachi_proto::audio::{self, Packet, KEM_CT_LEN, MAX_INNER, MAX_KEM, MAX_SEALED, MAX_WIRE};
 use gachi_proto::PeerId;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +39,15 @@ const OFFLINE_AFTER: Duration = Duration::from_secs(5);
 /// the first address that gets through is not always the shortest path.
 const UPGRADE_FOR: Duration = Duration::from_secs(3);
 const UPGRADE_EVERY: Duration = Duration::from_millis(100);
+/// The ML-KEM offer (see `Pq`) is sent again this often until the peer's first sealed
+/// packet opens: for `KEM_FAST_FOR`, then (and to a peer gone silent) every
+/// `KEM_SLOW_EVERY`. It is the largest packet there is (1192 bytes).
+const KEM_EVERY: Duration = Duration::from_millis(100);
+const KEM_FAST_FOR: Duration = Duration::from_secs(3);
+const KEM_SLOW_EVERY: Duration = Duration::from_secs(1);
+/// Offers and answers from one peer closer together than this are not looked at (each
+/// costs an ML-KEM operation, some tens of microseconds).
+const KEM_MIN_GAP: Duration = Duration::from_millis(10);
 /// The timers (punching, pings, resending room messages, "who went silent") are looked at
 /// this often. The loop turns once per packet received, and a full room sends 10,000 to 20,000 a
 /// second: going through every peer's timers for each of them was most of what this thread
@@ -74,6 +84,41 @@ struct ClockEstimate {
     best_rtt_us: Option<u64>,
 }
 
+/// Where the ML-KEM exchange with one peer stands (see `crypto`). Two peers of the
+/// versions from 0.11 on seal nothing for each other until it is done: the one with the
+/// higher id offers its ML-KEM key over the path punching found, the other answers with
+/// a ciphertext, and both make their keys from that and X25519 together.
+///
+/// A peer on an older version knows nothing of it and seals with the X25519 keys from the
+/// start (`Peer::classic`). Its first packet that opens with those says so, and we take
+/// them too. We never seal with them before that, and a peer from 0.11 on never does at
+/// all, so nobody on the path can make two such peers fall back to X25519 alone: it would
+/// take a packet sealed with keys only the two of them can make.
+///
+/// Nothing about the exchange is kept anywhere else, so one side can lose it (it forgot
+/// the peer and met it again) while the other goes on. The rules below bring the two
+/// back to the same keys: an offer for the key already answered gets the same answer
+/// again, and a peer that is silent may bring new keys.
+#[derive(Default)]
+struct Pq {
+    /// a packet from the peer has opened with `Peer::keys`: they are the same on both
+    /// sides. Until then (and while the peer is silent) an offer or an answer may still
+    /// replace them: one that someone on the path made up gives keys that open nothing,
+    /// and the real one must be able to follow it.
+    confirmed: bool,
+    /// lower id: the offered key we encapsulated to (its hash), and our answer to it
+    answered: Option<([u8; 32], Box<[u8; KEM_CT_LEN]>)>,
+    /// higher id: the answer our keys were made from (its hash)
+    opened: Option<[u8; 32]>,
+    /// higher id: when we first offered, and last
+    offering_since: Option<Instant>,
+    last_offer: Option<Instant>,
+    /// when an offer or an answer from the peer was last looked at (`KEM_MIN_GAP`)
+    last_kem: Option<Instant>,
+    /// higher id: the log has been told that no answer comes
+    stall_said: bool,
+}
+
 struct Peer {
     tx: rtrb::Producer<Frame>,
     candidates: Vec<SocketAddr>,
@@ -88,7 +133,12 @@ struct Peer {
     /// a reader preempted while holding it would hold up every packet.
     stats: PeerNetStats,
     failed: bool,
+    /// the keys we seal and open with; `None` until the ML-KEM exchange is done, or the
+    /// peer has shown itself to be on an older version (see `Pq`)
     keys: Option<Arc<PeerCrypto>>,
+    /// the keys from X25519 alone, as a peer on a version before 0.11 uses them
+    classic: Option<Arc<PeerCrypto>>,
+    pq: Pq,
     key: Option<crate::crypto::PeerKey>,
     replay: ReplayWindow,
     control: ControlChannel,
@@ -192,37 +242,31 @@ pub(crate) struct Receiver {
     /// sent before are not taken a second time. (Keys derived anew do not reuse a nonce
     /// either: their counter starts where no earlier one has been, see
     /// `Identity::session_using`.)
-    /// (and when it was removed: kept for `RETIRED_KEEP`)
-    retired: HashMap<
-        PeerId,
-        (
-            crate::crypto::PeerKey,
-            Arc<PeerCrypto>,
-            ReplayWindow,
-            Instant,
-        ),
-    >,
+    /// (and when it was removed: kept for `RETIRED_KEEP`; and where the ML-KEM exchange
+    /// stood, so that the peer's offer for the same key gets the same answer again)
+    retired: HashMap<PeerId, Retired>,
 }
+
+type Retired = (
+    crate::crypto::PeerKey,
+    Arc<PeerCrypto>,
+    ReplayWindow,
+    Instant,
+    Pq,
+);
 
 /// Keeps a removed peer's keys (see `Receiver::retired`), and forgets the ones kept long enough.
 fn retire(
-    retired: &mut HashMap<
-        PeerId,
-        (
-            crate::crypto::PeerKey,
-            Arc<PeerCrypto>,
-            ReplayWindow,
-            Instant,
-        ),
-    >,
+    retired: &mut HashMap<PeerId, Retired>,
     id: PeerId,
     key: crate::crypto::PeerKey,
     keys: Arc<PeerCrypto>,
     replay: ReplayWindow,
+    pq: Pq,
 ) {
     let now = Instant::now();
     retired.retain(|_, e| now - e.3 < RETIRED_KEEP);
-    retired.insert(id, (key, keys, replay, now));
+    retired.insert(id, (key, keys, replay, now, pq));
 }
 
 impl Receiver {
@@ -338,6 +382,8 @@ impl Receiver {
                             stats: PeerNetStats::default(),
                             failed: false,
                             keys: None,
+                            classic: None,
+                            pq: Pq::default(),
                             key: None,
                             replay: ReplayWindow::default(),
                             control: ControlChannel::default(),
@@ -372,8 +418,11 @@ impl Receiver {
                     token,
                     key,
                 } => {
+                    let mut rekeyed = false;
                     if let Some(p) = self.peers.get_mut(&id) {
                         if p.key != Some(key) {
+                            rekeyed = p.route.is_some();
+                            let pq = std::mem::take(&mut p.pq);
                             if let Some(old) = p.key.zip(p.keys.take()) {
                                 // a new key for a known peer: keep the old one's counter too
                                 retire(
@@ -382,36 +431,50 @@ impl Receiver {
                                     old.0,
                                     old.1,
                                     std::mem::take(&mut p.replay),
+                                    pq,
                                 );
                             }
+                            p.replay = ReplayWindow::default();
+                            // (also what says whether the peer's X25519 key is one)
+                            let Some(classic) =
+                                self.identity.session_with(self.cfg.my_id, id, &key)
+                            else {
+                                tracing::warn!(
+                                    id,
+                                    "peer sent an invalid public key; not connecting"
+                                );
+                                continue;
+                            };
+                            let classic = Arc::new(classic);
                             match self.retired.remove(&id) {
                                 // the same peer, same key, back again: same keys, counter goes on
-                                Some((k, keys, replay, _)) if k == key => {
+                                // (kept no longer than `RETIRED_KEEP`: the list is only
+                                // gone through when someone else leaves)
+                                Some((k, keys, replay, at, pq))
+                                    if k == key && at.elapsed() < RETIRED_KEEP =>
+                                {
                                     p.keys = Some(keys);
                                     p.replay = replay;
+                                    p.pq = pq;
                                 }
                                 other => {
                                     if let Some(o) = other {
                                         self.retired.insert(id, o);
                                     }
-                                    let Some(keys) =
-                                        self.identity.session_with(self.cfg.my_id, id, &key)
-                                    else {
-                                        tracing::warn!(
+                                    // (only in tests: we do as a version before 0.11, which
+                                    // seals with these from the start)
+                                    if self.identity.kem_key().is_none() {
+                                        tracing::info!(
                                             id,
-                                            "peer sent an invalid public key; not connecting"
+                                            cipher = classic.cipher().label(),
+                                            "audio encryption"
                                         );
-                                        continue;
-                                    };
-                                    tracing::info!(
-                                        id,
-                                        cipher = keys.cipher().label(),
-                                        "audio encryption"
-                                    );
-                                    p.keys = Some(Arc::new(keys));
-                                    p.replay = ReplayWindow::default();
+                                        p.keys = Some(classic.clone());
+                                    }
                                 }
                             }
+                            p.classic = Some(classic);
+                            p.stats.hybrid = p.keys.as_ref().is_some_and(|k| k.hybrid());
                             p.key = Some(key);
                         }
                         let changed = p.candidates != addrs;
@@ -422,8 +485,14 @@ impl Receiver {
                             p.punch_started = Some(Instant::now());
                         } else if changed {
                             // the peer's network changed: reach it at its new addresses
-                            p.last_heard = Some(Instant::now() - REPUNCH_AFTER);
+                            // (a moment after the PC started there is no such instant)
+                            let now = Instant::now();
+                            p.last_heard = Some(now.checked_sub(REPUNCH_AFTER).unwrap_or(now));
                         }
+                    }
+                    // (the audio thread no longer seals for it with the keys before)
+                    if rekeyed {
+                        self.publish_routes();
                     }
                 }
                 Ctl::SendControl { id, data } => {
@@ -452,7 +521,7 @@ impl Receiver {
                 Ctl::RemovePeer(id) => {
                     if let Some(p) = self.peers.remove(&id) {
                         if let (Some(key), Some(keys)) = (p.key, p.keys) {
-                            retire(&mut self.retired, id, key, keys, p.replay);
+                            retire(&mut self.retired, id, key, keys, p.replay, p.pq);
                         }
                     }
                     self.stats
@@ -531,6 +600,37 @@ impl Receiver {
                     let online = online && !self.moved;
                     tracing::warn!(id, online, moved = self.moved, "peer went silent");
                     let _ = self.events.send(NetEvent::PeerLost { id, online });
+                }
+            }
+
+            // the ML-KEM offer, ours to make to a lower id (see `Pq`): until its first
+            // packet opens with the keys made from the answer, and again while it is silent
+            // (it may have forgotten them). Not to a peer on an older version.
+            if let (Some(route), Some(key), true) = (p.route, self.identity.kem_key(), me > id) {
+                let x25519_only = p.keys.as_ref().is_some_and(|k| !k.hybrid());
+                let silent = p.last_heard.is_some_and(|h| now - h > REPUNCH_AFTER);
+                if !x25519_only && (!p.pq.confirmed || silent) {
+                    let since = *p.pq.offering_since.get_or_insert(now);
+                    let every = if !p.pq.confirmed && now - since < KEM_FAST_FOR {
+                        KEM_EVERY
+                    } else {
+                        KEM_SLOW_EVERY
+                    };
+                    if p.pq.last_offer.is_none_or(|t| now - t >= every) {
+                        // (for whoever reads the log: a path, and no answer to the offer.
+                        // The offer is the one packet that large; a path that drops it?)
+                        if p.keys.is_none() && every == KEM_SLOW_EVERY && !p.pq.stall_said {
+                            p.pq.stall_said = true;
+                            tracing::warn!(
+                                id,
+                                "no answer to the ML-KEM offer yet: no keys with this peer"
+                            );
+                        }
+                        p.pq.last_offer = Some(now);
+                        let mut offer = [0u8; MAX_KEM];
+                        let n = audio::encode_kem(&mut offer, false, me, self.my_token, key);
+                        let _ = self.socket.send_to(&offer[..n], route);
+                    }
                 }
             }
 
@@ -670,9 +770,123 @@ impl Receiver {
             p.last_heard.get_or_insert(Instant::now());
         }
         p.route = Some(addr);
+        // a path, and no keys yet (the ML-KEM exchange goes over it now): the app hears of
+        // the peer once there are (`keys_made`), as nothing can be said to it before
+        if p.keys.is_none() {
+            return;
+        }
         tracing::info!(id, addr = %crate::logaddr::Shown(addr), "peer connected");
         let _ = self.events.send(NetEvent::Connected { id, addr });
         self.publish_routes();
+    }
+
+    /// The peer's keys were just made or replaced (`had`: there were keys before): the
+    /// audio thread gets them, and the app hears of the peer if this is what it waited for.
+    fn keys_made(&mut self, id: PeerId, had: bool) {
+        let Some(p) = self.peers.get(&id) else {
+            return;
+        };
+        if let (Some(keys), Some(addr)) = (p.keys.as_ref(), p.route) {
+            tracing::info!(
+                id,
+                cipher = keys.cipher().label(),
+                key_exchange = if keys.hybrid() {
+                    "X25519 + ML-KEM-768"
+                } else {
+                    "X25519"
+                },
+                "audio encryption"
+            );
+            if !had {
+                tracing::info!(id, addr = %crate::logaddr::Shown(addr), "peer connected");
+                let _ = self.events.send(NetEvent::Connected { id, addr });
+            }
+        }
+        self.publish_routes();
+    }
+
+    /// An ML-KEM offer or answer (see `Pq`).
+    fn on_kem(&mut self, packet: Packet<'_>, via: SocketAddr) {
+        let me = self.cfg.my_id;
+        let now = Instant::now();
+        let (sender, token, offer, body) = match packet {
+            Packet::KemOffer { sender, token, key } => (sender, token, true, key),
+            Packet::KemAnswer { sender, token, ct } => (sender, token, false, ct),
+            _ => return,
+        };
+        // (a version before 0.11 drops both; so do we when a test has us be one)
+        if self.identity.kem_key().is_none() {
+            return;
+        }
+        let Some(p) = self.peers.get_mut(&sender) else {
+            return;
+        };
+        // from the peer the room named, and its part to send: the higher id offers
+        if p.token != Some(token) || (sender > me) != offer {
+            return;
+        }
+        let Some(key) = p.key else { return };
+        // settled on X25519 alone: the peer is on an older version
+        if p.keys.as_ref().is_some_and(|k| !k.hybrid()) {
+            return;
+        }
+        if p.pq.last_kem.is_some_and(|t| now - t < KEM_MIN_GAP) {
+            return;
+        }
+        let digest: [u8; 32] = Sha256::digest(body).into();
+        let known = if offer {
+            p.pq.answered.as_ref().is_some_and(|(h, _)| *h == digest)
+        } else {
+            p.pq.opened == Some(digest)
+        };
+        let had = p.keys.is_some();
+        let mut made = None;
+        if !known {
+            // new keys only while the ones we have are not known to be the peer's too
+            let silent = p.last_heard.is_some_and(|h| now - h > REPUNCH_AFTER);
+            if had && p.pq.confirmed && !silent {
+                return;
+            }
+            p.pq.last_kem = Some(now);
+            if offer {
+                let Some((ct, keys)) = self.identity.hybrid_to(me, sender, &key, body) else {
+                    tracing::warn!(sender, "peer offered an invalid ML-KEM key");
+                    return;
+                };
+                p.pq.answered = Some((digest, ct));
+                made = Some(keys);
+            } else {
+                let Some(keys) = self.identity.hybrid_from(me, sender, &key, body) else {
+                    return;
+                };
+                p.pq.opened = Some(digest);
+                made = Some(keys);
+            }
+        } else if !offer {
+            return; // the answer our keys are from, once more
+        }
+        p.pq.last_kem = Some(now);
+        // the answer: to a new offer, and again to the one already answered (our answer
+        // was lost, or the peer forgot its keys)
+        if let (true, Some((_, ct))) = (offer, p.pq.answered.as_ref()) {
+            let mut out = [0u8; MAX_KEM];
+            let n = audio::encode_kem(&mut out, true, me, self.my_token, &ct[..]);
+            let _ = self.socket.send_to(&out[..n], via);
+        }
+        let Some(keys) = made else { return };
+        p.keys = Some(Arc::new(keys));
+        // (the replay window stays: the peer's counters go on upward whatever the keys,
+        // see `Identity::session_using`. Started over, it would take again what it took
+        // before if these turn out to be the keys from before: the real answer once more,
+        // after one that someone made up)
+        p.pq.confirmed = false;
+        p.stats.hybrid = true;
+        self.keys_made(sender, had);
+        // something sealed at once, so that the peer sees its keys are ours too
+        let mut ping = [0u8; 32];
+        self.ping_nonce = self.ping_nonce.wrapping_add(1);
+        let n = audio::encode_ping(&mut ping, me, self.ping_nonce, now_us());
+        self.send_to_peer(via, sender, &ping[..n]);
     }
 
     fn publish_routes(&mut self) {
@@ -741,14 +955,31 @@ impl Receiver {
                 let Some(p) = self.peers.get_mut(&sender) else {
                     return;
                 };
-                let Some(keys) = p.keys.as_ref() else { return };
-                let Some(n) = keys.open(counter, aad, body, plain) else {
+                let opened = p
+                    .keys
+                    .as_ref()
+                    .and_then(|k| k.open(counter, aad, body, plain));
+                // keys not settled with this peer yet, and the packet opens with X25519's
+                // alone: it is on a version before 0.11 (see `Pq`), and those are the keys
+                let had = p.keys.is_some();
+                let older = opened.is_none() && !(had && p.pq.confirmed);
+                let opened = opened.or_else(|| {
+                    older
+                        .then(|| p.classic.as_ref()?.open(counter, aad, body, plain))
+                        .flatten()
+                });
+                let Some(n) = opened else {
                     tracing::trace!(sender, "dropping packet that failed authentication");
                     return;
                 };
+                if older {
+                    p.keys = p.classic.clone();
+                    p.stats.hybrid = false;
+                }
                 if !p.replay.accept(counter) {
                     return; // duplicate or replayed
                 }
+                p.pq.confirmed = true;
                 let Ok(inner) = audio::decode(&plain[..n]) else {
                     return;
                 };
@@ -781,8 +1012,13 @@ impl Receiver {
                     tracing::info!(sender, from = %crate::logaddr::opt(p.route), to = %crate::logaddr::Shown(via), "peer moved to a new address");
                     self.set_route(sender, via);
                 }
+                if older {
+                    self.keys_made(sender, had);
+                }
                 self.on_packet(inner, via, frame);
             }
+            // the ML-KEM exchange is in the clear too (see `Pq`)
+            Packet::KemOffer { .. } | Packet::KemAnswer { .. } => self.on_kem(packet, via),
             // hole punching stays in the clear (it only carries the signaling token)
             Packet::Punch { .. } | Packet::PunchAck { .. } => self.on_packet(packet, via, frame),
             // anything else unsealed (audio, pings, room messages) is not accepted
@@ -933,7 +1169,7 @@ impl Receiver {
                     }
                 }
             }
-            Packet::Sealed { .. } => {}
+            Packet::Sealed { .. } | Packet::KemOffer { .. } | Packet::KemAnswer { .. } => {}
         }
     }
 }
@@ -956,6 +1192,8 @@ fn packet_sender(p: &Packet<'_>) -> Option<PeerId> {
         | Packet::Control { sender, .. }
         | Packet::ControlAck { sender, .. }
         | Packet::Bye { sender }
+        | Packet::KemOffer { sender, .. }
+        | Packet::KemAnswer { sender, .. }
         | Packet::Sealed { sender, .. } => sender,
     })
 }

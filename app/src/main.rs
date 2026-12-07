@@ -213,6 +213,10 @@ fn main() {
     // efficiency cores lose more). Only this process; the plugin never does this to a DAW.
     gachi_net::prio::power_throttling(Some(false));
     // TLS for the signaling connection (wss://); `ring` needs no extra build tools
+    // (rustls marks ring as having no post-quantum key exchange, from 0.23.47 on. True, and
+    // known: what must outlast a quantum computer is sealed on top of TLS, see
+    // `gachi_net::joinseal`; the other provider needs a C toolchain to build)
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     signal::warm_tls();
 

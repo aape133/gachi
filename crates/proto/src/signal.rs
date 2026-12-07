@@ -189,6 +189,10 @@ pub struct Welcome {
     pub room: RoomInfo,
     /// everyone already in the room, the host included
     pub peers: Vec<PeerInfo>,
+    /// the host gave the connection server an ML-KEM join key (from 0.11 on). A newcomer
+    /// that was handed none knows the server left it out.
+    #[serde(default)]
+    pub kem: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -243,6 +247,10 @@ pub enum ToWorker {
         max_peers: u8,
         members: u8,
         join_key: String,
+        /// the host's ML-KEM-768 public key (hex), for newcomers from 0.11 on (see
+        /// `gachi_net::joinseal`). A connection server that does not know it leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        join_kem: Option<String>,
         locked: bool,
     },
     /// Host: room size changed.
@@ -293,6 +301,9 @@ pub enum FromWorker {
     /// room has a password.
     Host {
         join_key: String,
+        /// the host's ML-KEM-768 public key (hex), if it gave one (see `ToWorker::HostOpen`)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        join_kem: Option<String>,
         locked: bool,
     },
     /// To the newcomer: accepted.
@@ -393,6 +404,7 @@ mod tests {
             h,
             FromWorker::Host {
                 join_key: "00".into(),
+                join_kem: None,
                 locked: true
             }
         );

@@ -228,6 +228,10 @@ mod tests {
     #[test]
     #[ignore = "talks to the deployed server"]
     fn live_endings() {
+        // (rustls marks ring as having no post-quantum key exchange, from 0.23.47 on. True, and
+        // known: what must outlast a quantum computer is sealed on top of TLS, see
+        // `gachi_net::joinseal`; the other provider needs a C toolchain to build)
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         tauri::async_runtime::block_on(async move {
             let e = Endpoint::parse(crate::settings::DEFAULT_SERVER);
@@ -270,6 +274,7 @@ mod tests {
                     max_peers: 2,
                     members: 1,
                     join_key,
+                    join_kem: None,
                     locked: false,
                 })
                 .unwrap();
@@ -304,6 +309,7 @@ mod tests {
                 max_peers: 4,
                 members: 1,
                 join_key,
+                join_kem: Some(gachi_proto::to_hex(host_join.kem_public())),
                 locked: true,
             })
             .unwrap();
@@ -318,6 +324,7 @@ mod tests {
                 connect(&e.join_url(&code)).await.expect("joiner connects");
             let Some(FromWorker::Host {
                 join_key,
+                join_kem,
                 locked: true,
             }) = joiner_rx.recv().await
             else {
@@ -338,8 +345,15 @@ mod tests {
                 aes: true,
             };
             let pw = joinseal::password_key(&code, "pw");
-            let (eph, sealed, answer_key) =
-                joinseal::seal(&host_pub, Some(&pw), &serde_json::to_vec(&join).unwrap()).unwrap();
+            // (a server that knows of the host's ML-KEM key hands it on: sealed to it too)
+            let host_kem = join_kem.and_then(|k| gachi_proto::from_hex(&k));
+            let (eph, sealed, answer_key) = joinseal::seal_to(
+                &host_pub,
+                host_kem.as_deref(),
+                Some(&pw),
+                &serde_json::to_vec(&join).unwrap(),
+            )
+            .unwrap();
             let sj = SealedJoin {
                 eph: gachi_proto::to_hex(&eph),
                 pw: true,
@@ -368,6 +382,7 @@ mod tests {
                     max_peers: 4,
                     has_password: true,
                 },
+                kem: true,
                 peers: vec![PeerInfo {
                     seats: 0,
                     nat: None,

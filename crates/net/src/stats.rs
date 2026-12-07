@@ -48,6 +48,9 @@ pub struct PeerNetStats {
     pub outages: u32,
     /// the latest stop: when, and how long (ms)
     pub last_outage: Option<(Instant, f32)>,
+    /// the keys with this peer come from X25519 and ML-KEM together (false until they are
+    /// made, and with a peer on a version before 0.11)
+    pub hybrid: bool,
 }
 
 impl PeerNetStats {

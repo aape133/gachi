@@ -1082,7 +1082,9 @@
     $('[data-f=link]', pop).innerHTML = { wifi: '<span class="q-warn">Wi-Fi</span>', wired: tr('latency.wired') }[p.conn.link] || tr('latency.unknown');
     $('[data-f=stream]', pop).textContent = streamText(p.stream) || tr('latency.checking');
     $('[data-f=sec]', pop).innerHTML = p.conn.encrypted
-      ? (p.conn.cipher?.startsWith('AES') ? 'AES-256' : 'ChaCha20')
+      // (with ML-KEM: the keys are safe from a quantum computer later; a member on a
+      // version before 0.11 has none)
+      ? (p.conn.cipher?.startsWith('AES') ? 'AES-256' : 'ChaCha20') + (p.conn.pq ? ' · ML-KEM-768' : '')
       : '<span class="q-warn">' + tr('latency.exchanging_keys') + '</span>';
     $('[data-f=rtt]', pop).textContent = p.rtt > 0 ? f1(p.rtt) + ' ms' : tr('card.measuring');
     $('[data-f=loss]', pop).textContent = f1(p.loss) + ' %';

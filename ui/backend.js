@@ -78,9 +78,9 @@
   const SHOW = new URLSearchParams(location.search).has('show');
 
   const DEMO_PEERS = [
-    { id: 'p1', name: WORDS.names[0], instrument: WORDS.insts[0], hue: 320, conn: { type: 'p2p', ipv6: true, link: 'wired', encrypted: true, cipher: 'AES-256-GCM' }, netMs: 4.8, jitterMs: 0.35, loss: 0.0 },
-    { id: 'p2', name: WORDS.names[1], instrument: WORDS.insts[1], hue: 190, conn: { type: 'p2p', ipv6: false, link: 'wifi', encrypted: true, cipher: 'AES-256-GCM' }, netMs: 6.2, jitterMs: 2.3, loss: 0.4 },
-    { id: 'p3', name: WORDS.names[2], instrument: WORDS.insts[2], hue: 48, conn: { type: 'p2p', ipv6: false, link: 'wired', encrypted: true, cipher: 'AES-256-GCM' }, netMs: 15.5, jitterMs: 0.9, loss: 0.1 },
+    { id: 'p1', name: WORDS.names[0], instrument: WORDS.insts[0], hue: 320, conn: { type: 'p2p', ipv6: true, link: 'wired', encrypted: true, cipher: 'AES-256-GCM', pq: true }, netMs: 4.8, jitterMs: 0.35, loss: 0.0 },
+    { id: 'p2', name: WORDS.names[1], instrument: WORDS.insts[1], hue: 190, conn: { type: 'p2p', ipv6: false, link: 'wifi', encrypted: true, cipher: 'AES-256-GCM', pq: true }, netMs: 6.2, jitterMs: 2.3, loss: 0.4 },
+    { id: 'p3', name: WORDS.names[2], instrument: WORDS.insts[2], hue: 48, conn: { type: 'p2p', ipv6: false, link: 'wired', encrypted: true, cipher: 'AES-256-GCM', pq: true }, netMs: 15.5, jitterMs: 0.9, loss: 0.1 },
   ];
 
   /** Latency math shared by both backends (ms). */
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.10.1'; }
+    async appVersion() { return '0.11.0'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));

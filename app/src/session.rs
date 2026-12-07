@@ -1172,6 +1172,7 @@ impl Session {
                 has_password: self.room_state.password.is_some(),
             },
             peers,
+            kem: true,
         };
         // introduce the newcomer to the room, then add them ourselves
         self.broadcast(&PeerMsg::Introduce {
@@ -2281,6 +2282,7 @@ impl Session {
                 link: link::label(p.info.audio.map(|a| a.link).unwrap_or_default()),
                 encrypted: p.info.key.is_some() && p.route.is_some(),
                 cipher: Cipher::pick(gachi_net::crypto::aes_offered(), p.info.aes).label(),
+                pq: st.hybrid,
             },
             stream: crate::view::StreamView {
                 bits: st.bits,
@@ -2530,15 +2532,24 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
                 _ => crate::refusal::localize(kind, &message),
             };
             // first the host's join key (and whether the room has a password)
-            let (host_key, locked) = match unless_cancelled(
+            let (host_key, host_kem, locked) = match unless_cancelled(
                 tokio::time::timeout(Duration::from_secs(10), rx.recv()),
                 &cancelled,
             )
             .await?
             {
-                Ok(Some(FromWorker::Host { join_key, locked })) => {
+                Ok(Some(FromWorker::Host {
+                    join_key,
+                    join_kem,
+                    locked,
+                })) => {
                     let key = gachi_proto::key_from_hex(&join_key).ok_or_else(host_key_bad)?;
-                    (key, locked)
+                    // (the host's ML-KEM key, from 0.11 on: see `joinseal`)
+                    let kem = match join_kem {
+                        Some(k) => Some(gachi_proto::from_hex(&k).ok_or_else(host_key_bad)?),
+                        None => None,
+                    };
+                    (key, kem, locked)
                 }
                 Ok(Some(FromWorker::Error { kind, message })) => {
                     return Err(refused(kind, message))
@@ -2560,13 +2571,18 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
                 seats: gachi_proto::signal::ROOM_MAX,
                 nat: Some(crate::diagnose::nat_kind(gathered.mapping, gathered.public)),
             };
+            let sealed_with_kem = host_kem.is_some();
             // seal it to the host (the password goes into the key, never on the wire)
             let code = code.clone();
             let (sealed, answer_key) = tauri::async_runtime::spawn_blocking(move || {
                 let pw = password.map(|p| gachi_net::joinseal::password_key(&code, &p));
                 let plain = serde_json::to_vec(&join).expect("JoinRequest serializes");
-                let (eph, sealed, answer) =
-                    gachi_net::joinseal::seal(&host_key, pw.as_ref(), &plain)?;
+                let (eph, sealed, answer) = gachi_net::joinseal::seal_to(
+                    &host_key,
+                    host_kem.as_deref(),
+                    pw.as_ref(),
+                    &plain,
+                )?;
                 let sj = SealedJoin {
                     eph: gachi_proto::to_hex(&eph),
                     pw: pw.is_some(),
@@ -2597,6 +2613,9 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
                 .and_then(|b| answer_key.open(&b))
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .ok_or_else(|| gachi_lang::tr!("room.couldnt_verify_hosts"))?;
+            if welcome.kem && !sealed_with_kem {
+                tracing::warn!("the connection server did not pass on the host's ML-KEM join key: the join request was sealed with X25519 alone");
+            }
             let room_state = RoomState {
                 banned: Vec::new(),
                 code: welcome.room.code.clone(),
