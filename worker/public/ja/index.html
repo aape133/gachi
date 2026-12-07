@@ -38,10 +38,10 @@
     setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
   })();
 </script>
-<link rel="preload" as="image" href="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" imagesrcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
-<link rel="preload" as="image" href="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" imagesrcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ja-dark-1280.webp?v=c3b29982b4" imagesrcset="/img/mixer-ja-dark-1280.webp?v=c3b29982b4 1280w, /img/mixer-ja-dark.webp?v=4f5ab2648a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ja-light-1280.webp?v=cd405a1e34" imagesrcset="/img/mixer-ja-light-1280.webp?v=cd405a1e34 1280w, /img/mixer-ja-light.webp?v=622213a1aa 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=cbcb25f265">
+<link rel="stylesheet" href="/style.css?v=93b2ae9523">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -114,8 +114,8 @@
     <div class="wrap">
       <figure class="stage-shot">
         <div class="frame">
-          <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" srcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
-          <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" srcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=c3b29982b4" srcset="/img/mixer-ja-dark-1280.webp?v=c3b29982b4 1280w, /img/mixer-ja-dark.webp?v=4f5ab2648a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人が並び、それぞれに遅延、レベルメーター、音量フェーダーがあり、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=cd405a1e34" srcset="/img/mixer-ja-light-1280.webp?v=cd405a1e34 1280w, /img/mixer-ja-light.webp?v=622213a1aa 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人が並び、それぞれに遅延、レベルメーター、音量フェーダーがあり、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
           <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
           <div class="meters" data-master="76.178,15.463" aria-hidden="true"></div>
         </div>
@@ -249,18 +249,18 @@
   <section class="band" id="views">
     <div class="wrap split">
       <div class="copy">
-        <h2>広いウィンドウはミキサー、<br>狭いウィンドウはトラック</h2>
+        <h2>広いウィンドウはミキサー、<br>狭いウィンドウはリスト</h2>
         <p>ウィンドウの形に合った表示で開き、一度選ぶとそのまま覚えています。メンバーごとに色が違うので、すぐに見つかります。</p>
         <div class="seg" role="group" aria-label="表示">
           <button type="button" data-view="mixer" aria-pressed="false">ミキサー</button>
-          <button type="button" data-view="tracks" aria-pressed="true">トラック</button>
+          <button type="button" data-view="tracks" aria-pressed="true">リスト</button>
         </div>
       </div>
       <figure class="view-shot" data-view="tracks">
-        <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=bacbe1b5d1" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
-        <img class="v-tracks shot-light" src="/img/tracks-ja-light.webp?v=6c29b2f018" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=40668cb35a" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
-        <img class="v-mixer shot-light" src="/img/mixer-ja-light.webp?v=c7651f6267" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
+        <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=3be5137b35" width="1240" height="1560" alt="リスト表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
+        <img class="v-tracks shot-light" src="/img/tracks-ja-light.webp?v=ba1a768144" width="1240" height="1560" alt="リスト表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=4f5ab2648a" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
+        <img class="v-mixer shot-light" src="/img/mixer-ja-light.webp?v=622213a1aa" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
       </figure>
     </div>
   </section>

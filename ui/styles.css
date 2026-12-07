@@ -368,7 +368,7 @@ input[type=range]:disabled { opacity: .45; }
 
 /* connecting */
 .screen.connecting { align-items: center; justify-content: center; }
-.connect-box { width: 100%; max-width: 320px; padding: 0 20px; display: flex; flex-direction: column; gap: 18px; }
+.connect-box { width: 100%; max-width: 360px; padding: 0 20px; display: flex; flex-direction: column; gap: 18px; }
 .connect-label { font-size: 12px; color: var(--text-3); }
 .connect-code { font: 500 28px var(--num); letter-spacing: .08em; }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -377,7 +377,7 @@ input[type=range]:disabled { opacity: .45; }
 .steps li.doing { color: var(--text-2); } .steps li.doing .st { background: var(--warn); }
 .steps li.done { color: var(--text); } .steps li.done .st { background: var(--good); }
 .steps .st .ic { display: none; }
-.steps .detail { margin-left: auto; font: 11px var(--num); color: var(--text-3); }
+.steps .detail { margin-left: auto; flex: none; white-space: nowrap; font: 11px var(--num); color: var(--text-3); }
 
 /* ───────────────────────── room ───────────────────────── */
 .topbar {

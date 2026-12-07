@@ -46,7 +46,7 @@
       insts: ['보컬', '베이스', '드럼', '기타', '건반', '색소폰', '바이올린', '코러스'],
       hello: '다들 들려요? 한 곡 가볼까요', welcome: '왔구나! 소리 잘 들려요?',
       wrongPw: '비밀번호가 맞지 않아요.', needPw: '비밀번호가 있는 방이에요.', noRoom: '방을 찾을 수 없어요. 코드를 다시 확인해 주세요.',
-      steps: ['후보 5개', 'IPv6 직결', '평균 10.4 ms'], recDir: '문서/gachi/녹음',
+      steps: ['후보 5개', 'IPv6 직접 연결', '평균 10.4 ms'], recDir: '문서/gachi/녹음',
       nearby: [['금요일 밤 합주', '지민'], ['밴드 연습', '현우']],
     },
     en: {
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.11.0'; }
+    async appVersion() { return '0.11.1'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));
