@@ -6,7 +6,7 @@
 <title>gachi - 離れていても、一緒にセッション</title>
 <meta name="description" content="gachiは、インターネットで一緒に演奏できるセッションアプリです。音はサーバーを通らず、お互いに直接届きます。無料のオープンソース（GPLv3）、Windows用。">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#07080a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1c1d22" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon.svg?v=de0973a509" type="image/svg+xml">
 <link rel="canonical" href="https://gachi.band/ja/">
@@ -21,7 +21,7 @@
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="gachi - 離れていても、一緒にセッション">
 <meta property="og:description" content="gachiは、インターネットで一緒に演奏できるセッションアプリです。無料のオープンソース、Windows用。">
-<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=b5c9524829">
+<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=b4bd19eb0b">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/ja/">
@@ -41,7 +41,7 @@
 <link rel="preload" as="image" href="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" imagesrcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
 <link rel="preload" as="image" href="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" imagesrcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=4e59ad39b9">
+<link rel="stylesheet" href="/style.css?v=cbcb25f265">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -97,28 +97,23 @@
 </header>
 
 <main>
-  <!-- the headline: its second line is lit like the app's level meter -->
   <section class="hero">
     <div class="wrap hero-in">
-      <p class="pill"><i></i><span class="num" data-ver>最新バージョン</span> · 無料のオープンソース · Windows</p>
-      <h1>離れていても、<br><span class="lit">一緒にセッション</span></h1>
-      <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。<br>音はサーバーを通らず、お互いに直接届きます。</p>
+      <h1>離れていても、<br>一緒にセッション</h1>
+      <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。音はサーバーを通らず、お互いに直接届きます。</p>
       <div class="cta" data-for="pc">
-        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-          Windows版をダウンロード
-        </a>
+        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>Windows版をダウンロード</a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3プラグインをダウンロード</a>
       </div>
-      <p class="meta" data-for="pc">Windows 10 / 11（64ビット） · ASIOオーディオインターフェイス</p>
       <div class="cta" data-for="phone" hidden>
         <button class="btn primary" type="button" data-act="send" data-done="リンクをコピーしました"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PCにリンクを送る</button>
       </div>
       <p class="meta" data-for="phone" hidden>gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。</p>
+      <p class="meta" data-for="pc"><span class="num" data-ver>最新バージョン</span> · Windows 10 / 11（64ビット） · ASIOオーディオインターフェイス · 無料のオープンソース</p>
     </div>
     <div class="wrap">
       <figure class="stage-shot">
-        <div class="tilt">
+        <div class="frame">
           <img class="shot-dark" src="/img/mixer-ja-dark-1280.webp?v=94d02c3f11" srcset="/img/mixer-ja-dark-1280.webp?v=94d02c3f11 1280w, /img/mixer-ja-dark.webp?v=40668cb35a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
           <img class="shot-light" src="/img/mixer-ja-light-1280.webp?v=5633d3bc4f" srcset="/img/mixer-ja-light-1280.webp?v=5633d3bc4f 1280w, /img/mixer-ja-light.webp?v=c7651f6267 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人のトラックに遅延、レベルメーター、音量フェーダーが並び、下に入力と出力チャンネルの選択、マスター音量があります" loading="lazy" fetchpriority="high" decoding="async">
           <!-- the picture's level meters, moving: laid over the still ones (main.js) -->
@@ -129,29 +124,29 @@
     </div>
   </section>
 
-  <section class="figures">
-    <div class="wrap figures-in">
-      <div><b class="num">16</b><span>1ルームに最大16人</span></div>
-      <div><b class="num">24<small>bit</small></b><span>無圧縮の音</span></div>
-      <div><b class="num">100<small>%</small></b><span>公開されたソースコード</span></div>
-      <div><b class="num">256<small>bit</small></b><span>エンドツーエンド暗号化（AES）</span></div>
-    </div>
+  <!-- what it is, in four lines -->
+  <section class="wrap">
+    <dl class="facts">
+      <div><dt>1ルームの人数</dt><dd>最大16人</dd></div>
+      <div><dt>音</dt><dd>16・24ビット、無圧縮</dd></div>
+      <div><dt>暗号化</dt><dd>AES-256 · ML-KEM-768</dd></div>
+      <div><dt>ソースコード</dt><dd>すべて公開（GPLv3）</dd></div>
+    </dl>
   </section>
 
   <!-- direct: everyone to everyone, the server only introduces -->
   <section class="band" id="direct">
-    <div class="wrap direct-in">
-      <div class="copy reveal">
-        <p class="kicker">P2P</p>
+    <div class="wrap split">
+      <div class="copy">
         <h2>音が通るサーバーは<br>ありません</h2>
         <p>ルームにいる人のコンピューター同士が、直接音を送り合います。中継サーバーを経由する往復がないぶん、速く届きます。</p>
-        <ul class="ticks">
+        <ul class="points">
           <li><b>接続サーバーは最初に紹介するだけです。</b> お互いを見つけたあとは、音とチャットはサーバーを通りません。</li>
           <li><b>圧縮せずにそのまま送ります。</b> 16・24ビットの音をコーデックなしで送るので、圧縮と展開にかかる時間がありません。</li>
           <li><b>バッファは自動で調整されます。</b> 相手ごとの接続状態を見て、途切れない最小のサイズを保ちます。</li>
         </ul>
       </div>
-      <figure class="mesh reveal" aria-label="5人がお互いに直接つながり、接続サーバーは横で紹介だけをしている図">
+      <figure class="mesh" aria-label="5人がお互いに直接つながり、接続サーバーは横で紹介だけをしている図">
         <svg viewBox="0 0 520 440" role="img" aria-hidden="true">
           <g class="wires">
             <path d="M260 70 L420 186"/><path d="M260 70 L359 374"/><path d="M260 70 L161 374"/><path d="M260 70 L100 186"/>
@@ -172,28 +167,24 @@
             <text class="sub" x="453" y="56">最初の紹介だけ</text>
           </g>
           <g class="people">
-            <g style="--c:#6e8bff"><circle cx="260" cy="70" r="30"/><text x="260" y="75">たくみ</text></g>
-            <g style="--c:#ff7a7a"><circle cx="420" cy="186" r="30"/><text x="420" y="191">ゆい</text></g>
-            <g style="--c:#3ddc84"><circle cx="359" cy="374" r="30"/><text x="359" y="379">はると</text></g>
-            <g style="--c:#f5c04a"><circle cx="161" cy="374" r="30"/><text x="161" y="379">さくら</text></g>
-            <g style="--c:#b08cff"><circle cx="100" cy="186" r="30"/><text x="100" y="191">そうた</text></g>
+            <g style="--c:#5C9CF0"><circle cx="260" cy="70" r="30"/><text x="260" y="75">たくみ</text></g>
+            <g style="--c:#E06A6E"><circle cx="420" cy="186" r="30"/><text x="420" y="191">ゆい</text></g>
+            <g style="--c:#86C46A"><circle cx="359" cy="374" r="30"/><text x="359" y="379">はると</text></g>
+            <g style="--c:#E8A04A"><circle cx="161" cy="374" r="30"/><text x="161" y="379">さくら</text></g>
+            <g style="--c:#9C7BE6"><circle cx="100" cy="186" r="30"/><text x="100" y="191">そうた</text></g>
           </g>
         </svg>
       </figure>
     </div>
   </section>
 
-  <!-- features, each with a piece of the app -->
+  <!-- features: what it does on the left, that piece of the app on the right -->
   <section class="band" id="features">
     <div class="wrap">
-      <div class="head reveal">
-        <p class="kicker">Features</p>
-        <h2>セッションに必要なものを、しっかりと</h2>
-      </div>
-      <div class="bento">
-        <article class="tile w4 reveal">
-          <h3>遅延がどこで生じているかが見えます</h3>
-          <p>メンバーごとの遅延を、相手の機器、ネットワーク、バッファ、自分の機器に分けて表示します。どこを直せばよいかがすぐにわかります。</p>
+      <h2>機能</h2>
+      <div class="feats">
+        <article class="feat">
+          <div><h3>遅延がどこで生じているかが見えます</h3><p>メンバーごとの遅延を、相手の機器、ネットワーク、バッファ、自分の機器に分けて表示します。どこを直せばよいかがすぐにわかります。</p></div>
           <div class="demo lat">
             <div class="lat-total"><b class="num">14.8</b><span>ms · ゆいから自分まで <em>例</em></span></div>
             <div class="lat-bar" aria-hidden="true"><i style="flex:2.4;background:var(--seg-in)"></i><i style="flex:6.1;background:var(--seg-net)"></i><i style="flex:4;background:var(--seg-jit)"></i><i style="flex:2.3;background:var(--seg-out)"></i></div>
@@ -205,42 +196,37 @@
             </ul>
           </div>
         </article>
-        <article class="tile w2 reveal">
-          <h3>コードひとつで参加</h3>
-          <p>6文字のコード、招待リンク、QRコードのうち、使いやすいもので。</p>
+        <article class="feat">
+          <div><h3>コードひとつで参加</h3><p>6文字のコード、招待リンク、QRコードのうち、使いやすいもので。</p></div>
           <div class="demo">
             <div class="code num" aria-label="入室コードの例 K7M-Q2X"><span>K</span><span>7</span><span>M</span><em></em><span>Q</span><span>2</span><span>X</span></div>
           </div>
         </article>
-        <article class="tile w2 reveal">
-          <h3>ルームの人にしか開けません</h3>
-          <p>音とチャットはエンドツーエンドで暗号化されます。ルームのパスワードもサーバーには送りません。</p>
+        <article class="feat">
+          <div><h3>ルームの人にしか開けません</h3><p>音とチャットはAES-256でエンドツーエンド暗号化されます。鍵はX25519と耐量子のML-KEM-768を合わせて作ります。ルームのパスワードもサーバーには送りません。</p></div>
           <div class="demo">
             <div class="safety num" aria-label="セキュリティ確認コードの例"><span>9346</span><span>7256</span><span>0616</span><span>8844</span></div>
             <p class="fine">全員の画面に同じ数字が表示されていれば、途中で盗み聞きしている人はいません。</p>
           </div>
         </article>
-        <article class="tile w2 reveal">
-          <h3>全員が同じタイミングで</h3>
-          <p>メトロノームがルーム全体で同じ瞬間に鳴ります。</p>
+        <article class="feat">
+          <div><h3>全員が同じタイミングで</h3><p>メトロノームがルーム全体で同じ瞬間に鳴ります。</p></div>
           <div class="demo metro">
             <span class="bpm num">120<small>BPM</small></span>
             <span class="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           </div>
         </article>
-        <article class="tile w2 reveal">
-          <h3>メンバーごとに録音</h3>
-          <p>トラックごとのWAV・FLACファイルと、自分が聴いたミックスを一緒に残します。</p>
+        <article class="feat">
+          <div><h3>メンバーごとに録音</h3><p>トラックごとのWAV・FLACファイルと、自分が聴いたミックスを一緒に残します。</p></div>
           <ul class="demo files num" aria-hidden="true">
-            <li><i style="--c:#ff7a7a"></i>01 ゆい (ボーカル).wav</li>
-            <li><i style="--c:#3ddc84"></i>02 はると (ベース).wav</li>
-            <li><i style="--c:#f5c04a"></i>03 さくら (ドラム).wav</li>
+            <li><i style="--c:#E06A6E"></i>01 ゆい (ボーカル).wav</li>
+            <li><i style="--c:#86C46A"></i>02 はると (ベース).wav</li>
+            <li><i style="--c:#E8A04A"></i>03 さくら (ドラム).wav</li>
             <li><i style="--c:var(--text-3)"></i>ミックス.wav</li>
           </ul>
         </article>
-        <article class="tile w3 reveal">
-          <h3>DAWと一緒に</h3>
-          <p>VST3プラグインをトラックの最後に挿せば、エフェクトを通した音でセッションできます。DAWに遅延を加えません。</p>
+        <article class="feat">
+          <div><h3>DAWと一緒に</h3><p>VST3プラグインをトラックの最後に挿せば、エフェクトを通した音でセッションできます。DAWに遅延を加えません。</p></div>
           <div class="demo chain">
             <span class="node">ギタートラック<small>アンプ · リバーブ</small></span>
             <span class="arrow" aria-hidden="true">→</span>
@@ -249,9 +235,8 @@
             <span class="node">DAW出力<small>自分 + 全員</small></span>
           </div>
         </article>
-        <article class="tile w3 reveal">
-          <h3>出力チャンネルを選べます <span class="new">新機能</span></h3>
-          <p>出力が複数あるオーディオインターフェイスで、セッションの音を出すチャンネルを選べます。切り替えても音は途切れません。</p>
+        <article class="feat">
+          <div><h3>出力チャンネルを選べます</h3><p>出力が複数あるオーディオインターフェイスで、セッションの音を出すチャンネルを選べます。切り替えても音は途切れません。</p></div>
           <div class="demo outs num" aria-hidden="true">
             <span>1/2</span><span class="on">3/4</span><span>5/6</span><span>7/8</span>
           </div>
@@ -262,9 +247,8 @@
 
   <!-- the room's two views -->
   <section class="band" id="views">
-    <div class="wrap views-in">
-      <div class="copy reveal">
-        <p class="kicker">Two views</p>
+    <div class="wrap split">
+      <div class="copy">
         <h2>広いウィンドウはミキサー、<br>狭いウィンドウはトラック</h2>
         <p>ウィンドウの形に合った表示で開き、一度選ぶとそのまま覚えています。メンバーごとに色が違うので、すぐに見つかります。</p>
         <div class="seg" role="group" aria-label="表示">
@@ -272,7 +256,7 @@
           <button type="button" data-view="tracks" aria-pressed="true">トラック</button>
         </div>
       </div>
-      <figure class="view-shot reveal" data-view="tracks">
+      <figure class="view-shot" data-view="tracks">
         <img class="v-tracks shot-dark" src="/img/tracks-ja-dark.webp?v=bacbe1b5d1" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
         <img class="v-tracks shot-light" src="/img/tracks-ja-light.webp?v=6c29b2f018" width="1240" height="1560" alt="トラック表示：1人が1行で、名前の欄とボタン、メーター、音量が横に並びます" loading="lazy" decoding="async">
         <img class="v-mixer shot-dark" src="/img/mixer-ja-dark.webp?v=40668cb35a" width="2560" height="1600" alt="ミキサー表示：メンバーごとに縦の列がひとつ" loading="lazy" decoding="async">
@@ -283,16 +267,13 @@
 
   <section class="band" id="start">
     <div class="wrap">
-      <div class="head reveal">
-        <p class="kicker">Get started</p>
-        <h2>3ステップではじめられます</h2>
-      </div>
+      <h2>はじめかた</h2>
       <ol class="steps">
-        <li class="reveal"><h3>インストール</h3><p>インストーラーを実行し、設定でオーディオインターフェイスを選びます。</p></li>
-        <li class="reveal"><h3>ルームを作る</h3><p>ルームを作り、コードか招待リンクを一緒に演奏する人に送ります。</p></li>
-        <li class="reveal"><h3>一緒に演奏する</h3><p>友だちがコードで入ると、すぐにお互いの音が聞こえます。</p></li>
+        <li><h3>インストール</h3><p>インストーラーを実行し、設定でオーディオインターフェイスを選びます。</p></li>
+        <li><h3>ルームを作る</h3><p>ルームを作り、コードか招待リンクを一緒に演奏する人に送ります。</p></li>
+        <li><h3>一緒に演奏する</h3><p>友だちがコードで入ると、すぐにお互いの音が聞こえます。</p></li>
       </ol>
-      <div class="needs reveal">
+      <div class="needs">
         <h3>必要なもの</h3>
         <ul>
           <li>Windows 10 / 11（64ビット）</li>
@@ -304,11 +285,8 @@
   </section>
 
   <section class="band" id="faq">
-    <div class="wrap narrow">
-      <div class="head reveal">
-        <p class="kicker">FAQ</p>
-        <h2>よくある質問</h2>
-      </div>
+    <div class="wrap">
+      <h2>よくある質問</h2>
       <div class="faq">
         <details>
           <summary>遅延はどのくらいですか？</summary>
@@ -331,23 +309,18 @@
     </div>
   </section>
 
-  <!-- the last call -->
-  <section class="final">
-    <div class="eq" aria-hidden="true"></div>
-    <div class="wrap final-in">
-      <h2>さあ、<span class="lit">一緒に</span>演奏しましょう</h2>
+  <section class="band end">
+    <div class="wrap">
+      <h2>さあ、一緒に演奏しましょう</h2>
       <div class="cta" data-for="pc">
-        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-          Windows版をダウンロード
-        </a>
+        <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>Windows版をダウンロード</a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3プラグインをダウンロード</a>
       </div>
       <div class="cta" data-for="phone" hidden>
         <button class="btn primary" type="button" data-act="send" data-done="リンクをコピーしました"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PCにリンクを送る</button>
       </div>
       <p class="meta" data-for="phone" hidden>gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。</p>
-      <p class="meta"><span class="num" data-ver>最新バージョン</span> · 無料 · GPLv3</p>
+      <p class="meta" data-for="pc"><span class="num" data-ver>最新バージョン</span> · 無料 · GPLv3</p>
     </div>
   </section>
 </main>
@@ -364,6 +337,6 @@
   </div>
 </footer>
 
-<script src="/main.js?v=05ba721f47" defer></script>
+<script src="/main.js?v=3f3d2f203a" defer></script>
 </body>
 </html>

@@ -1,6 +1,5 @@
-// The landing page's own few lines: the font, the meters in the app's picture, the bars
-// behind the last call, the download buttons, the room's two views, sections that come in
-// as they are scrolled to, and the language menu.
+// The landing page's own few lines: the font, the meters in the app's picture, the download
+// buttons, the room's two views, and the language menu.
 
 // ── the font comes in pieces (a piece per range of characters, loaded as the page shows
 //    one): the text waits for every piece it needs and then shows at once, not a piece at
@@ -41,7 +40,7 @@ fontFor(firstScreen(document)).then(() => {
 
 // ── light / dark: the system's, until the switch in the top bar picks one (kept in this
 //    browser). The head of each page puts the kept choice on before the page paints. ──
-const BG = { dark: '#07080a', light: '#f6f7f9' };
+const BG = { dark: '#1c1d22', light: '#f6f7f9' };
 const systemTheme = () => (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 const theme = () => document.documentElement.dataset.theme || systemTheme();
 function setTheme(t) {
@@ -106,36 +105,6 @@ function wireMeters() {
   // (only while the picture is on screen)
   new IntersectionObserver(([e]) => { const was = mine.seen; mine.seen = e.isIntersecting; if (mine.seen && !was) requestAnimationFrame(frame); }).observe(box);
   requestAnimationFrame(frame);
-}
-
-// ── the bars behind the last call: each its own height and pace (the same every visit: a
-//    seeded count, not chance, so the picture is a made one) ──
-function wireBars() {
-  for (const eq of document.querySelectorAll('.eq')) {
-    const n = innerWidth < 680 ? 36 : 72;
-    let seed = 7;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    let html = '';
-    for (let i = 0; i < n; i++) {
-      // (a swell across the width, like a mix: louder in the middle, uneven everywhere)
-      const swell = 0.35 + 0.45 * Math.sin((i / (n - 1)) * Math.PI);
-      const h = Math.max(0.08, swell * (0.45 + rnd() * 0.55));
-      const h2 = Math.min(1, h + 0.12 + rnd() * 0.3);
-      html += `<i style="--h:${h.toFixed(3)};--h2:${h2.toFixed(3)};--d:${(1.4 + rnd() * 2.2).toFixed(2)}s;--o:-${(rnd() * 3).toFixed(2)}s"></i>`;
-    }
-    eq.innerHTML = html;
-  }
-}
-
-// ── sections come in as they are reached (at once where that cannot be watched) ──
-function wireReveals() {
-  const els = document.querySelectorAll('.reveal');
-  if (STILL || !('IntersectionObserver' in window)) { els.forEach((el) => el.classList.add('in')); return; }
-  document.documentElement.classList.add('rv');
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-  }, { rootMargin: '0px 0px -8% 0px' });
-  els.forEach((el, i) => { el.style.transitionDelay = `${(i % 3) * 70}ms`; io.observe(el); });
 }
 
 // ── the download buttons point at the latest release's files (else the release page, as
@@ -215,24 +184,20 @@ async function switchTo(path, push) {
   document.body.replaceWith(document.importNode(doc.body, true));
   if (push) history.pushState(null, '', path + location.hash);
   scrollTo({ top: y, behavior: 'instant' });
-  wire(true);
+  wire();
   document.querySelector('details.lang summary')?.focus({ preventScroll: true });
 }
 
 // back / forward between languages (a hash link within one page changes nothing here)
 addEventListener('popstate', () => { if (location.pathname !== document.body.dataset.path) switchTo(location.pathname, false); });
 
-/** What the page's own elements need, on the first load and after each swap (`swapped`:
- * the reader is somewhere in the page already, so its sections are simply there). */
-function wire(swapped = false) {
+/** What the page's own elements need, on the first load and after each swap. */
+function wire() {
   document.body.dataset.path = location.pathname;
   showRelease();
   wireMeters();
-  wireBars();
   wireViews();
   wirePhone();
-  if (swapped) document.querySelectorAll('.reveal').forEach((el) => el.classList.add('in'));
-  else wireReveals();
   document.querySelector('[data-act="theme"]')?.addEventListener('click', () => setTheme(theme() === 'dark' ? 'light' : 'dark'));
   const menu = document.querySelector('details.lang');
   if (!menu) return;
