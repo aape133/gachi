@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>gachi 로고의 색</title>
+<style>
+  body { margin: 0; padding: 36px 40px 44px; background: #1c1d22; color: #e8e9ee; font: 15px/1.5 "Pretendard", "Malgun Gothic", sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 26px; color: #9a9ca8; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .card { background: #25262d; border: 1px solid #34363f; border-radius: 14px; padding: 20px; }
+  .row { display: flex; align-items: flex-end; gap: 12px; }
+  .tile { border-radius: 27%; flex: none; }
+  .tile svg { display: block; width: 100%; height: 100%; }
+  .name { margin: 16px 0 2px; font-weight: 700; font-size: 16px; }
+  .name b { color: #6e8bff; margin-right: 6px; }
+  .desc { margin: 0; color: #a6a8b4; font-size: 13.5px; }
+</style>
+</head>
+<body>
+<h1>gachi 로고의 색</h1>
+<p class="lead">같은 로고를 다른 색으로 칠한 것. 지금 쓰는 색은 k1(어두운 타일)과 k3(밝은 타일)이에요. 각 칸: 큰 타일 · 48px · 32px · 16px. 색 값은 이 파일 아래쪽 목록에 있어요 (타일, 손잡이와 줄, 가운데, 빈 줄 순서).</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="gr1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b7cff"/><stop offset="1" stop-color="#8a5cf6"/></linearGradient>
+    <linearGradient id="gr2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset="1" stop-color="#e2476b"/></linearGradient>
+    <g id="base"><rect width="48" height="48" rx="13" fill="var(--tile)"/></g>
+    <symbol id="mc2" viewBox="0 0 48 48"><use href="#base"/>
+      <path d="M13.5 11.5v25M24 11.5v25M34.5 11.5v25" fill="none" stroke="var(--dim)" stroke-width="3.4" stroke-linecap="round"/>
+      <circle cx="13.5" cy="27.5" r="5.3" fill="var(--ink)" stroke="var(--tile)" stroke-width="1.6"/>
+      <circle cx="24" cy="16" r="5.3" fill="var(--ac)" stroke="var(--tile)" stroke-width="1.6"/>
+      <circle cx="34.5" cy="21.5" r="5.3" fill="var(--ink)" stroke="var(--tile)" stroke-width="1.6"/>
+      <path d="M13.5 27.5V36.5" fill="none" stroke="var(--ink)" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M24 16V36.5" fill="none" stroke="var(--ac)" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M34.5 21.5V36.5" fill="none" stroke="var(--ink)" stroke-width="3.4" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="grid" id="g1"></div>
+
+<script>
+const A = [
+  ['k1', '흑백 · 어두운 타일', '지금 로고와 같은 검정 바탕에 흰색 한 가지예요.', '#111215', '#f5f6f8', '#f5f6f8', '#4a4d5a'],
+  ['k2', '흑백 · 가운데 회색', '흑백 그대로, 가운데 사람만 회색으로 구분했어요.', '#111215', '#f5f6f8', '#8e919e', '#3d404b'],
+  ['k3', '흑백 · 밝은 타일', '흰 바탕에 검정 한 가지예요.', '#ffffff', '#111215', '#111215', '#c9ccd6'],
+  ['k4', '파랑', '앱의 강조색 파랑이에요.', '#111215', '#f5f6f8', '#6e8bff', '#4a4d5a'],
+  ['k5', '초록', '앱 미터의 초록이에요. 소리가 들어오는 색이에요.', '#111215', '#f5f6f8', '#46d17f', '#4a4d5a'],
+  ['k6', '주황', '따뜻한 주황이에요. 진공관 앰프의 불빛 같아요.', '#111215', '#f5f6f8', '#ff9d42', '#4a4d5a'],
+  ['k7', '산호색', '붉은 기가 도는 산호색이에요. 녹음 버튼의 색과 가까워요.', '#111215', '#f5f6f8', '#ff6b6b', '#4a4d5a'],
+  ['k8', '보라', '부드러운 보라예요.', '#111215', '#f5f6f8', '#a78bfa', '#4a4d5a'],
+  ['k9', '파란 타일', '바탕을 파랑으로 채우고 흰색과 검정으로 그렸어요.', '#4a63e6', '#ffffff', '#111215', '#8496f2'],
+  ['k10', '크림색 타일', '종이 같은 바탕에 검정과 주황이에요. 악보나 레코드 라벨 느낌이에요.', '#f3ede2', '#1b1b1f', '#e2622b', '#d6cdbd'],
+  ['k11', '파랑-보라 그라데이션', '바탕이 파랑에서 보라로 넘어가요. 흰색 한 가지로 그렸어요.', 'url(#gr1)', '#ffffff', '#ffffff', 'rgba(255,255,255,.38)'],
+  ['k12', '주황-분홍 그라데이션', '바탕이 주황에서 분홍으로 넘어가요.', 'url(#gr2)', '#ffffff', '#ffffff', 'rgba(255,255,255,.4)'],
+];
+const tile = (v, px) => `<div class="tile" style="width:${px}px;height:${px}px;--tile:${v[3]};--ink:${v[4]};--ac:${v[5]};--dim:${v[6]}"><svg viewBox="0 0 48 48"><use href="#mc2"/></svg></div>`;
+document.getElementById('g1').innerHTML = A.map((v) => `
+  <div class="card">
+    <div class="row">${tile(v, 132)}${tile(v, 48)}${tile(v, 32)}${tile(v, 16)}</div>
+    <p class="name"><b>${v[0]}</b>${v[1]}</p>
+    <p class="desc">${v[2]}</p>
+  </div>`).join('');
+</script>
+</body>
+</html>

@@ -82,7 +82,9 @@ svg { flex: none; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
 .mark { width: 26px; height: 26px; }
 .mark rect { fill: var(--text); }
-.mark path { fill: none; stroke: var(--bg); stroke-width: 2.4; stroke-linecap: round; }
+.mark path { fill: none; stroke: var(--bg); stroke-width: 4.4; stroke-linecap: round; }
+.mark path.t { stroke-opacity: .28; }
+.mark circle { fill: var(--bg); stroke: var(--text); stroke-width: 1.8; }
 .nav { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .nav > a:not(.btn) { font-size: 14.5px; color: var(--text-2); text-decoration: none; padding: 6px 12px; border-radius: var(--r); }
 .nav > a:not(.btn):hover { color: var(--text); }

@@ -279,9 +279,12 @@ input[type=range]:disabled { opacity: .45; }
 }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; }
 .logo { width: 22px; height: 22px; border-radius: var(--r); background: var(--inv); display: flex; align-items: center; justify-content: center; }
-.logo svg { width: 15px; height: 15px; }
-/* (two tones only: black bars on a white tile in the dark theme, white on black in the light) */
-.logo path { stroke: var(--inv-text); }
+.logo svg { width: 100%; height: 100%; }
+/* (two tones only: a black mark on a white tile in the dark theme, white on black in the light.
+   three faders: `.t` is the empty track above a knob, and each knob's ring is the tile's colour) */
+.logo path { fill: none; stroke: var(--inv-text); stroke-width: 4.4; stroke-linecap: round; }
+.logo path.t { stroke-opacity: .28; }
+.logo circle { fill: var(--inv-text); stroke: var(--inv); stroke-width: 1.8; }
 .appbar .spacer { flex: 1; }
 .update-pill {
   height: 26px; padding: 0 10px; border: 1px solid var(--accent-line); border-radius: var(--r);
@@ -797,7 +800,6 @@ input[type=range]:disabled { opacity: .45; }
 /* the logo sits in the labels' column and the name in the values', so the head lines up with the rows below */
 .about-logo { display: flex; justify-content: flex-end; }
 .about-logo .logo { width: 40px; height: 40px; }
-.about-logo .logo svg { width: 22px; height: 22px; }
 .form > .v.about-head { flex-wrap: nowrap; gap: 12px; }
 .form > .note.about-tag { margin: -4px 0 8px; }
 .about-name { font-size: 16px; font-weight: 700; }

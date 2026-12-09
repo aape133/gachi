@@ -955,8 +955,8 @@ function invitePage(raw: string, accept: string | null): Response {
 // (single quotes: it also goes inside style="…" attributes, where a double quote would end it)
 const FONTS = `system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', 'Yu Gothic UI', Meiryo, sans-serif`;
 
-/** The logo as on the site: five bars, dark on a light tile (these pages are dark). */
-const LOGO = `<svg viewBox="-5.6 -5.6 35.2 35.2" width="40" height="40" aria-hidden="true" style="display:block;margin:0 auto 22px"><rect x="-5.6" y="-5.6" width="35.2" height="35.2" rx="9.6" fill="#e8e9ec"/><path d="M4 10v4M8 7v10M12 4.5v15M16 7v10M20 10v4" fill="none" stroke="#0b0c0e" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+/** The logo as on the site: three faders, dark on a light tile (these pages are dark). */
+const LOGO = `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" style="display:block;margin:0 auto 22px"><rect width="48" height="48" rx="13.09" fill="#e8e9ec"/><g fill="none" stroke="#0b0c0e" stroke-width="4.4" stroke-linecap="round"><path d="M12.5 11.5V36.5M35.5 11.5V36.5" stroke-opacity=".28"/><g fill="#0b0c0e" stroke="#e8e9ec" stroke-width="1.8"><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/></g><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></g></svg>`;
 
 const NOT_FOUND = {
   ko: ["페이지를 찾을 수 없어요", "gachi 첫 화면으로"],
