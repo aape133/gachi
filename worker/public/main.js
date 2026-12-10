@@ -40,7 +40,7 @@ fontFor(firstScreen(document)).then(() => {
 
 // ── light / dark: the system's, until the switch in the top bar picks one (kept in this
 //    browser). The head of each page puts the kept choice on before the page paints. ──
-const BG = { dark: '#1c1d22', light: '#f6f7f9' };
+const BG = { dark: '#1d1e1f', light: '#f6f7f8' };
 const systemTheme = () => (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 const theme = () => document.documentElement.dataset.theme || systemTheme();
 function setTheme(t) {

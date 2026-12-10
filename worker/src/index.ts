@@ -956,7 +956,7 @@ function invitePage(raw: string, accept: string | null): Response {
 const FONTS = `system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', 'Yu Gothic UI', Meiryo, sans-serif`;
 
 /** The logo as on the site: three faders, dark on a light tile (these pages are dark). */
-const LOGO = `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" style="display:block;margin:0 auto 22px"><rect width="48" height="48" rx="13.09" fill="#e8e9ec"/><g fill="none" stroke="#0b0c0e" stroke-width="4.4" stroke-linecap="round"><path d="M12.5 11.5V36.5M35.5 11.5V36.5" stroke-opacity=".28"/><g fill="#0b0c0e" stroke="#e8e9ec" stroke-width="1.8"><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/></g><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></g></svg>`;
+const LOGO = `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" style="display:block;margin:0 auto 22px"><rect width="48" height="48" rx="13.09" fill="#e9eaeb"/><g fill="none" stroke="#0b0c0d" stroke-width="4.4" stroke-linecap="round"><path d="M12.5 11.5V36.5M35.5 11.5V36.5" stroke-opacity=".28"/><g fill="#0b0c0d" stroke="#e9eaeb" stroke-width="1.8"><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/></g><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></g></svg>`;
 
 const NOT_FOUND = {
   ko: ["페이지를 찾을 수 없어요", "gachi 첫 화면으로"],
@@ -969,7 +969,7 @@ function notFound(accept: string | null): Response {
   const lang = inviteLang(accept);
   const [text, home] = NOT_FOUND[lang];
   const page = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>gachi</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<body style="font-family:${FONTS};background:#0b0c0e;color:#e8e9ec;display:grid;place-items:center;height:100vh;margin:0;text-align:center">
+<body style="font-family:${FONTS};background:#0b0c0d;color:#e9eaeb;display:grid;place-items:center;height:100vh;margin:0;text-align:center">
 <main>${LOGO}<p style="font-size:18px;font-weight:600;margin:0 0 16px">${text}</p><a href="${lang === "ko" ? "/" : `/${lang}/`}" style="color:#c9d6ff">${home}</a></main></body></html>`;
   return new Response(page, {
     status: 404,
@@ -986,7 +986,7 @@ function notFound(accept: string | null): Response {
 }
 
 const PAGE_NOT_FOUND = `<!doctype html><html lang="{LANG}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>gachi</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<body style="font-family:${FONTS};background:#0b0c0e;color:#e8e9ec;display:grid;place-items:center;height:100vh;margin:0;text-align:center">
+<body style="font-family:${FONTS};background:#0b0c0d;color:#e9eaeb;display:grid;place-items:center;height:100vh;margin:0;text-align:center">
 <main>${LOGO}<p>{BAD}</p></main></body></html>`;
 
 const PAGE = `<!doctype html>
@@ -998,14 +998,14 @@ const PAGE = `<!doctype html>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   :root { color-scheme: dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0c0e; color: #e8e9ec;
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0c0d; color: #e9eaeb;
          font-family: ${FONTS}; }
   main { text-align: center; padding: 32px 20px; max-width: 360px; }
   h1 { font-size: 18px; font-weight: 600; margin: 0 0 18px; }
   .code { font: 700 40px ${FONTS}; font-variant-numeric: tabular-nums; letter-spacing: .1em; margin: 6px 0 22px; }
-  a.btn { display: inline-block; padding: 12px 22px; border-radius: 6px; background: #e8e9ec; color: #0b0c0e;
+  a.btn { display: inline-block; padding: 12px 22px; border-radius: 6px; background: #e9eaeb; color: #0b0c0d;
           font-weight: 700; text-decoration: none; }
-  p { color: #8b8f99; font-size: 14px; line-height: 1.6; margin-top: 22px; }
+  p { color: #909192; font-size: 14px; line-height: 1.6; margin-top: 22px; }
 </style>
 </head>
 <body>

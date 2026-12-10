@@ -456,7 +456,9 @@
      sees it from their own side, themselves first), stepping through the palette so that
      people next to each other get colours far apart. A colour picked by hand is kept by the
      person's name on this PC ── */
-  const PALETTE = ['#E06A6E', '#E8845A', '#E8A04A', '#D9B84A', '#B5C45A', '#86C46A', '#5DBE7E', '#46B89A', '#4AC4C0', '#4AB0D8', '#5C9CF0', '#7A7CF0', '#9C7BE6', '#C77BD9', '#D46AB4', '#E07A98', '#C9A27A', '#A9ADB8'];
+  // (stronger and further apart than the first set, which ran together on the light ground)
+  const PALETTE_WAS = ['#E06A6E', '#E8845A', '#E8A04A', '#D9B84A', '#B5C45A', '#86C46A', '#5DBE7E', '#46B89A', '#4AC4C0', '#4AB0D8', '#5C9CF0', '#7A7CF0', '#9C7BE6', '#C77BD9', '#D46AB4', '#E07A98', '#C9A27A', '#A9ADB8'];
+  const PALETTE = ['#E5484D', '#F2683C', '#F59A23', '#E5C420', '#9BA53A', '#8FCB3A', '#30A46C', '#12A594', '#58D5C4', '#3DB9F0', '#3E7BFA', '#5B5BD6', '#8E4EC6', '#C846C8', '#E93D82', '#F08CA8', '#AD7F58', '#8B8D98'];
   const PALETTE_NAMES = ['color.red', 'color.vermilion', 'color.orange', 'color.yellow', 'color.olive', 'color.lime', 'color.green', 'color.teal', 'color.mint', 'color.sky', 'color.blue', 'color.indigo', 'color.purple', 'color.magenta', 'color.pink', 'color.rose', 'color.brown', 'color.gray'];
   const GIVE_ORDER = [10, 0, 6, 2, 12, 3, 8, 15, 5, 11, 1, 7, 14, 4, 9, 13, 16, 17];
   const slots = new Map();
@@ -466,6 +468,8 @@
   /** (the last 200 people only: the list is never let grow without end) */
   const KEEP_PEOPLE = 200;
   let pickedColors = stored('gachi-track-colors', {});
+  // (colours picked from the first set move to the same place in this one)
+  for (const n in pickedColors) { const i = PALETTE_WAS.indexOf(pickedColors[n]); if (i >= 0) pickedColors[n] = PALETTE[i]; }
   const nameOf = (id) => (id === 'self' ? backend.getSettings().name : peers.get(id)?.name) || '';
   const slotOf = (id) => { if (id === 'self') return 0; if (!slots.has(id)) slots.set(id, nextSlot++); return slots.get(id); };
   const colorOf = (id) => pickedColors[nameOf(id)] || PALETTE[GIVE_ORDER[slotOf(id) % GIVE_ORDER.length]];
@@ -546,7 +550,7 @@
     const el = h(`
       <article class="strip self" data-id="self">
         <button class="lat q-accent" data-act="local"><i class="dot"></i><span class="t" data-f="local"></span></button>
-        <div class="knob-box"><div class="knob"><div class="knob-face" data-f="knob"></div><input type="range" min="-24" max="24" step="0.5" value="0" data-act="trim"></div><span class="knob-val" data-f="trim"></span></div>
+        <div class="knob-box"><div class="knob gain" data-f="gain"><div class="knob-face" data-f="knob"></div><input type="range" min="-24" max="24" step="0.5" value="0" data-act="trim"></div><span class="knob-val" data-f="trim"></span></div>
         <div class="msr">
           <button class="ms mic" data-act="mute">M</button>
           <button class="ms mon" data-act="monitor">MON</button>
@@ -627,8 +631,13 @@
     el.classList.toggle('daw', daw);
     k.value = g; k.disabled = daw;
     k.title = tr('card.input_gain'); k.setAttribute('aria-label', k.title);
-    $('[data-f=knob]', el).style.transform = `rotate(${(g / 24) * KNOB_DEG}deg)`;
-    put($('[data-f=trim]', el), (g > 0 ? '+' : '') + (Number.isInteger(g) ? g : f1(g)));
+    const turn = (g / 24) * KNOB_DEG;
+    $('[data-f=knob]', el).style.transform = `rotate(${turn}deg)`;
+    // (its ring: filled from the top to where the knob points, either way)
+    const ring = $('[data-f=gain]', el).style;
+    ring.setProperty('--from', `${Math.min(0, turn)}deg`);
+    ring.setProperty('--sweep', `${Math.abs(turn)}deg`);
+    put($('[data-f=trim]', el), (g > 0 ? '+' : '') + (Number.isInteger(g) ? g : f1(g)) + ' dB');
     put($('[data-f=name]', el), s.name);
     put($('[data-f=inst]', el), (room?.isHost ? tr('card.host') + ' · ' : '') + (s.instrument || tr('card.add_instrument')));
     st.meter.classList.toggle('mono', myStream().channels === 1);
@@ -2048,7 +2057,7 @@
     $('#fmt-lat-k').textContent = !lat ? tr('settings.device_latency') : daw ? tr('settings.device_latency_estimated') : lat?.reported ? tr('settings.device_latency_driver') : tr('settings.device_latency_buffer');
     $('#fmt-lat-n').textContent = lat ? f1(lat.inMs + lat.outMs) : '-';
     const bar = $('#fmt-lat-bar');
-    bar.innerHTML = lat ? `<i style="flex:${lat.inMs};background:var(--seg-in)"></i><i style="flex:${lat.outMs};background:var(--accent)"></i>` : '';
+    bar.innerHTML = lat ? `<i style="flex:${lat.inMs};background:var(--seg-in)"></i><i style="flex:${lat.outMs};background:var(--seg-out)"></i>` : '';
     $('#fmt-lat-legend').textContent = lat ? tr('settings.ms_out_b', { a: f1(lat.inMs), b: f1(lat.outMs) }) : '';
     $('#fmt-note').textContent = s.connection === 'daw'
       ? tr('settings.change_daws_audio')
