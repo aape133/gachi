@@ -1,4 +1,4 @@
-// The landing page's own few lines: the font, the meters in the app's picture, the download
+// The landing page's own few lines: the font, the download
 // buttons, the room's two views, and the language menu.
 
 // ── the font comes in pieces (a piece per range of characters, loaded as the page shows
@@ -55,57 +55,6 @@ function showTheme() {
 }
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', showTheme);
 showTheme();
-
-// ── the level meters in the picture of the app, moving. Each bar lies over the still one
-//    in the picture; where, in per cent of the picture, was measured in the app at
-//    1280 x 800, the size the picture was taken at. Eight people, two bars each, and the
-//    master's two lying across (whose place depends on the language's words beside it: the
-//    page says it). ──
-const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const LEFT = [4.844, 18.516, 30.234, 41.953, 53.672, 65.391, 77.109, 88.828]; // (each strip's left bar)
-const LOUD = [0.42, 0.6, 0.5, 0.64, 0.38, 0.66, 0.7, 0.58]; // (how loud each plays)
-let meters = null; // (the page's current set: a change of language brings a new one)
-
-function wireMeters() {
-  const box = document.querySelector('.stage-shot .meters');
-  if (!box) { meters = null; return; }
-  const [mLeft, mWidth] = (box.dataset.master || '75.094,16.547').split(',').map(Number);
-  // (half a pixel wider all round than the still bar beneath, so none of it shows at an edge;
-  // my own strip's scale ends at 0 dB: its green and yellow end higher up)
-  const bar = (left, k) => `<i style="left:${(left - 0.04).toFixed(3)}%;top:26.065%;width:.705%;height:54.52%;--g:${k ? 55 : 64.7}%;--y:${k ? 77.5 : 91.2}%"></i>`;
-  const across = (top) => `<i class="across" style="left:${(mLeft - 0.04).toFixed(3)}%;top:${(top - 0.05).toFixed(3)}%;width:${(mWidth + 0.08).toFixed(3)}%;height:.475%;--g:55%;--y:77.5%"></i>`;
-  box.innerHTML = LEFT.map((x, k) => bar(x, k) + bar(x + 0.781, k)).join('') + across(95.125) + across(95.75);
-  const mine = { els: [...box.children], strips: LOUD.map((base) => ({ base, v: [base, base], aim: base, next: 0 })), seen: true, last: 0 };
-  meters = mine;
-  const put = (i, v) => mine.els[i].style.setProperty('--v', v.toFixed(3));
-  if (STILL) {
-    mine.strips.forEach((s, k) => { put(k * 2, s.base); put(k * 2 + 1, s.base * 0.97); });
-    put(16, 0.7); put(17, 0.69);
-    return;
-  }
-  function frame(now) {
-    if (meters !== mine || !mine.seen) return;
-    requestAnimationFrame(frame);
-    if (now - mine.last < 33) return; // (thirty a second is what a meter shows)
-    mine.last = now;
-    const sum = [0, 0];
-    mine.strips.forEach((s, k) => {
-      // a new loudness now and then (a note, a hit): up at once, down slowly, as meters fall
-      if (now > s.next) { s.aim = Math.max(0.05, s.base + (Math.random() - 0.55) * 0.34 + (Math.random() < 0.12 ? 0.14 : 0)); s.next = now + 90 + Math.random() * 260; }
-      for (const side of [0, 1]) {
-        const aim = s.aim * (side ? 0.97 : 1) + (Math.random() - 0.5) * 0.02;
-        s.v[side] = aim > s.v[side] ? aim : Math.max(aim, s.v[side] - 0.022);
-        put(k * 2 + side, s.v[side]);
-        sum[side] += s.v[side] * s.v[side];
-      }
-    });
-    // (the master: all of them together)
-    for (const side of [0, 1]) put(16 + side, Math.min(0.92, 0.3 + Math.sqrt(sum[side] / 8) * 0.72));
-  }
-  // (only while the picture is on screen)
-  new IntersectionObserver(([e]) => { const was = mine.seen; mine.seen = e.isIntersecting; if (mine.seen && !was) requestAnimationFrame(frame); }).observe(box);
-  requestAnimationFrame(frame);
-}
 
 // ── the download buttons point at the latest release's files (else the release page, as
 //    written in the page). Asked of GitHub once per visit; nothing else is loaded. ──
@@ -195,7 +144,6 @@ addEventListener('popstate', () => { if (location.pathname !== document.body.dat
 function wire() {
   document.body.dataset.path = location.pathname;
   showRelease();
-  wireMeters();
   wireViews();
   wirePhone();
   document.querySelector('[data-act="theme"]')?.addEventListener('click', () => setTheme(theme() === 'dark' ? 'light' : 'dark'));

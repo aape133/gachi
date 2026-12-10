@@ -557,7 +557,11 @@ input[type=range]:disabled { opacity: .45; }
 .meter i { position: relative; display: block; border-radius: 3px; background: var(--well); overflow: hidden; }
 .meter i::after { content: ""; position: absolute; inset: 0; }
 .meter.mono i + i { display: none; }
-.meter i.clip { box-shadow: 0 0 0 1px var(--m-bad); }
+/* at full scale the bar's far end is red for a second. Inside the bar, not a ring round it:
+   of what was drawn outside the bar a red line stayed on the screen beside it, until the
+   window's size changed (seen in the app, on a scaled screen) */
+.meter i.clip::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: var(--m-bad); }
+.stage.tracks .meter i.clip::before, .master .meter i.clip::before { inset: 0 0 0 auto; width: 6px; height: auto; }
 
 .lane { min-height: 0; }
 .scale { position: relative; font: 9px var(--num); color: var(--text-4); }

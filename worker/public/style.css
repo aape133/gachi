@@ -1,7 +1,7 @@
 /* gachi.band. A plain page in the app's own colours: the app's dark grey (or its light),
    its lines and its type. What is drawn here is taken from the app: the picture of the
-   room with its meters moving, and beside each feature that piece of the app. Nothing
-   else moves. Dark first; light by the system or the switch. */
+   room, and beside each feature that piece of the app. Nothing moves. Dark first; light by
+   the system or the switch. */
 
 /* the text waits for its font (main.js), 3 s at most */
 .fonts-wait body > * { opacity: 0; }
@@ -122,19 +122,10 @@ svg { flex: none; }
 .meta { margin-top: 14px; font-size: 13.5px; color: var(--text-3); }
 .meta .num { color: var(--text-2); }
 
-/* the app as it is, and its meters moving */
+/* the app as it is */
 .stage-shot { margin-top: clamp(36px, 5vw, 64px); }
 .frame { position: relative; }
 .stage-shot img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); box-shadow: var(--shadow); }
-/* each bar lies exactly over the still one in the picture (places taken from the app at the
-   size the picture was made: per cent of its width and height), in the app's own colours,
-   and shows a level that main.js keeps moving */
-.meters { position: absolute; inset: 1px; pointer-events: none; --well: #323334; --m-good: #3ddc84; --m-warn: #f5c04a; --m-bad: #ff5a5f; }
-.meters i { position: absolute; border-radius: 2px; background: var(--well); overflow: hidden; }
-.meters i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(calc((1 - var(--v, .5)) * 100%) 0 0 0); }
-.meters i.across::after { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, .5)) * 100%) 0 0); }
-:root[data-theme="light"] .meters { --well: #e6e7e8; --m-good: #1fa35c; --m-warn: #d9980f; --m-bad: #e23c42; }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .meters { --well: #e6e7e8; --m-good: #1fa35c; --m-warn: #d9980f; --m-bad: #e23c42; } }
 figcaption { margin-top: 12px; font-size: 12.5px; color: var(--text-3); }
 .shot-light { display: none !important; }
 :root[data-theme="light"] .shot-dark { display: none !important; }
