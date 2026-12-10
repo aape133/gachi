@@ -2,6 +2,7 @@
 name = "gachi-lang"
 description = "The language gachi speaks to its user (Korean, English, Japanese) and the tr! macro"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 

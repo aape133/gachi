@@ -30,11 +30,13 @@
   --dim: #858687;         /* not text: dots, strokes */
   --inv: #e9eaeb;         /* a filled button */
   --inv-text: #0b0c0d;    /* and its text; also text on any filled colour */
-  --accent: #6e8bff;
-  --accent-bg: #1f2334;
-  --accent-line: #3a476a;
-  --accent-text: #c9d6ff;
-  --accent-dim: #323f70;
+  /* what is picked, switched on or under the keyboard: no colour of its own, the text's
+     white on a ground a step lighter (the names stay, should a colour come back) */
+  --accent: #e9eaeb;
+  --accent-bg: #303132;
+  --accent-line: #565758;
+  --accent-text: #e9eaeb;
+  --accent-dim: #6b6c6d;
   --solo: #6ea8ff;
   --good: #3ddc84;
   /* the meters' green, yellow and red, apart from the text's (the light theme has its own,
@@ -97,11 +99,11 @@ html[lang|="ko"] body { word-break: keep-all; overflow-wrap: anywhere; }
   --dim: #a0a1a2;
   --inv: #171819;
   --inv-text: #f4f5f6;
-  --accent: #3f57d6;
-  --accent-bg: #eef1fe;
-  --accent-line: #bfc9f5;
-  --accent-text: #2f45c2;
-  --accent-dim: #c5cef5;
+  --accent: #171819;
+  --accent-bg: #eeeff0;
+  --accent-line: #babbbc;
+  --accent-text: #171819;
+  --accent-dim: #b4b5b6;
   --solo: #2468c4;
   --good: #0e7a3e;
   /* (the meters on the light ground: a little deeper than on the dark one, where the bright
@@ -244,7 +246,7 @@ a { color: var(--accent-text); }
 .cselect-group:first-child { margin-top: 0; }
 .cselect-opt { padding: 7px 10px; border-radius: var(--r-in); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cselect-opt.active { background: var(--field); }
-.cselect-opt.on { color: var(--accent-text); font-weight: 600; }
+.cselect-opt.on { background: var(--hair); font-weight: 600; }
 .cselect-opt.off { color: var(--text-4); }
 
 /* switch: a rounded box with a rounded knob */
@@ -508,7 +510,7 @@ input[type=range]:disabled { opacity: .45; }
    thumb says so; moved by dragging */
 .fader input, .master input { cursor: grab; touch-action: none; }
 .fader input.turning, .master input.turning { cursor: grabbing; }
-.fader input:focus::-webkit-slider-thumb, .master input:focus::-webkit-slider-thumb { background: var(--accent); }
+.fader input:focus::-webkit-slider-thumb, .master input:focus::-webkit-slider-thumb { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 /* (picked with a click: it now follows the wheel and the arrow keys) */
 .knob:has(input:focus) .knob-face { border-color: var(--accent); }
 .knob:has(input:focus) .knob-face::after { background: var(--accent); }

@@ -1,0 +1,961 @@
+use super::scale::onset_lost;
+use super::*;
+
+fn frame(seq: u32, value: f32) -> Frame {
+    let mut f = Frame {
+        seq,
+        channels: 2,
+        frames: 4,
+        ..Frame::EMPTY
+    };
+    f.data[..8].fill(value);
+    f
+}
+
+/// Smoothing off: these tests check the packet logic with step signals.
+fn raw(mut jb: JitterBuffer) -> JitterBuffer {
+    jb.declick = false;
+    jb
+}
+
+/// A 440 Hz tone in `pf`-frame mono packets (amplitude 0.8), starting at packet `seq`.
+fn tone(seq: u32, pf: usize) -> Frame {
+    let mut f = Frame {
+        seq,
+        channels: 1,
+        frames: pf as u16,
+        ..Frame::EMPTY
+    };
+    for (k, v) in f.data[..pf].iter_mut().enumerate() {
+        let n = seq as usize * pf + k;
+        *v = 0.8 * (std::f32::consts::TAU * 440.0 * n as f32 / 48_000.0).sin();
+    }
+    f
+}
+
+/// The biggest step between neighbouring samples (left channel). A 440 Hz tone at 0.8
+/// moves at most ~0.046 per sample; a click is a step far beyond that.
+fn biggest_step(out: &[f32]) -> f32 {
+    let l: Vec<f32> = out.iter().step_by(2).copied().collect();
+    l.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_lost_packet_does_not_click() {
+    for declick in [false, true] {
+        let mut jb = JitterBuffer::new(2);
+        jb.declick = declick;
+        jb.set_drift_correction(false);
+        let mut out = Vec::new();
+        for seq in 0..40u32 {
+            if seq != 17 && seq != 25 && seq != 26 {
+                jb.push(tone(seq, 32)); // three lost (one alone, two in a row)
+            }
+            let mut buf = [0f32; 64];
+            jb.read_stereo(&mut buf);
+            out.extend_from_slice(&buf);
+        }
+        // three gone: concealed, or (the two in a row ran it dry) skipped on refilling
+        let st = jb.stats();
+        assert_eq!(st.concealed + st.skipped, 3, "{st:?}");
+        let step = biggest_step(&out);
+        println!("declick {declick}: biggest step {step:.3}");
+        if declick {
+            assert!(step < 0.12, "click: step {step:.3}");
+        } else {
+            assert!(
+                step > 0.2,
+                "the test signal should click without smoothing ({step:.3})"
+            );
+        }
+    }
+}
+
+/// A lost packet in a steady tone is filled with the tone itself (pitch repetition),
+/// not a buzz or a dip.
+#[test]
+fn a_lost_packet_is_filled_with_the_tone() {
+    for (pitch, min_snr) in [(false, 0.0), (true, 25.0)] {
+        let mut jb = JitterBuffer::new(2);
+        jb.set_drift_correction(false);
+        jb.set_concealment(pitch);
+        let mut out: Vec<f32> = Vec::new();
+        for seq in 0..80u32 {
+            if seq != 50 {
+                jb.push(tone(seq, 32));
+            }
+            let mut buf = [0f32; 64];
+            jb.read_stereo(&mut buf);
+            out.extend(buf.iter().step_by(2));
+        }
+        // the delay is constant (nothing ran dry): find it from a packet before the loss
+        let want = |n: usize| 0.8 * (std::f32::consts::TAU * 440.0 * n as f32 / 48_000.0).sin();
+        let d = (0..400)
+            .min_by_key(|&d| {
+                ((0..64)
+                    .map(|k| (out[1000 + k] - want(1000 + k - d)).abs())
+                    .sum::<f32>()
+                    * 1e6) as u64
+            })
+            .unwrap();
+        let (mut sig, mut err) = (0f32, 0f32);
+        for n in 50 * 32..51 * 32 {
+            sig += want(n).powi(2);
+            err += (out[n + d] - want(n)).powi(2);
+        }
+        let snr = 10.0 * (sig / err.max(1e-12)).log10();
+        println!("pitch {pitch}: SNR {snr:.1} dB over the lost packet");
+        if pitch {
+            assert!(snr > min_snr, "SNR {snr:.1} dB");
+        }
+    }
+}
+
+/// The buffer runs dry for 10 ms in the middle of a tone: the tone goes on (no gap),
+/// and the real sound comes back without a click.
+#[test]
+fn running_dry_keeps_the_sound_going() {
+    let mut jb = JitterBuffer::new(2);
+    jb.set_drift_correction(false);
+    let mut out: Vec<f32> = Vec::new();
+    let mut held = Vec::new();
+    for seq in 0..60u32 {
+        // packets 30..45 (10 ms) arrive late, all at once
+        if (30..45).contains(&seq) {
+            held.push(tone(seq, 32));
+        } else {
+            jb.push(tone(seq, 32));
+        }
+        if seq == 45 {
+            held.drain(..).for_each(|f| jb.push(f));
+        }
+        let mut buf = [0f32; 64];
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    assert!(jb.stats().underruns >= 1, "{:?}", jb.stats());
+    // no 1 ms stretch near silent once the tone has started
+    let quiet = out[400..]
+        .chunks(48)
+        .filter(|w| w.iter().map(|x| x * x).sum::<f32>() / 48.0 < 0.01)
+        .count();
+    assert_eq!(quiet, 0, "the tone stopped for {quiet} ms");
+    let step = out
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0f32, f32::max);
+    assert!(step < 0.12, "click: step {step:.3}");
+}
+
+#[test]
+fn running_dry_fades_out_and_back_in() {
+    let mut jb = JitterBuffer::new(1);
+    jb.set_drift_correction(false);
+    let mut out = Vec::new();
+    for seq in 0..30u32 {
+        // the sender stalls for 6 packets in the middle of a loud tone
+        if !(12..18).contains(&seq) {
+            jb.push(tone(seq, 32));
+        }
+        let mut buf = [0f32; 64];
+        jb.read_stereo(&mut buf);
+        out.extend_from_slice(&buf);
+    }
+    assert!(jb.stats().underruns >= 1);
+    let step = biggest_step(&out);
+    assert!(step < 0.12, "click: step {step:.3}");
+}
+
+fn read(jb: &mut JitterBuffer, frames: usize) -> Vec<f32> {
+    let mut out = vec![9.0; frames * 2];
+    jb.read_stereo(&mut out);
+    out.iter().step_by(2).copied().collect()
+}
+
+#[test]
+fn waits_for_target_then_plays_in_order() {
+    let mut jb = raw(JitterBuffer::new(2));
+    jb.push(frame(10, 1.0));
+    assert_eq!(read(&mut jb, 4), vec![0.0; 4], "not primed yet");
+    jb.push(frame(11, 2.0));
+    assert_eq!(read(&mut jb, 8), [vec![1.0; 4], vec![2.0; 4]].concat());
+}
+
+/// A WASAPI sender delivers 15 packets every 10 ms; we read 64 frames at a time.
+/// Returns (underruns, skipped) over ~10 s.
+fn bursty(target: u32) -> (u32, u32) {
+    let mut jb = JitterBuffer::new(target);
+    let mut seq = 0u32;
+    let mut out = vec![0.0f32; 64 * 2];
+    let packet = |seq: u32| {
+        let mut f = Frame {
+            seq,
+            channels: 2,
+            frames: 32,
+            ..Frame::EMPTY
+        };
+        f.data[..64].fill(0.5);
+        f
+    };
+    // time in frames: a burst of 480 frames every 480, reads of 64 every 64
+    let (mut next_burst, mut next_read) = (0u64, 0u64);
+    while next_read < 48_000 * 10 {
+        if next_burst <= next_read {
+            for _ in 0..15 {
+                jb.push(packet(seq));
+                seq += 1;
+            }
+            next_burst += 480;
+        } else {
+            jb.read_stereo(&mut out);
+            next_read += 64;
+        }
+    }
+    let st = jb.stats();
+    (st.underruns, st.skipped)
+}
+
+#[test]
+fn bridges_wasapi_bursts_with_a_burst_sized_target() {
+    // what the averaged jitter suggested (~5): each burst overfills past 2×target+2,
+    // packets get dropped, and the buffer runs dry before the next burst — every 10 ms
+    let (under, _) = bursty(5);
+    assert!(under >= 400, "{under}");
+    // what auto now picks for a 9.3 ms spread: ceil((9.33 + 0.5) / 0.667) + 1 = 16
+    assert_eq!(bursty(16), (0, 0));
+}
+
+/// Steady sender (one 32-frame packet per 32 frames read); the target moves up and down.
+#[test]
+fn target_changes_settle_without_sticking_the_pitch_correction() {
+    let mut jb = JitterBuffer::new(4);
+    let mut out = vec![0.0f32; 32 * 2];
+    let mut seq = 0u32;
+    let mut run = |jb: &mut JitterBuffer, packets: u32| {
+        for _ in 0..packets {
+            let mut f = Frame {
+                seq,
+                channels: 2,
+                frames: 32,
+                ..Frame::EMPTY
+            };
+            f.data[..64].fill(0.5);
+            jb.push(f);
+            seq += 1;
+            jb.read_stereo(&mut out);
+        }
+    };
+    run(&mut jb, 1500 * 5); // 5 s at target 4
+    jb.set_target(12); // much bigger: one short refill, no long -1000 ppm crawl
+    run(&mut jb, 1500 * 10);
+    let up = jb.stats();
+    assert!(up.drift_ppm.abs() < 300, "after raising: {up:?}");
+    assert!((up.depth as i64 - 12).abs() <= 2, "after raising: {up:?}");
+    jb.set_target(8); // coming down: the drift control removes the extra packets
+    run(&mut jb, 1500 * 20);
+    let down = jb.stats();
+    assert!(down.drift_ppm.abs() < 300, "after lowering: {down:?}");
+    assert!(
+        (down.depth as i64 - 8).abs() <= 2,
+        "after lowering: {down:?}"
+    );
+    assert!(down.underruns <= 1, "{down:?}");
+}
+
+/// Packets of sizes the settings never offered (48 from a 96 or 144 block, 60 from a
+/// 480 one), read in blocks of 64: the sound comes out whole and in order, and the
+/// buffer neither runs dry nor piles up.
+#[test]
+fn plays_packets_of_any_size() {
+    for size in [48usize, 60, 63] {
+        // (without the time-scaling: it reshapes the wave on purpose, which the ramp check would take for a fault)
+        let mut jb = raw(JitterBuffer::new(4));
+        let mut out = vec![0.0f32; 64 * 2];
+        let (mut seq, mut made, mut read, mut last, mut started) =
+            (0u32, 0usize, 0usize, 0.0f32, false);
+        // a steady ramp, so that a frame out of place shows as a jump
+        let ramp = |n: usize| (n + 1) as f32 * 1e-6;
+        for _ in 0..3000 {
+            // the sender is as far along as the reader (same clock)
+            while made < read + 64 {
+                let mut f = Frame {
+                    seq,
+                    channels: 2,
+                    frames: size as u16,
+                    ..Frame::EMPTY
+                };
+                for k in 0..size {
+                    f.data[k * 2] = ramp(made + k);
+                    f.data[k * 2 + 1] = ramp(made + k);
+                }
+                jb.push(f);
+                seq += 1;
+                made += size;
+            }
+            jb.read_stereo(&mut out);
+            read += 64;
+            for s in out.as_chunks::<2>().0 {
+                if started {
+                    let step = s[0] - last;
+                    // (the clock-drift correction stretches a step a little; a frame out of
+                    // place would be a jump of a whole packet: 48e-6 and more, or backwards)
+                    assert!(
+                        (0.0..3e-6).contains(&step),
+                        "size {size}: a jump of {step} after {read} frames"
+                    );
+                }
+                if s[0] != 0.0 {
+                    started = true;
+                }
+                last = s[0];
+            }
+        }
+        let st = jb.stats();
+        assert!(started, "size {size}: played");
+        assert!(
+            st.underruns <= 1 && st.late == 0 && st.concealed == 0,
+            "size {size}: {st:?}"
+        );
+        assert!((st.depth as i64 - 4).abs() <= 2, "size {size}: {st:?}");
+    }
+}
+
+#[test]
+fn follows_a_sender_that_restarted_its_stream() {
+    let mut jb = raw(JitterBuffer::new(2));
+    for seq in 5000..5010 {
+        jb.push(frame(seq, 1.0));
+    }
+    assert_eq!(read(&mut jb, 8), vec![1.0; 8]);
+    // the sender changed its audio settings: numbering starts again at 0
+    for seq in 0..4 {
+        jb.push(frame(seq, 2.0));
+    }
+    assert_eq!(read(&mut jb, 8), vec![2.0; 8], "plays the new stream");
+    assert_eq!(jb.stats().late, 0);
+}
+
+#[test]
+fn reorders() {
+    let mut jb = JitterBuffer::new(3);
+    jb.push(frame(0, 1.0));
+    jb.push(frame(2, 3.0));
+    jb.push(frame(1, 2.0));
+    assert_eq!(
+        read(&mut jb, 12),
+        [vec![1.0; 4], vec![2.0; 4], vec![3.0; 4]].concat()
+    );
+}
+
+#[test]
+fn conceals_loss_with_decaying_repeat() {
+    let mut jb = raw(JitterBuffer::new(1));
+    jb.push(frame(0, 1.0));
+    jb.push(frame(2, 3.0)); // 1 is lost
+    assert_eq!(
+        read(&mut jb, 12),
+        [vec![1.0; 4], vec![0.5; 4], vec![3.0; 4]].concat()
+    );
+    assert_eq!(jb.stats().concealed, 1);
+}
+
+#[test]
+fn drops_late_packets_and_counts_underruns() {
+    let mut jb = raw(JitterBuffer::new(1));
+    jb.push(frame(5, 1.0));
+    read(&mut jb, 4);
+    jb.push(frame(4, 9.0)); // already played past it
+    assert_eq!(jb.stats().late, 1);
+    assert_eq!(read(&mut jb, 4), vec![0.0; 4]);
+    assert_eq!(jb.stats().underruns, 1);
+}
+
+#[test]
+fn skips_when_far_over_target() {
+    let mut jb = raw(JitterBuffer::new(1));
+    for s in 0..8 {
+        jb.push(frame(s, s as f32));
+    }
+    read(&mut jb, 4);
+    assert!(jb.stats().skipped > 0);
+    assert!(jb.stats().depth <= 4);
+}
+
+/// Far over the target with real sound: nothing is dropped, the extra is played faster
+/// (periods folded) until the delay is back, without a click.
+#[test]
+fn catches_up_by_playing_faster() {
+    let mut jb = JitterBuffer::new(3);
+    jb.set_drift_correction(false);
+    let mut out: Vec<f32> = Vec::new();
+    let mut buf = [0f32; 128]; // 64 frames a read, two packets
+    let mut seq = 0u32;
+    let mut feed = |jb: &mut JitterBuffer, n: u32| {
+        for _ in 0..n {
+            jb.push(tone(seq, 32));
+            seq += 1;
+        }
+    };
+    for _ in 0..40 {
+        feed(&mut jb, 2);
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    feed(&mut jb, 30); // a stall's worth lands at once (20 ms)
+    for _ in 0..300 {
+        feed(&mut jb, 2);
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    let st = jb.stats();
+    assert_eq!(st.skipped, 0, "{st:?}");
+    assert!(st.scaled >= 2, "{st:?}");
+    assert!(st.depth <= 3 * 2 + 2, "the delay came back: {st:?}");
+    let step = out
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0f32, f32::max);
+    assert!(step < 0.12, "click: step {step:.3}");
+}
+
+/// Short hits 10 ms apart with silence between (a hi-hat, a snare roll), `pf` frames a
+/// mono packet: 0.9 at the attack, gone within 4 ms.
+fn hits(seq: u32, pf: usize) -> Frame {
+    let mut f = Frame {
+        seq,
+        channels: 1,
+        frames: pf as u16,
+        ..Frame::EMPTY
+    };
+    for (k, v) in f.data[..pf].iter_mut().enumerate() {
+        let n = seq as usize * pf + k;
+        let t = n % 480;
+        if t < 200 {
+            // (a noise burst: the sign from the frame's number)
+            let sign = if (n.wrapping_mul(2_654_435_761) >> 7) & 1 == 0 || t == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+            *v = 0.9 * (-(t as f32) / 50.0).exp() * sign;
+        }
+    }
+    f
+}
+
+#[test]
+fn a_hit_where_the_fold_fades_is_seen() {
+    let stretch = |at: Option<usize>, level: f32| -> Vec<f32> {
+        let mut d = vec![0f32; 2 * 400];
+        for i in 0..400 {
+            // a steady hiss, and a hit at `at`
+            let hiss = level * (((i * 7919) % 13) as f32 / 6.5 - 1.0);
+            let hit = at.map_or(0.0, |a| {
+                if i >= a {
+                    0.5 * (-((i - a) as f32) / 40.0).exp()
+                } else {
+                    0.0
+                }
+            });
+            d[2 * i] = hiss + hit;
+            d[2 * i + 1] = hiss + hit;
+        }
+        d
+    };
+    let lag = 160;
+    assert!(!onset_lost(&stretch(None, 0.0), lag), "silence");
+    assert!(!onset_lost(&stretch(None, 0.1), lag), "a steady hiss");
+    assert!(
+        onset_lost(&stretch(Some(150), 0.0), lag),
+        "the end of the first period"
+    );
+    assert!(
+        onset_lost(&stretch(Some(165), 0.01), lag),
+        "the start of the second"
+    );
+    assert!(
+        onset_lost(&stretch(Some(100), 0.01), lag),
+        "the middle of the first"
+    );
+    assert!(
+        !onset_lost(&stretch(Some(300), 0.01), lag),
+        "the end of the second: kept"
+    );
+    assert!(
+        !onset_lost(&stretch(Some(330), 0.01), lag),
+        "past the two periods"
+    );
+    // a tone has no hit in it
+    let mut tone = vec![0f32; 800];
+    for i in 0..400 {
+        let v = 0.4 * (std::f32::consts::TAU * 300.0 * i as f32 / 48_000.0).sin();
+        tone[2 * i] = v;
+        tone[2 * i + 1] = v;
+    }
+    assert!(!onset_lost(&tone, lag), "a tone");
+}
+
+/// Catching up through hits: the delay still comes back, and no hit is faded down or
+/// lost on the way (folding wherever the stretch began took some down to nothing).
+#[test]
+fn catching_up_leaves_the_hits_whole() {
+    let mut jb = JitterBuffer::new(3);
+    jb.set_drift_correction(false);
+    let mut out: Vec<f32> = Vec::new();
+    let mut buf = [0f32; 128];
+    let mut seq = 0u32;
+    let mut feed = |jb: &mut JitterBuffer, n: u32| {
+        for _ in 0..n {
+            jb.push(hits(seq, 32));
+            seq += 1;
+        }
+    };
+    for _ in 0..40 {
+        feed(&mut jb, 2);
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    // (three times over: the folds land at many places between the hits)
+    for _ in 0..3 {
+        feed(&mut jb, 30);
+        for _ in 0..600 {
+            feed(&mut jb, 2);
+            jb.read_stereo(&mut buf);
+            out.extend(buf.iter().step_by(2));
+        }
+    }
+    let st = jb.stats();
+    assert_eq!(st.skipped, 0, "{st:?}");
+    assert!(st.scaled >= 6, "{st:?}");
+    assert!(st.depth <= 3 * 2 + 2, "the delay came back: {st:?}");
+    // every hit that went in comes out at its level: the attacks, each the loudest
+    // frame within 5 ms of itself
+    let mut attacks = Vec::new();
+    let mut i = 0;
+    while i < out.len() {
+        if out[i].abs() > 0.3 {
+            let end = (i + 240).min(out.len());
+            let peak = out[i..end].iter().fold(0f32, |m, v| m.max(v.abs()));
+            attacks.push(peak);
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    let played = out.len() / 480;
+    assert!(
+        attacks.len() + 2 >= played,
+        "{} hits of about {played} came out",
+        attacks.len()
+    );
+    let weakest = attacks.iter().fold(1f32, |m, &v| m.min(v));
+    assert!(weakest > 0.8, "a hit came out at {weakest:.2} of 0.9");
+}
+
+/// The delay (ms, one figure per 100 ms from 20 s on) of a ramp sent through the buffer
+/// from a sound card `ppm` off ours: 64-frame buffers on both sides, a wired link, the
+/// arrival times told or not. And the underruns.
+fn delay_under_drift(ppm: f64, timed: bool) -> (Vec<f64>, u32) {
+    const LAP: usize = 1 << 20;
+    let fs = 48_000.0f64;
+    let fs_send = fs * (1.0 + ppm * 1e-6);
+    let mut jb = JitterBuffer::new(4);
+    jb.set_target_f(5.5);
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut flying: std::collections::VecDeque<(f64, u32)> = Default::default();
+    let (mut seq, mut block) = (0u32, 0u64);
+    let mut buf = [0f32; 128];
+    let (mut out, mut acc, mut n) = (Vec::new(), 0f64, 0u32);
+    for r in 0..(60.0 * fs / 64.0) as u64 {
+        let now = r as f64 * 64.0 / fs;
+        // the sender's buffers up to now, two packets each, ~1 ms on the way
+        while (block + 1) as f64 * 64.0 / fs_send <= now {
+            let leaves = (block + 1) as f64 * 64.0 / fs_send + rnd() * 0.0002;
+            for _ in 0..2 {
+                flying.push_back((leaves + 0.001 + rnd() * 0.0003, seq));
+                seq += 1;
+            }
+            block += 1;
+        }
+        while flying.front().is_some_and(|&(t, _)| t <= now) {
+            let (t, s) = flying.pop_front().unwrap();
+            let mut f = Frame {
+                seq: s,
+                channels: 1,
+                frames: 32,
+                ..Frame::EMPTY
+            };
+            for (k, v) in f.data[..32].iter_mut().enumerate() {
+                *v = ((s as usize * 32 + k) % LAP) as f32 / LAP as f32;
+            }
+            if timed {
+                jb.push_at(f, (t * 1e6) as u64 + 1);
+            } else {
+                jb.push(f);
+            }
+        }
+        if timed {
+            jb.set_clock((now * 1e6) as u64 + 1);
+        }
+        jb.read_stereo(&mut buf);
+        let v = buf[64] as f64 * LAP as f64;
+        let played = now + 32.0 / fs;
+        if v > 256.0 && v < LAP as f64 - 256.0 {
+            let idx = v + ((played * fs_send - v) / LAP as f64).round() * LAP as f64;
+            acc += (played - idx / fs_send) * 1000.0;
+            n += 1;
+        }
+        if (r + 1) % 75 == 0 {
+            if now > 20.0 && n > 0 {
+                out.push(acc / n as f64);
+            }
+            (acc, n) = (0.0, 0);
+        }
+    }
+    (out, jb.stats().underruns)
+}
+
+fn deviation(v: &[f64]) -> f64 {
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+/// Two sound cards a little apart (as they are): counted in packets alone the delay
+/// swings slowly, by a delivery; with the arrival times it stays put far better, at
+/// the same delay, and nothing runs dry either way.
+#[test]
+fn arrival_times_keep_the_delay_steady() {
+    let (mut plain_all, mut timed_all) = (0.0, 0.0);
+    for ppm in [20.0, 60.0, -60.0] {
+        let (plain, dry_plain) = delay_under_drift(ppm, false);
+        let (timed, dry_timed) = delay_under_drift(ppm, true);
+        assert_eq!((dry_plain, dry_timed), (0, 0), "{ppm} ppm");
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        assert!(
+            (mean(&plain) - mean(&timed)).abs() < 0.5,
+            "{ppm} ppm: the same delay on average: {:.2} and {:.2} ms",
+            mean(&plain),
+            mean(&timed)
+        );
+        plain_all += deviation(&plain);
+        timed_all += deviation(&timed);
+    }
+    assert!(
+        timed_all < 0.7 * plain_all,
+        "the delay's deviation, three cases summed: {plain_all:.3} ms in packets, {timed_all:.3} ms timed"
+    );
+}
+
+/// What the sender has captured since its last delivery: none while the arrivals are
+/// not told, half a gap either way while they come evenly, and no more than three
+/// gaps' worth when the link stops. A late packet or a copy does not move it.
+#[test]
+fn what_is_on_its_way_is_counted_within_bounds() {
+    let mut jb = JitterBuffer::new(4);
+    for s in 0..10 {
+        jb.push(tone(s, 32));
+    }
+    jb.set_clock(5_000);
+    assert_eq!(jb.ahead(), 0.0, "arrivals not told");
+    // deliveries of two packets every 1333 µs
+    let mut jb = JitterBuffer::new(4);
+    let mut t = 1_000u64;
+    for d in 0..600u32 {
+        jb.push_at(tone(2 * d, 32), t);
+        jb.push_at(tone(2 * d + 1, 32), t + 20);
+        t += 1333;
+    }
+    let last = t - 1333;
+    jb.set_clock(last + 20);
+    assert!(
+        (jb.ahead() + 1.0).abs() < 0.1,
+        "just arrived: {}",
+        jb.ahead()
+    );
+    jb.set_clock(last + 1333);
+    assert!(
+        (jb.ahead() - 1.0).abs() < 0.1,
+        "the next is due: {}",
+        jb.ahead()
+    );
+    jb.set_clock(last + 500_000);
+    assert!(jb.ahead() <= 5.1, "the link stopped: {}", jb.ahead());
+    // a copy of an old packet, arriving now, is not a delivery
+    let before = jb.ahead();
+    jb.push_at(tone(3, 32), last + 400_000);
+    assert_eq!(jb.ahead(), before);
+}
+
+#[test]
+fn converts_44k1_to_48k_cleanly() {
+    // 1 kHz sine recorded at 44.1 kHz, played back at 48 kHz
+    let (src_sr, dst_sr, f) = (44_100.0f64, 48_000.0f64, 1000.0f64);
+    let mut jb = JitterBuffer::new(20); // all 40 packets fit without skip-ahead
+    jb.set_drift_correction(false);
+    jb.set_base_ratio(src_sr / dst_sr);
+    let pf = 32usize;
+    let mut n = 0usize;
+    let mut push = |jb: &mut JitterBuffer, seq: u32| {
+        let mut fr = Frame {
+            seq,
+            channels: 1,
+            frames: pf as u16,
+            ..Frame::EMPTY
+        };
+        for (k, v) in fr.data[..pf].iter_mut().enumerate() {
+            *v = (std::f64::consts::TAU * f * (n + k) as f64 / src_sr).sin() as f32;
+        }
+        n += pf;
+        jb.push(fr);
+    };
+    for s in 0..40 {
+        push(&mut jb, s);
+    }
+    let mut out = vec![0.0; 2 * 1000];
+    jb.read_stereo(&mut out);
+    // compare with the ideal 1 kHz sine at 48 kHz (same phase origin)
+    let mut err = 0.0f64;
+    let mut sig = 0.0f64;
+    for (k, s) in out.iter().step_by(2).enumerate() {
+        let ideal = (std::f64::consts::TAU * f * k as f64 / dst_sr).sin();
+        err += (*s as f64 - ideal).powi(2);
+        sig += ideal * ideal;
+    }
+    let snr_db = 10.0 * (sig / err).log10();
+    assert!(snr_db > 60.0, "SNR {snr_db:.1} dB");
+}
+
+/// The clocks a little apart (the read position slides between samples): a high tone
+/// comes out as it went in, at a steady level.
+#[test]
+fn a_high_tone_survives_the_drift_correction() {
+    let (sr, f, ratio) = (48_000.0f64, 12_000.0f64, 1.0002f64);
+    let mut jb = JitterBuffer::new(4);
+    jb.set_drift_correction(false);
+    jb.set_base_ratio(ratio);
+    let (mut n, mut seq) = (0usize, 0u32);
+    let mut out: Vec<f64> = Vec::new();
+    let mut buf = [0f32; 128];
+    while out.len() < 48_000 {
+        while (n as f64) < (out.len() + 64) as f64 * ratio + 192.0 {
+            let mut fr = Frame {
+                seq,
+                channels: 1,
+                frames: 32,
+                ..Frame::EMPTY
+            };
+            for (k, v) in fr.data[..32].iter_mut().enumerate() {
+                *v = (0.5 * (std::f64::consts::TAU * f * (n + k) as f64 / sr).sin()) as f32;
+            }
+            n += 32;
+            seq += 1;
+            jb.push(fr);
+        }
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2).map(|&s| s as f64));
+    }
+    // level over 10 ms stretches (at 12 kHz: 4 samples a cycle, so sum of squares)
+    let levels: Vec<f64> = out[4800..]
+        .as_chunks::<480>()
+        .0
+        .iter()
+        .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / 240.0).sqrt())
+        .collect();
+    let (lo, hi) = levels
+        .iter()
+        .fold((f64::MAX, 0f64), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    assert!(
+        (lo - 0.5).abs() < 0.005 && (hi - 0.5).abs() < 0.005,
+        "level {lo:.4}..{hi:.4}"
+    );
+}
+
+#[test]
+fn handles_sequence_wraparound() {
+    let mut jb = JitterBuffer::new(2);
+    jb.push(frame(u32::MAX, 1.0));
+    jb.push(frame(0, 2.0));
+    assert_eq!(read(&mut jb, 8), [vec![1.0; 4], vec![2.0; 4]].concat());
+}
+
+/// The sender's clock runs `ppm` fast (negative = slow). Plays `secs` of audio with
+/// 32-frame packets and 64-frame output callbacks.
+fn simulate_drift(ppm: f64, secs: f64, correct: bool) -> JitterStats {
+    let (sr, pf, block) = (48_000.0, 32usize, 64usize);
+    let mut jb = JitterBuffer::new(3);
+    jb.set_drift_correction(correct);
+    let mut out = vec![0.0; block * 2];
+    let (mut sent, mut t_send, mut t_play) = (0u32, 0.0f64, 0.0f64);
+    let packet_s = pf as f64 / sr / (1.0 + ppm * 1e-6);
+    while t_play < secs {
+        while t_send <= t_play {
+            let mut f = Frame {
+                seq: sent,
+                channels: 1,
+                frames: pf as u16,
+                ..Frame::EMPTY
+            };
+            f.data[..pf].fill(0.25);
+            jb.push(f);
+            sent += 1;
+            t_send += packet_s;
+        }
+        jb.read_stereo(&mut out);
+        t_play += block as f64 / sr;
+    }
+    jb.stats()
+}
+
+#[test]
+fn drift_correction_holds_the_buffer_at_target() {
+    for ppm in [300.0, -300.0] {
+        let st = simulate_drift(ppm, 120.0, true);
+        assert_eq!(st.skipped, 0, "{ppm} ppm: {st:?}");
+        assert!(st.underruns <= 1, "{ppm} ppm: {st:?}");
+        assert!((1..=6).contains(&st.depth), "{ppm} ppm: {st:?}");
+        assert_eq!(
+            st.drift_ppm.signum(),
+            (ppm as i32).signum(),
+            "{ppm} ppm: {st:?}"
+        );
+    }
+}
+
+#[test]
+fn small_or_no_drift_stays_stable() {
+    for ppm in [0.0, 50.0, -50.0] {
+        let st = simulate_drift(ppm, 300.0, true);
+        assert_eq!(st.skipped, 0, "{ppm} ppm: {st:?}");
+        assert!(st.underruns <= 1, "{ppm} ppm: {st:?}");
+        assert!(st.drift_ppm.abs() <= 300, "{ppm} ppm: {st:?}");
+    }
+    // without drift the controller only nudges the fill into its dead band
+    assert!(
+        simulate_drift(0.0, 60.0, true).drift_ppm.abs() <= 20,
+        "barely any correction without drift"
+    );
+}
+
+#[test]
+fn without_correction_drift_causes_glitches() {
+    // sanity check for the test above: the same scenario does go wrong uncorrected
+    let fast = simulate_drift(300.0, 120.0, false);
+    let slow = simulate_drift(-300.0, 120.0, false);
+    assert!(fast.skipped + fast.scaled > 0, "{fast:?}");
+    assert!(slow.underruns > 1, "{slow:?}");
+}
+
+#[test]
+fn interpolation_is_smooth_across_packets() {
+    // a ramp split into packets must come out monotonic while resampling
+    let mut jb = JitterBuffer::new(12); // high target: no skip-ahead in this test
+    jb.ratio = 1.0007;
+    jb.drift = false;
+    for p in 0..20u32 {
+        let mut f = Frame {
+            seq: p,
+            channels: 1,
+            frames: 32,
+            ..Frame::EMPTY
+        };
+        for (i, v) in f.data[..32].iter_mut().enumerate() {
+            *v = (p * 32 + i as u32) as f32;
+        }
+        jb.push(f);
+    }
+    let mut out = vec![0.0; 2 * 500];
+    jb.read_stereo(&mut out);
+    let l: Vec<f32> = out.iter().step_by(2).copied().collect();
+    assert!(
+        l.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] < 1.01),
+        "not smooth"
+    );
+}
+
+/// Two USB devices on one LAN: 64-frame packets sent and 64-frame
+/// blocks read, each side's clock ticks unevenly as the logs show (0.7..2.3 ms between
+/// callbacks), and one stall of `stall` frames at the sender after 5 s.
+fn lan_pair(target: f64, stall: u64, seed: u64) -> (u32, u32, u32) {
+    let mut jb = JitterBuffer::new(3);
+    jb.set_target_f(target);
+    let mut s = seed;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let packet = |seq: u32| {
+        let mut f = Frame {
+            seq,
+            channels: 2,
+            frames: 64,
+            ..Frame::EMPTY
+        };
+        f.data[..128].fill(0.5);
+        f
+    };
+    // events in time order, time in frames (as f64)
+    let (mut seq, mut k_send, mut k_read) = (0u32, 0u64, 0u64);
+    let jitter = 28.0; // frames either way: 0.75..1.9 ms between callbacks
+    let mut next_send = 0.0f64;
+    let mut next_read = 96.0f64;
+    let mut out = vec![0.0f32; 128];
+    let mut before = 0;
+    let end = 48_000.0 * 15.0;
+    while next_read < end {
+        if next_send <= next_read {
+            let stalled = stall > 0
+                && (next_send >= 48_000.0 * 5.0)
+                && (next_send < 48_000.0 * 5.0 + stall as f64);
+            if !stalled {
+                // what was held back during the stall leaves together
+                while (seq as u64) <= k_send {
+                    jb.push(packet(seq));
+                    seq += 1;
+                }
+            }
+            k_send += 1;
+            next_send = k_send as f64 * 64.0 + (rnd() * 2.0 - 1.0) * jitter;
+        } else {
+            if next_read >= 48_000.0 * 4.9 && before == 0 {
+                before = jb.stats().underruns + 1;
+            }
+            jb.read_stereo(&mut out);
+            k_read += 1;
+            next_read = 96.0 + k_read as f64 * 64.0 + (rnd() * 2.0 - 1.0) * jitter;
+        }
+    }
+    let st = jb.stats();
+    (before.saturating_sub(1), st.underruns, st.skipped)
+}
+
+/// Two USB interfaces on one LAN at the smallest buffers: the uneven callbacks alone
+/// never run the buffer dry, and a stall at the sender costs one gap, not a row of them
+/// (the buffer starts again at half its target after one: this is what that must not
+/// turn into).
+#[test]
+fn a_lan_pair_with_uneven_callbacks_does_not_run_dry() {
+    for target in [2.75, 3.0, 4.0] {
+        for seed in [1u64, 7, 99, 12345] {
+            let seed = seed.wrapping_mul(0x9E3779B97F4A7C15);
+            let (_, steady, _) = lan_pair(target, 0, seed);
+            assert_eq!(steady, 0, "target {target}: ran dry with nothing wrong");
+            for stall in [144u64, 240, 480, 1440] {
+                let (before, total, _) = lan_pair(target, stall, seed);
+                assert!(
+                    before == 0 && total <= 1,
+                    "target {target}, a stall of {stall} frames: {total} gaps"
+                );
+            }
+        }
+    }
+}

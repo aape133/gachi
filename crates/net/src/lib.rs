@@ -208,9 +208,7 @@ impl Gathered {
         }
         let mapping = stun::Mapping::from_answers(public, second);
         // offline or STUN blocked: still find our LAN address
-        let lan_ip = lan_ip.or_else(|| {
-            local_ip_toward("1.1.1.1:53".parse().expect("valid")).filter(|ip| ip.is_ipv4())
-        });
+        let lan_ip = lan_ip.or_else(lan_ip_now);
         let local = lan_ip.map(|ip| SocketAddr::new(ip, socket.port()));
         // a global IPv6 address usually needs no NAT traversal at all
         let v6 = socket
@@ -563,10 +561,16 @@ pub fn has_ipv6() -> bool {
 
 /// The local IP the OS would use to reach `target` (UDP `connect` sends nothing).
 pub fn local_ip_toward(target: SocketAddr) -> Option<IpAddr> {
-    let probe = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let probe = UdpSocket::bind(SocketAddr::from((sock::any_v4(), 0))).ok()?;
     probe.connect(target).ok()?;
     let ip = probe.local_addr().ok()?.ip();
     (!ip.is_unspecified()).then_some(ip)
+}
+
+/// Our IPv4 address on the local network right now: the one the default route leaves
+/// through. None when the PC is on no network.
+pub fn lan_ip_now() -> Option<IpAddr> {
+    local_ip_toward("1.1.1.1:53".parse().expect("valid")).filter(|ip| ip.is_ipv4())
 }
 
 /// Microseconds since the first call (monotonic, this process). Ping timestamps and the

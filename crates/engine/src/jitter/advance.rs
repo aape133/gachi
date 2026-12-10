@@ -1,0 +1,148 @@
+//! The next packet to play: the one that came, or what stands in for one that did
+//! not, and the buffer kept near its target on the way.
+
+use super::*;
+
+impl JitterBuffer {
+    pub(super) fn advance(&mut self) -> bool {
+        loop {
+            let Some(mut next) = self.next else {
+                return false;
+            };
+            let mut buffered = self.buffered();
+            if !self.primed {
+                if buffered < self.prime_at {
+                    return false;
+                }
+                self.start_playing(&mut next, &mut buffered);
+            }
+            if buffered == 0 {
+                self.ran_dry();
+                return false;
+            }
+            if self.trim > 0 {
+                self.trim_to_target(&mut next, &mut buffered);
+            }
+            self.update_drift(buffered);
+            self.next = Some(next.wrapping_add(1));
+            let slot = self.slots[Self::idx(next)].take();
+            // far over the target (counting what is already being caught up with)
+            let held = buffered.saturating_sub(self.remove_debt / self.packet_frames());
+            if held > self.target * 2 + 2 && self.owe_packets(held - self.target) > 0 {
+                self.stats.skipped += 1;
+                self.seam = true;
+                continue; // drop this packet to reduce latency
+            }
+            match slot {
+                Some(mut f) => self.play_packet(&mut f),
+                None if self.last.frames == 0 => {
+                    // nothing played yet to stand in for it (the stream starts with a gap)
+                    self.stats.concealed += 1;
+                    continue;
+                }
+                None => self.stand_in_for_lost(),
+            }
+            self.cur_valid = true;
+            return true;
+        }
+    }
+
+    /// Enough is buffered to start playing (again). `next`: the packet to play first;
+    /// `buffered`: how many wait.
+    pub(super) fn start_playing(&mut self, next: &mut u32, buffered: &mut u32) {
+        self.primed = true;
+        self.prime_at = self.target;
+        // after a stall, all that was sent meanwhile lands at once: start from the
+        // newest `target` packets. Playing all of it held the delay up by the
+        // stall's length (2× the target after skip-ahead), draining for ~10 s
+        if std::mem::take(&mut self.refill) && *buffered > self.target {
+            // (what can be caught up with by playing faster is kept)
+            let drop = self.owe_packets(*buffered - self.target);
+            self.drop_oldest(next, buffered, drop);
+        }
+        // the fill average from before the gap means nothing now
+        self.fill_avg = None;
+    }
+
+    /// Drops the `drop` oldest packets that wait.
+    pub(super) fn drop_oldest(&mut self, next: &mut u32, buffered: &mut u32, drop: u32) {
+        for _ in 0..drop {
+            self.slots[Self::idx(*next)] = None;
+            *next = next.wrapping_add(1);
+        }
+        self.next = Some(*next);
+        self.stats.skipped += drop;
+        *buffered -= drop;
+    }
+
+    /// Nothing is left to play.
+    pub(super) fn ran_dry(&mut self) {
+        self.primed = false;
+        // a late burst, not a broken stream: start again at half the buffer (a short
+        // gap); the drift control slowly refills to the target
+        self.prime_at = (self.target / 2).max(1);
+        self.refill = true;
+        self.stats.underruns += 1;
+        self.cur_pos = 0.0;
+        self.remove_debt = 0;
+        self.insert_debt = 0;
+    }
+
+    /// The target was cut: drops the oldest packets over it (never into the target: a
+    /// burst pattern may have the buffer low just now).
+    pub(super) fn trim_to_target(&mut self, next: &mut u32, buffered: &mut u32) {
+        let over = self.trim.min(buffered.saturating_sub(self.target));
+        let drop = self.owe_packets(over);
+        self.drop_oldest(next, buffered, drop);
+        self.trim = 0;
+        if drop > 0 {
+            self.seam = true;
+            self.fill_avg = None;
+        }
+    }
+
+    /// The packet due is here: it becomes the segment to play.
+    #[inline]
+    pub(super) fn play_packet(&mut self, f: &mut Frame) {
+        if self.declick && self.plc && self.concealing && self.plc_on {
+            // back to real sound: crossfade out of the made-up one
+            self.xfade_left = XFADE;
+        } else {
+            self.seam |= self.concealing;
+        }
+        self.concealing = false;
+        if self.xfade_left > 0 {
+            self.crossfade_in(f);
+        }
+        if self.declick && self.plc {
+            self.remember(f);
+        }
+        self.cur.load(f);
+        self.last = *f;
+        if self.scaling() && self.xfade_left == 0 {
+            self.time_scale();
+        }
+    }
+
+    /// The packet due is not here (lost, or late), and something has played before:
+    /// made-up sound stands in for it, or the last packet again at half the level.
+    pub(super) fn stand_in_for_lost(&mut self) {
+        if self.declick && self.plc && self.plc_can_continue() {
+            self.stats.concealed += 1;
+            if !(self.concealing && self.plc_on) {
+                // the made-up sound starts here (a run of losses continues it)
+                self.plc_start();
+                self.seam = true;
+            }
+            self.concealing = true;
+            self.plc_frame(self.last.frames as usize);
+        } else {
+            self.stats.concealed += 1;
+            self.seam = true;
+            self.concealing = true;
+            self.last.data.iter_mut().for_each(|s| *s *= 0.5);
+            let half = self.last;
+            self.cur.load(&half);
+        }
+    }
+}

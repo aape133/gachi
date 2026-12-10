@@ -4,7 +4,7 @@
 //! cargo run -p gachi-engine --release --example jitter_sim
 //!
 //! For each scenario: the smallest target that plays clean on three runs, and what the
-//! app's formula (`auto_ms` in app/src/session.rs) asks for. Packet sizes 16/32/64.
+//! app's formula (`auto_ms` in app/src/session/tuning.rs) asks for. Packet sizes 16/32/64.
 //!
 //! Model (times in ms):
 //! - sender: ASIO callbacks every `bs` frames on its own clock (+drift); each callback's
@@ -114,8 +114,8 @@ fn run(sc: Scenario, target: f64, seed: u64) -> Outcome {
                 frames: PF as u16,
                 ..Frame::EMPTY
             };
-            for i in 0..PF {
-                f.data[i] = (s as usize * PF + i) as f32;
+            for (i, v) in f.data[..PF].iter_mut().enumerate() {
+                *v = (s as usize * PF + i) as f32;
             }
             jb.push(f);
             let transit = arr - s as f64 * pm;
@@ -332,7 +332,7 @@ fn main() {
             t += 0.25;
         }
         let t = found.unwrap_or(f64::NAN);
-        // the app's formula (app/src/session.rs: auto_ms + to_packets)
+        // the app's formula (app/src/session/tuning.rs: auto_ms + to_packets)
         let want_ms = (spread + 1.6 * pm + 0.25 * out_ms + 0.15)
             .max(out_ms + pm)
             .min(40f64.max(out_ms + 4.0 * pm));

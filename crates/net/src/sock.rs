@@ -15,6 +15,33 @@ pub struct Sock {
     v6: bool,
 }
 
+/// In this crate's own tests sockets are opened on this PC's loopback address only: Windows
+/// asks "allow this app on the network?" for every new program that opens one on all
+/// addresses, and a test program is a new one each time the code changes. (IPv4 only then:
+/// one socket cannot be on both loopback addresses. `GACHI_TEST_ALL_ADDRESSES=1` runs the
+/// tests on the sockets the app really opens, the dual-stack ones included.)
+pub(crate) fn this_pc_only() -> bool {
+    cfg!(test) && std::env::var_os("GACHI_TEST_ALL_ADDRESSES").is_none()
+}
+
+/// The IPv4 address to open a socket on: every one of this PC's (see [`this_pc_only`]).
+pub(crate) fn any_v4() -> Ipv4Addr {
+    if this_pc_only() {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    }
+}
+
+/// As [`any_v4`], for IPv6.
+pub(crate) fn any_v6() -> Ipv6Addr {
+    if this_pc_only() {
+        Ipv6Addr::LOCALHOST
+    } else {
+        Ipv6Addr::UNSPECIFIED
+    }
+}
+
 impl Sock {
     /// Dual-stack `[::]:0`, or IPv4-only `0.0.0.0:0` where IPv6 is unavailable.
     pub fn bind() -> io::Result<Self> {
@@ -24,12 +51,17 @@ impl Sock {
     /// As [`bind`](Self::bind), on `port` (0: any the system gives). Fails when the port is
     /// taken (another program, another gachi): the caller decides what then.
     pub fn bind_on(port: u16) -> io::Result<Self> {
-        match Self::bind_dual(port) {
+        let dual = if this_pc_only() {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "tests: IPv4"))
+        } else {
+            Self::bind_dual(port)
+        };
+        match dual {
             Ok(s) => Ok(s),
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
             Err(e) => {
                 tracing::info!("no IPv6 socket ({e}), using IPv4 only");
-                let inner = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
+                let inner = UdpSocket::bind(SocketAddr::from((any_v4(), port)))?;
                 let s = Socket::from(inner);
                 tune(&s, false);
                 Ok(Self {
@@ -203,7 +235,7 @@ pub const MAX_OTHER: usize = 2;
 /// Our global IPv6 address, if this machine has IPv6 internet. (UDP `connect` sends nothing;
 /// it only asks the OS which source address it would use.)
 pub fn global_ipv6() -> Option<Ipv6Addr> {
-    let probe = UdpSocket::bind("[::]:0").ok()?;
+    let probe = UdpSocket::bind(SocketAddr::from((any_v6(), 0))).ok()?;
     probe.connect("[2001:4860:4860::8888]:53").ok()?;
     let SocketAddr::V6(local) = probe.local_addr().ok()? else {
         return None;

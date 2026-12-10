@@ -251,7 +251,7 @@ fn worth_covering(seconds: &[f64], worth: f64) -> Option<f64> {
     Some(level.max(lately))
 }
 
-/// Mirror of app/src/session.rs `auto_target_ms`.
+/// Mirror of app/src/session/tuning.rs `auto_target_ms`.
 fn auto_target_ms(spread: f64, jitter: f64, pm: f64, out_ms: f64) -> f64 {
     let by_spread = spread + 1.6 * pm + 0.25 * out_ms + 0.15;
     by_spread
@@ -395,8 +395,8 @@ fn run(link: &Link, p: Policy, seed: u64, secs: f64) -> Outcome {
                 frames: pf as u16,
                 ..Frame::EMPTY
             };
-            for i in 0..pf {
-                f.data[i] = ((s as usize * pf + i) as f64 % WRAP) as f32;
+            for (i, v) in f.data[..pf].iter_mut().enumerate() {
+                *v = ((s as usize * pf + i) as f64 % WRAP) as f32;
             }
             jb.push(f);
         }

@@ -1,0 +1,351 @@
+//! Per-person tuning as the link changes: jitter buffer targets and repeated packets.
+
+use super::*;
+
+/// The peer reports this much loss of our audio (percent): start sending it copies.
+pub(super) const COPIES_ON_LOSS: f32 = 0.3;
+
+/// Copies stay on at least this long, and stop after this long of clean reports.
+pub(super) const COPIES_HOLD: Duration = Duration::from_secs(60);
+
+/// A little loss (under `COPIES_ON_LOSS`) reported twice within this: copies too. A Wi-Fi
+/// link loses a packet or two every minute or so, never much at once: over an hour one
+/// such link reported loss 50 times, 0.2% each time, and the copies never came on. (A
+/// wired link reported loss twice in that hour, ten minutes apart: it stays on single
+/// packets.)
+pub(super) const COPIES_REPEAT_WITHIN: Duration = Duration::from_secs(120);
+
+/// …and at least this long after the last one: reports come every 2 s and each is of the
+/// last couple of seconds, so two in a row can be the same lost packet told twice.
+pub(super) const COPIES_REPEAT_APART: Duration = Duration::from_secs(5);
+
+/// Copies that came on for a little loss that repeats stay on until this long of clean
+/// reports: such a link's losses come minutes apart, and at a minute the copies went off
+/// and on eleven times in the hour (and were off for most of the losses).
+pub(super) const COPIES_HOLD_REPEATED: Duration = Duration::from_secs(300);
+
+/// A report under this (percent) counts as clean.
+pub(super) const COPIES_CLEAN_LOSS: f32 = 0.05;
+
+/// With copies on, this many reports in a row (2 s each) clearly worse than before them:
+/// the copies are the problem (the link is full, and twice the packets overfill it).
+pub(super) const COPIES_WORSE_REPORTS: u8 = 3;
+
+/// Then no copies for this long.
+pub(super) const COPIES_BACKOFF: Duration = Duration::from_secs(300);
+
+/// Whether a report of `raw_loss` (percent) calls for copies, and if so how long clean
+/// reports must last before they go off again. `last_loss_ago`: how long ago the peer last
+/// reported a little loss.
+pub(super) fn copies_wanted(raw_loss: f32, last_loss_ago: Option<Duration>) -> Option<Duration> {
+    if raw_loss >= COPIES_ON_LOSS {
+        Some(COPIES_HOLD)
+    } else if raw_loss >= COPIES_CLEAN_LOSS
+        && last_loss_ago
+            .is_some_and(|ago| (COPIES_REPEAT_APART..=COPIES_REPEAT_WITHIN).contains(&ago))
+    {
+        Some(COPIES_HOLD_REPEATED)
+    } else {
+        None
+    }
+}
+
+/// Loss (percent) with copies on that is clearly worse than the loss before them: more
+/// than double, and at least 2 points more.
+pub(super) fn copies_hurt(before: f32, now: f32) -> bool {
+    now >= before * 2.0 && now >= before + 2.0
+}
+
+/// New peers start with this jitter target (ms) until 2 s of their stream are measured;
+/// then it goes straight to what the stream needs.
+pub(super) const START_MS: f32 = 10.7;
+
+/// The automatic target comes down only after this long without needing more…
+pub(super) const HOLD_DOWN: Duration = Duration::from_secs(5);
+
+/// …then halfway toward what is needed, every this often (a few steps to settle).
+pub(super) const STEP_DOWN: Duration = Duration::from_secs(1);
+
+/// Room on top of the measured spread: `MARGIN_PACKETS` of the sender's packets, plus
+/// `MARGIN_OUT` of our output buffer, plus `MARGIN_MS`. Fitted with the jitter simulation
+/// (`crates/engine/examples/jitter_sim.rs`) over packets of 16/32/64 frames and ASIO
+/// buffers of 32/64/128: every wired case then played 3 × 60 s with no dropout and
+/// nothing concealed, network spikes included. A whole packet must arrive before it can
+/// play, so bigger packets need more room; a bigger output buffer takes more at once.
+pub(super) const MARGIN_PACKETS: f32 = 1.6;
+
+pub(super) const MARGIN_OUT: f32 = 0.25;
+
+pub(super) const MARGIN_MS: f32 = 0.15;
+
+/// Over Wi-Fi: keep Windows from scanning for other networks while we play (see
+/// `gachi_net::wifi`).
+pub(super) fn quiet_wifi(link: Link) -> Option<gachi_net::wifi::QuietWifi> {
+    if link != Link::Wifi {
+        return None;
+    }
+    let q = gachi_net::wifi::QuietWifi::start();
+    match &q {
+        Some(q) => tracing::info!(
+            cards = q.cards,
+            "Wi-Fi: background scan off, streaming mode on while in the room"
+        ),
+        None => tracing::info!("Wi-Fi: could not turn the background scan off"),
+    }
+    q
+}
+
+/// The arrival spread a wired link showed in our tests (ms): what the Wi-Fi tip compares with.
+pub(super) const WIRED_SPREAD_MS: f32 = 1.5;
+
+/// Most the automatic jitter buffer grows to (ms). A bad Wi-Fi link needs ~25 ms.
+pub(super) const MAX_AUTO_MS: f32 = 40.0;
+
+/// Most the jitter buffer holds as a target (packets; half its slots).
+pub(super) const MAX_TARGET_PACKETS: f32 = 128.0;
+
+/// The settings' leaning as what a bad moment per 30 s is worth in delay (ms).
+pub(super) fn jitter_worth(settings: &Settings) -> f32 {
+    match settings.jitter_style.as_str() {
+        "fast" => gachi_net::WORTH_FAST,
+        "steady" => gachi_net::WORTH_STEADY,
+        _ => gachi_net::WORTH_BALANCED,
+    }
+}
+
+/// See `Session::auto_ms`: spread and jitter of the stream, the sender's packet length and
+/// our output buffer, all in ms.
+pub(super) fn auto_target_ms(spread_ms: f32, jitter_ms: f32, packet_ms: f32, out_ms: f32) -> f32 {
+    let by_spread = spread_ms + MARGIN_PACKETS * packet_ms + MARGIN_OUT * out_ms + MARGIN_MS;
+    let by_jitter = jitter_ms * 2.5;
+    let by_output = out_ms + packet_ms;
+    let max = MAX_AUTO_MS.max(out_ms + 4.0 * packet_ms);
+    by_spread
+        .max(by_jitter)
+        .max(by_output)
+        .clamp(packet_ms, max)
+}
+
+/// A target in ms as packets of `packet_ms` (quarter packets, rounded up: never less).
+pub(super) fn to_packets(ms: f32, packet_ms: f32) -> f32 {
+    ((ms / packet_ms * 4.0).ceil() / 4.0).clamp(1.0, MAX_TARGET_PACKETS)
+}
+
+/// The held automatic jitter target: follows `want` up at once (the network got worse:
+/// don't let it run dry), down only after `HOLD_DOWN` without needing more, halfway per
+/// `STEP_DOWN`. Following every measurement window directly made the target (and the
+/// pitch correction chasing it) swing.
+pub(super) fn hold_auto(p: &mut PeerEntry, want: f32, now: Instant) {
+    if want >= p.auto_ms {
+        p.auto_ms = want;
+        p.raised_at = now;
+    } else if now.duration_since(p.raised_at) >= HOLD_DOWN
+        && now.duration_since(p.lowered_at) >= STEP_DOWN
+    {
+        // halfway down each step (21 → 4 ms in about 5 s once the hold is over); the last
+        // quarter millisecond goes at once
+        let next = want + (p.auto_ms - want) / 2.0;
+        p.auto_ms = if next - want < 0.25 { want } else { next };
+        p.lowered_at = now;
+    }
+}
+
+impl Session {
+    /// Resample a peer whose sample rate differs from ours (known from its status).
+    pub fn apply_peer_rate(&self, id: PeerId) {
+        let Some(p) = self.peers.get(&id) else { return };
+        let Some(audio) = p.info.audio else { return };
+        if audio.sample_rate == 0 {
+            return;
+        }
+        self.net.set_peer_rate(id, audio.sample_rate);
+        if let Some(h) = &p.handle {
+            h.params
+                .rate_ratio
+                .store(audio.sample_rate as f32 / self.sample_rate as f32);
+        }
+    }
+
+    /// Jitter mode/size: no restart needed.
+    pub fn apply_jitter_settings(&mut self, settings: &Settings) {
+        self.global_jitter = (settings.jitter_mode == "manual").then_some(settings.jitter_packets);
+        self.jitter_worth = jitter_worth(settings);
+        self.update_jitter_targets();
+    }
+
+    /// Frames per packet we send: what the engine uses now (automatic follows the device's
+    /// block), else the setting.
+    pub fn my_packet_frames(&self) -> u32 {
+        match self.engine.as_ref().map(|e| e.packet_frames()) {
+            Some(n) if n > 0 => n,
+            _ if self.packet_frames > 0 => self.packet_frames as u32,
+            _ => gachi_engine::auto_packet_frames(self.buffer_size as usize) as u32,
+        }
+    }
+
+    pub(super) fn packet_ms(&self) -> f32 {
+        self.my_packet_frames() as f32 / self.sample_rate as f32 * 1000.0
+    }
+
+    /// The length of this peer's packets (ms): what its jitter buffer counts in. Ours until
+    /// its first packet tells.
+    pub(super) fn peer_packet_ms(&self, st: &gachi_net::PeerNetStats) -> f32 {
+        if st.packet_ms > 0.0 {
+            st.packet_ms
+        } else {
+            self.packet_ms()
+        }
+    }
+
+    /// Jitter buffer size (ms) from what the stream shows: the spread its packets arrive
+    /// with, plus a margin that grows with its packet size and our output buffer (see
+    /// `MARGIN_PACKETS`). Never less than one output callback plus a packet, nor less than
+    /// the averaged jitter suggests.
+    pub(super) fn auto_ms(&self, st: &gachi_net::PeerNetStats) -> f32 {
+        let out_ms = self.real_buffers().1 as f32 / self.sample_rate as f32 * 1000.0;
+        // the lateness worth covering, at this session's leaning (until 2 s are measured:
+        // the plain worst case)
+        let spread =
+            gachi_net::buffer_level(st.seconds(), self.jitter_worth).unwrap_or(st.spread_ms);
+        auto_target_ms(spread, st.jitter_ms, self.peer_packet_ms(st), out_ms)
+    }
+
+    /// The target in this peer's packets: manual per peer, else room-wide manual, else auto.
+    pub(super) fn packets_for(&self, p: &PeerEntry, packet_ms: f32) -> f32 {
+        if !p.ui.jitter_auto {
+            p.ui.jitter_packets as f32
+        } else {
+            self.global_jitter
+                .map_or_else(|| to_packets(p.auto_ms, packet_ms), |g| g as f32)
+        }
+    }
+
+    /// Pushes each peer's jitter target into the mixer (auto mode follows measured jitter).
+    pub fn update_jitter_targets(&mut self) {
+        let now = Instant::now();
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        for id in ids {
+            let st = self.net.stats(id).unwrap_or_default();
+            let want = self.auto_ms(&st);
+            let pm = self.peer_packet_ms(&st);
+            let Some(p) = self.peers.get_mut(&id) else {
+                continue;
+            };
+            if st.restarts != p.restarts_seen {
+                // they changed their audio (another device or buffer): measure afresh
+                p.restarts_seen = st.restarts;
+                p.settled = false;
+            }
+            if st.settled && !p.settled {
+                // first 2 s of this stream measured: go straight to what it needs (the
+                // safe start value would otherwise take a while to come down)
+                p.settled = true;
+                p.auto_ms = want;
+                p.raised_at = now;
+                p.lowered_at = now;
+            } else if p.settled {
+                hold_auto(p, want, now);
+            } else if want > p.auto_ms {
+                p.auto_ms = want; // still measuring: only ever more
+            }
+            let Some(p) = self.peers.get(&id) else {
+                continue;
+            };
+            let packets = self.packets_for(p, pm);
+            if let Some(h) = &p.handle {
+                // hundredths of a packet (the jitter buffer steers to fractions)
+                h.params
+                    .jitter_target
+                    .store((packets * 100.0).round() as u32, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Every ~2 s: tell each peer how much of its audio goes missing on the way to us.
+    pub(super) fn send_link_reports(&self) {
+        for (&id, p) in &self.peers {
+            if p.route.is_none() || p.lost {
+                continue;
+            }
+            if let Some(st) = self.net.stats(id) {
+                self.send_to(
+                    id,
+                    &PeerMsg::LinkReport {
+                        raw_loss: st.raw_loss_pct,
+                    },
+                );
+            }
+        }
+    }
+
+    /// A peer says our audio gets lost on the way: send it every packet twice (a little
+    /// later, so a short burst of loss does not take both). Off again after a clean minute.
+    pub(super) fn on_link_report(&mut self, from: PeerId, raw_loss: f32) {
+        let now = Instant::now();
+        let Some(p) = self.peers.get_mut(&from) else {
+            return;
+        };
+        if !raw_loss.is_finite() {
+            return;
+        }
+        // (a little loss, to be told from one that repeats: see `COPIES_REPEAT_WITHIN`)
+        let wanted = copies_wanted(raw_loss, p.last_loss.map(|t| now - t));
+        // (the report right after one of a loss may be of that same loss: it does not move
+        // the time the loss is counted from)
+        if raw_loss >= COPIES_CLEAN_LOSS
+            && p.last_loss.is_none_or(|t| now - t >= COPIES_REPEAT_APART)
+        {
+            p.last_loss = Some(now);
+        }
+        match (p.copies_since, wanted) {
+            (None, Some(hold)) if p.copies_blocked.is_none_or(|until| now >= until) => {
+                p.copies_since = Some(now);
+                p.copies_hold = hold;
+                p.clean_since = None;
+                p.copies_before = raw_loss;
+                p.copies_worse = 0;
+                p.copies_blocked = None;
+                tracing::info!(
+                    peer = from,
+                    raw_loss,
+                    repeated = hold == COPIES_HOLD_REPEATED,
+                    "lossy link: sending every packet twice"
+                );
+                self.net.set_redundancy(from, true);
+            }
+            (Some(since), _) => {
+                // loss that got much worse with the copies: a full link, which twice the
+                // packets only fill further. Back to single packets, and stay there a while
+                p.copies_worse = if copies_hurt(p.copies_before, raw_loss) {
+                    p.copies_worse + 1
+                } else {
+                    0
+                };
+                if p.copies_worse >= COPIES_WORSE_REPORTS {
+                    p.copies_since = None;
+                    p.clean_since = None;
+                    p.copies_worse = 0;
+                    p.copies_blocked = Some(now + COPIES_BACKOFF);
+                    tracing::info!(
+                        peer = from,
+                        before = p.copies_before,
+                        raw_loss,
+                        "copies made the loss worse: single packets"
+                    );
+                    self.net.set_redundancy(from, false);
+                } else if raw_loss >= COPIES_CLEAN_LOSS {
+                    p.clean_since = None;
+                } else {
+                    let clean = *p.clean_since.get_or_insert(now);
+                    if now - clean >= p.copies_hold && now - since >= p.copies_hold {
+                        p.copies_since = None;
+                        p.clean_since = None;
+                        tracing::info!(peer = from, "link clean again: single packets");
+                        self.net.set_redundancy(from, false);
+                    }
+                }
+            }
+            (None, _) => {}
+        }
+    }
+}

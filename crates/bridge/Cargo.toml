@@ -2,6 +2,7 @@
 name = "gachi-bridge"
 description = "Same-PC audio path between the gachi DAW plugin and the gachi app: shared memory rings + a wake-up event"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 

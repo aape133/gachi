@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/lang", "crates/proto", "crates/engine", "crates/net", "crates/bridge", "crates/plugin", "app"]
 
 [workspace.package]
-version = "0.11.3"
+version = "0.11.4"
 edition = "2021"
 # GNU General Public License, version 3 (see LICENSE). The app is built with Steinberg's
 # ASIO SDK under that SDK's GPLv3 option, so the whole work is under the GPLv3.
@@ -17,7 +17,6 @@ gachi-net = { path = "crates/net" }
 gachi-bridge = { path = "crates/bridge" }
 gachi-lang = { path = "crates/lang" }
 
-anyhow = "1"
 arc-swap = "1"
 cpal = "0.18"
 futures-util = "0.3"

@@ -56,8 +56,8 @@ fn resampled(f: f64, src: f64, ratio: f64, out_frames: usize) -> Vec<f64> {
                 frames: pf as u16,
                 ..Frame::EMPTY
             };
-            for k in 0..pf {
-                fr.data[k] = (0.5 * (TAU * f * (n + k) as f64 / src).sin()) as f32;
+            for (k, v) in fr.data[..pf].iter_mut().enumerate() {
+                *v = (0.5 * (TAU * f * (n + k) as f64 / src).sin()) as f32;
             }
             n += pf;
             seq += 1;

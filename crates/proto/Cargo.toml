@@ -2,6 +2,7 @@
 name = "gachi-proto"
 description = "Wire formats shared by the gachi client and server"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 

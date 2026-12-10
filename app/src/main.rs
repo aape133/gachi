@@ -171,7 +171,9 @@ fn main_window(app: &tauri::AppHandle, gpu: bool, language: &str) -> tauri::Resu
     Ok(())
 }
 
-fn main() {
+/// The log: into the file and to stderr, at the level the settings ask for, and the line a
+/// crash leaves.
+fn start_logging() {
     use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
     use tracing_subscriber::prelude::*;
     let log = log_file();
@@ -208,6 +210,62 @@ fn main() {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "gachi starting");
     #[cfg(windows)]
     crashlog::install(crash_log);
+}
+
+/// The saved settings (name, devices, theme…) into the app's state.
+fn load_settings(app: &tauri::App) {
+    if let Ok(dir) = tauri::Manager::path(app).app_config_dir() {
+        let path = dir.join("settings.json");
+        let state = tauri::Manager::state::<AppState>(app);
+        let loaded = settings::Settings::load(&path);
+        settings::VERBOSE_LOG.store(loaded.verbose_log, std::sync::atomic::Ordering::Relaxed);
+        *state.settings.lock().unwrap() = loaded;
+        let _ = state.settings_path.set(path);
+    }
+}
+
+/// Invite links (gachi://): the one this launch was started with, and those that come
+/// while the app runs.
+fn take_links(app: &tauri::App) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    // installers register gachi:// themselves; dev builds register for this user at runtime
+    #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
+    if let Err(e) = app.deep_link().register_all() {
+        tracing::warn!("could not register gachi:// links: {e}");
+    }
+    let handle = app.handle().clone();
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in urls {
+            deeplink::handle(&handle, url.as_str());
+        }
+    }
+    app.deep_link().on_open_url(move |event| {
+        for url in event.urls() {
+            deeplink::handle(&handle, url.as_str());
+        }
+    });
+}
+
+/// Closing the window must still say goodbye: the net layer tells every peer we left on
+/// purpose (so the next host takes over right away) and the host's connection to the
+/// connection server closes.
+fn leave_before_exit(app: &tauri::AppHandle) {
+    let state = tauri::Manager::state::<AppState>(app);
+    let session = tauri::async_runtime::block_on(async { state.session.lock().await.take() });
+    let to_server = session.as_ref().is_some_and(|s| s.gate.is_some());
+    drop(session);
+    drop(tauri::async_runtime::block_on(async {
+        state.preview.lock().await.take()
+    }));
+    // the process ends right after this: give the host's connection the moment
+    // it needs to say it is closing (the window is hidden already)
+    if to_server {
+        tauri::async_runtime::block_on(tokio::time::sleep(std::time::Duration::from_millis(250)));
+    }
+}
+
+fn main() {
+    start_logging();
     // live audio: no Windows power throttling, even with the window in the background
     // (forced on, it slowed sending and receiving by ~40% on a desktop PC; laptops with
     // efficiency cores lose more). Only this process; the plugin never does this to a DAW.
@@ -220,6 +278,9 @@ fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     signal::warm_tls();
 
+    // (named here for debug builds too, which do not load it: cargo would call it unused)
+    #[cfg(debug_assertions)]
+    use tauri_plugin_single_instance as _;
     let builder = tauri::Builder::default();
     // Release builds: one window; a second launch (e.g. clicking an invite link) hands its
     // link to the running app. Debug builds allow several windows for testing on one PC.
@@ -233,17 +294,7 @@ fn main() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
-            use tauri_plugin_deep_link::DeepLinkExt;
-            // saved settings (name, devices, theme…)
-            if let Ok(dir) = tauri::Manager::path(app).app_config_dir() {
-                let path = dir.join("settings.json");
-                let state = tauri::Manager::state::<AppState>(app);
-                let loaded = settings::Settings::load(&path);
-                settings::VERBOSE_LOG
-                    .store(loaded.verbose_log, std::sync::atomic::Ordering::Relaxed);
-                *state.settings.lock().unwrap() = loaded;
-                let _ = state.settings_path.set(path);
-            }
+            load_settings(app);
             let (gpu, language) = {
                 let s = tauri::Manager::state::<AppState>(app)
                     .settings
@@ -253,22 +304,7 @@ fn main() {
                 (s.gpu, s.language)
             };
             main_window(app.handle(), gpu, &language)?;
-            // installers register gachi:// themselves; dev builds register for this user at runtime
-            #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
-            if let Err(e) = app.deep_link().register_all() {
-                tracing::warn!("could not register gachi:// links: {e}");
-            }
-            let handle = app.handle().clone();
-            if let Ok(Some(urls)) = app.deep_link().get_current() {
-                for url in urls {
-                    deeplink::handle(&handle, url.as_str());
-                }
-            }
-            app.deep_link().on_open_url(move |event| {
-                for url in event.urls() {
-                    deeplink::handle(&handle, url.as_str());
-                }
-            });
+            take_links(app);
             Ok(())
         })
         // closing: the window goes at once; saying goodbye to the room and closing the audio
@@ -317,24 +353,7 @@ fn main() {
         .expect("error while building gachi")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // closing the window must still say goodbye: the net layer tells every peer we
-                // left on purpose (so the next host takes over right away) and the host's
-                // connection to the connection server closes
-                let state = tauri::Manager::state::<AppState>(app);
-                let session =
-                    tauri::async_runtime::block_on(async { state.session.lock().await.take() });
-                let to_server = session.as_ref().is_some_and(|s| s.gate.is_some());
-                drop(session);
-                drop(tauri::async_runtime::block_on(async {
-                    state.preview.lock().await.take()
-                }));
-                // the process ends right after this: give the host's connection the moment
-                // it needs to say it is closing (the window is hidden already)
-                if to_server {
-                    tauri::async_runtime::block_on(tokio::time::sleep(
-                        std::time::Duration::from_millis(250),
-                    ));
-                }
+                leave_before_exit(app);
             }
         });
 }

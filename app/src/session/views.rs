@@ -1,0 +1,231 @@
+//! What the UI is shown: each person's row, the room, the meters; and the stats log.
+
+use super::*;
+
+impl Session {
+    pub fn apply_self(&self, ui: &SelfUi) {
+        let Some(e) = &self.engine else { return };
+        let p = &e.self_params;
+        p.input_gain.store(ui.input_gain());
+        p.muted.store(ui.muted, Ordering::Relaxed);
+        p.monitor.store(ui.monitor, Ordering::Relaxed);
+        p.monitor_gain.store(db_to_gain(ui.monitor_db));
+        p.own_on.store(ui.own, Ordering::Relaxed);
+        p.rec.store(ui.rec, Ordering::Relaxed);
+        p.master.store(db_to_gain(ui.master_db));
+    }
+
+    pub fn apply_peer(p: &PeerEntry) {
+        let Some(h) = &p.handle else { return };
+        let params = &h.params;
+        params.gain.store(db_to_gain(p.ui.volume_db));
+        params.pan.store(p.ui.pan / 100.0);
+        params.mute.store(p.ui.mute, Ordering::Relaxed);
+        params.solo.store(p.ui.solo, Ordering::Relaxed);
+        params.rec.store(p.ui.rec, Ordering::Relaxed);
+    }
+
+    /// Every ~2 s in the log: our audio as the driver really runs it, and per peer what the
+    /// latency display is made of (to check the numbers against reality).
+    pub(super) fn log_stats(&self) {
+        if let Some(e) = &self.engine {
+            let fmt =
+                |r: Option<(u32, u32)>| r.map_or("-".to_string(), |(a, b)| format!("{a}..{b}"));
+            tracing::info!(
+                target: "gachi::stats",
+                "self in_dev={:?} rate={} buf_reported={:?} buf_used={} in_cb_frames={} out_cb_frames={} peers={}",
+                e.info.input_device,
+                e.info.sample_rate,
+                e.info.buffer_size,
+                self.buffer_size,
+                fmt(e.input_cb.range()),
+                fmt(e.output_cb.range()),
+                self.peers.len()
+            );
+            // how long our callbacks take against the time one buffer lasts, and how evenly
+            // the driver calls them (µs, this 2 s window)
+            let (li, lo) = (e.input_cb.load.take(), e.output_cb.load.take());
+            let frames = e.output_cb.range().map_or(self.buffer_size, |(_, max)| max);
+            let budget_us = frames as f64 * 1e6 / e.info.sample_rate.max(1) as f64;
+            let show = |w: gachi_engine::LoadWindow| {
+                format!(
+                    "{:.0}/{:.0}/{:.0}/{:.0} gap {:.0}..{:.0}",
+                    w.p50_us, w.p99_us, w.p999_us, w.max_us, w.gap_min_us, w.gap_max_us
+                )
+            };
+            tracing::info!(
+                target: "gachi::stats",
+                "self load_us(p50/p99/p99.9/max) in={} out={} budget={budget_us:.0} calls={}/{}",
+                show(li),
+                show(lo),
+                li.count,
+                lo.count
+            );
+        }
+        for (&id, p) in &self.peers {
+            let Some(v) = self.view_of(id) else { continue };
+            let st = self.net.stats(id).unwrap_or_default();
+            let jb = p.handle.as_ref().map(|h| {
+                use std::sync::atomic::Ordering::Relaxed;
+                (
+                    h.stats.depth.load(Relaxed),
+                    h.stats.target.load(Relaxed),
+                    h.stats.underruns.load(Relaxed),
+                    h.stats.concealed.load(Relaxed),
+                    h.stats.late.load(Relaxed),
+                    h.stats.drift_ppm.load(Relaxed),
+                )
+            });
+            let b = &v.breakdown;
+            tracing::info!(
+                target: "gachi::stats",
+                "peer id={id} route={} lost={} link={} their_in_ms={:?} their_rate={:?} rtt={:.2} jitter={:.2} spread={:.2} spread_p={:.2} loss={:.1}% raw_loss={:.1}% copies={} \
+                 target={} (auto {}) jb(depth,target,underruns,concealed,late,drift_ppm)={:?} \
+                 shown total={:.1} in={:.1} net={:.2} jit={:.1} out={:.1}",
+                gachi_net::logaddr::opt(p.route),
+                p.lost,
+                v.conn.link,
+                p.info.audio.map(|a| a.input_ms),
+                p.info.audio.map(|a| a.sample_rate),
+                st.rtt_ms.unwrap_or(-1.0),
+                st.jitter_ms,
+                st.spread_ms,
+                st.spread_p_ms,
+                st.loss_pct,
+                st.raw_loss_pct,
+                p.copies_since.is_some(),
+                v.packets,
+                v.auto_packets,
+                jb,
+                v.total,
+                b.in_buf,
+                b.net,
+                b.jitter,
+                b.out_buf
+            );
+        }
+    }
+
+    pub fn view_of(&self, id: PeerId) -> Option<PeerView> {
+        let p = self.peers.get(&id)?;
+        let st = self.net.stats(id).unwrap_or_default();
+        let pm = self.peer_packet_ms(&st);
+        let auto = to_packets(p.auto_ms, pm);
+        let packets = self.packets_for(p, pm);
+        let frame_ms = |n: u32| n as f32 / self.sample_rate as f32 * 1000.0;
+        let (my_in, my_out) = self.device_latency();
+        let breakdown = Breakdown {
+            // their input once they've told us, else assume it matches ours. A packet leaves
+            // when it is full: with packets longer than their callbacks, the first sound in
+            // one waits the whole packet
+            in_buf: p
+                .info
+                .audio
+                .map(|a| a.input_ms)
+                .unwrap_or_else(|| frame_ms(my_in))
+                .max(pm),
+            net: st.rtt_ms.map(|r| r / 2.0).unwrap_or(0.0),
+            jitter: packets * pm,
+            out_buf: frame_ms(my_out),
+        };
+        // the buffer a wired link would need, for the Wi-Fi tip (wired links measured
+        // ~1.5 ms of spread in our tests)
+        let out_cb_ms = self.real_buffers().1 as f32 / self.sample_rate as f32 * 1000.0;
+        let jitter_if_wired =
+            to_packets(auto_target_ms(WIRED_SPREAD_MS, 0.0, pm, out_cb_ms), pm) * pm;
+        Some(PeerView {
+            id: id.to_string(),
+            name: p.info.profile.name.clone(),
+            instrument: p.info.profile.instrument.clone(),
+            // the colour they picked (older versions: one made from the id)
+            hue: p
+                .info
+                .profile
+                .color
+                .and_then(|c| gachi_proto::signal::COLOR_HUES.get(c as usize))
+                .map_or((id as u32 * 67) % 360, |h| *h as u32),
+            is_host: p.info.is_host,
+            connected: p.route.is_some() && !p.lost,
+            conn: ConnView {
+                kind: "p2p",
+                ipv6: p.route.is_some_and(|a| a.is_ipv6()),
+                link: link::label(p.info.audio.map(|a| a.link).unwrap_or_default()),
+                encrypted: p.info.key.is_some() && p.route.is_some(),
+                cipher: Cipher::pick(gachi_net::crypto::aes_offered(), p.info.aes).label(),
+                pq: st.hybrid,
+            },
+            stream: crate::view::StreamView {
+                bits: st.bits,
+                channels: st.channels,
+                sample_rate: p.info.audio.map_or(0, |a| a.sample_rate),
+                packet_frames: st.packet_frames,
+                daw: p.info.audio.is_some_and(|a| a.daw),
+            },
+            loss: st.loss_pct,
+            outage_ms: st
+                .last_outage
+                .filter(|(at, _)| at.elapsed() < Duration::from_secs(30))
+                .map_or(0.0, |(_, ms)| ms),
+            jitter_ms: st.jitter_ms,
+            packets,
+            auto_packets: auto,
+            jitter_auto: p.ui.jitter_auto,
+            volume: p.ui.volume_db,
+            pan: p.ui.pan,
+            mute: p.ui.mute,
+            solo: p.ui.solo,
+            rec: p.ui.rec,
+            total: breakdown.total(),
+            rtt: st.rtt_ms.unwrap_or(0.0),
+            // the figures are estimates until the round trip and 2 s of the stream are measured
+            measured: st.rtt_ms.is_some() && p.settled,
+            jitter_if_wired,
+            breakdown,
+        })
+    }
+
+    pub fn views(&self) -> Vec<PeerView> {
+        self.peers
+            .keys()
+            .filter_map(|&id| self.view_of(id))
+            .collect()
+    }
+
+    pub fn room_view(&self) -> RoomView {
+        RoomView {
+            code: self.room_state.code.clone(),
+            name: self.room_state.name.clone(),
+            max_peers: self.room_state.max_peers,
+            max_cap: self.room_cap(),
+            open: self.room_state.open,
+            is_host: self.is_host,
+            started_at: self.started_at,
+            peers: self.views(),
+            invite_url: crate::deeplink::invite_url(&self.server, &self.room_state.code),
+            safety_code: self.safety_code(),
+            safety_behind: self.safety_behind(),
+        }
+    }
+
+    pub fn levels(&self) -> serde_json::Value {
+        let peers: serde_json::Map<String, serde_json::Value> = self
+            .peers
+            .iter()
+            .map(|(id, p)| {
+                (
+                    id.to_string(),
+                    json!(p.handle.as_ref().map_or([0.0; 2], |h| h.meter.take())),
+                )
+            })
+            .collect();
+        let (me, master, inputs) = match &self.engine {
+            Some(e) => (
+                e.self_meter.take(),
+                e.master_meter.take(),
+                e.input_meters.take(e.info.input_channels as usize),
+            ),
+            None => ([0.0; 2], [0.0; 2], Vec::new()),
+        };
+        json!({ "self": me, "master": master, "peers": peers, "inputs": inputs })
+    }
+}

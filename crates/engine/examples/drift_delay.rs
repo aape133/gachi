@@ -114,9 +114,9 @@ fn run(c: &Case) -> (Vec<f64>, gachi_engine::JitterStats) {
                 frames: PF as u16,
                 ..Frame::EMPTY
             };
-            for k in 0..PF {
+            for (k, v) in f.data[..PF].iter_mut().enumerate() {
                 // (the ramp wraps every 2^20 frames, to stay exact in an f32)
-                f.data[k] = ((s as usize * PF + k) % (1 << 20)) as f32 / (1 << 20) as f32;
+                *v = ((s as usize * PF + k) % (1 << 20)) as f32 / (1 << 20) as f32;
             }
             if c.timed {
                 jb.push_at(f, (t * 1e6) as u64 + 1);

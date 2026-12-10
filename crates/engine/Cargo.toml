@@ -2,6 +2,7 @@
 name = "gachi-engine"
 description = "Low-latency audio engine: device I/O, jitter buffers, mixer"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 

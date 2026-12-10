@@ -125,8 +125,8 @@ fn run(c: Case, target: f64, seed: u64) -> Outcome {
                 frames: c.pkt as u16,
                 ..Frame::EMPTY
             };
-            for i in 0..c.pkt {
-                f.data[i] = (s as usize * c.pkt + i) as f32;
+            for (i, v) in f.data[..c.pkt].iter_mut().enumerate() {
+                *v = (s as usize * c.pkt + i) as f32;
             }
             jb.push(f);
             // the earliest a packet could arrive: when its last frame was captured
@@ -197,7 +197,7 @@ fn everyday(seconds: &[f64]) -> f64 {
     level.max(lately)
 }
 
-/// The app's pick (app/src/session.rs `auto_target_ms` + `to_packets`, wired: no jitter term).
+/// The app's pick (app/src/session/tuning.rs `auto_target_ms` + `to_packets`, wired: no jitter term).
 fn app_target(spread: f64, pkt_ms: f64, out_ms: f64) -> f64 {
     let want = (spread + 1.6 * pkt_ms + 0.25 * out_ms + 0.15)
         .max(out_ms + pkt_ms)

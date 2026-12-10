@@ -1,0 +1,233 @@
+use super::*;
+use std::sync::atomic::AtomicUsize;
+
+/// The bridge name travels in an environment variable (process-wide): one test at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+struct Count(Arc<AtomicUsize>);
+impl PacketSink for Count {
+    fn send(&mut self, _: &Frame) {
+        self.0.fetch_add(1, Relaxed);
+    }
+}
+
+/// The whole DAW-mode path in one process: a "plugin" hands blocks over the bridge, the
+/// engine sends them as packets and hands back the mix of a peer.
+#[test]
+fn daw_mode_sends_the_plugins_sound_and_returns_the_mix() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-{}", std::process::id()),
+    );
+    let sent = Arc::new(AtomicUsize::new(0));
+    let cfg = EngineConfig {
+        host: HostChoice::Daw,
+        input_device: None,
+        output_device: None,
+        sample_rate: 48_000,
+        buffer_size: 64,
+        packet_frames: 32,
+        input: InputChannels::Mono(0),
+        output: (0, 1),
+    };
+    let mut engine = Engine::start(cfg, Box::new(Count(sent.clone())))
+        .expect("DAW mode starts without a plugin");
+    assert!(engine.is_daw());
+    assert_eq!(engine.plugin_connected(), Some(false));
+    assert!(
+        !engine.is_broken(&mut (0, 0)),
+        "no plugin yet is not a broken device"
+    );
+
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let (mut peer_tx, peer) = engine.add_peer(2);
+    peer.params.jitter_target.store(300, Relaxed); // 3 packets
+    engine.self_params.monitor_gain.store(0.5);
+
+    let up = [0.5f32; 64 * 2];
+    let mut down = [0f32; 64 * 2];
+    let (mut answered, mut heard) = (0, 0f32);
+    for b in 0..400u32 {
+        // the peer sends 64 frames per block too (two 32-frame packets)
+        for k in 0..2 {
+            let mut f = Frame {
+                seq: b * 2 + k,
+                channels: 1,
+                frames: 32,
+                ..Frame::EMPTY
+            };
+            f.data[..32].fill(0.25);
+            let _ = peer_tx.push(f);
+        }
+        plugin.write_up(&up);
+        let t = Instant::now();
+        while plugin.down_available() < 64 && t.elapsed() < Duration::from_millis(20) {
+            std::hint::spin_loop();
+        }
+        if plugin.read_down(&mut down) == 64 {
+            answered += 1;
+            heard = heard.max(down[0].abs());
+        }
+        thread::sleep(Duration::from_micros(1300));
+    }
+    assert!(
+        answered >= 395,
+        "mix came back for {answered} of 400 blocks"
+    );
+    assert!(
+        sent.load(Relaxed) >= 790,
+        "{} packets sent",
+        sent.load(Relaxed)
+    );
+    assert!(
+        (heard - 0.25).abs() < 0.01,
+        "the peer is in the mix ({heard})"
+    );
+    assert_eq!(engine.plugin_connected(), Some(true));
+    assert_eq!(
+        plugin.own_gain(),
+        0.5,
+        "the app's own-sound level reached the plugin"
+    );
+    // the peer's meter shows them as heard here: after their volume and their mute
+    let mut seq = 800u32;
+    let mut shown = |set: &dyn Fn()| {
+        set();
+        let mut peak = [0f32; 2];
+        for b in 0..80 {
+            for _ in 0..2 {
+                let mut f = Frame {
+                    seq,
+                    channels: 1,
+                    frames: 32,
+                    ..Frame::EMPTY
+                };
+                f.data[..32].fill(0.25);
+                let _ = peer_tx.push(f);
+                seq += 1;
+            }
+            plugin.write_up(&up);
+            thread::sleep(Duration::from_micros(1300));
+            plugin.read_down(&mut down);
+            // (the first blocks: the volume still on its way there)
+            peak = if b < 40 {
+                peer.meter.take()
+            } else {
+                peer.meter.take().map(|v| v.max(peak[0]))
+            };
+        }
+        peak[0]
+    };
+    let as_it_came = shown(&|| ());
+    assert!(
+        (as_it_came - 0.25).abs() < 0.01,
+        "at 0 dB the meter shows what came ({as_it_came})"
+    );
+    let halved = shown(&|| peer.params.gain.store(0.5));
+    assert!(
+        (halved - 0.125).abs() < 0.01,
+        "turned down 6 dB, the meter is 6 dB lower ({halved})"
+    );
+    let muted = shown(&|| peer.params.mute.store(true, Relaxed));
+    assert_eq!(muted, 0.0, "muted, the meter shows nothing");
+    peer.params.mute.store(false, Relaxed);
+    peer.params.gain.store(1.0);
+    // the app's monitor button, off: the plugin plays none of your own sound
+    engine.self_params.own_on.store(false, Relaxed);
+    for _ in 0..20 {
+        plugin.write_up(&up);
+        thread::sleep(Duration::from_micros(1300));
+        plugin.read_down(&mut down);
+    }
+    assert_eq!(plugin.own_gain(), 0.0, "own sound switched off in the app");
+    engine.self_params.own_on.store(true, Relaxed);
+    assert_eq!(engine.real_buffers(), (64, 64), "the DAW's block size");
+    assert_eq!(engine.driver_check(), DriverCheck::Same);
+    plugin.set_format(44_100, 64);
+    assert_eq!(
+        engine.driver_check(),
+        DriverCheck::Changed,
+        "follows the DAW's sample rate"
+    );
+}
+
+/// Noise the way a player is noise to the check: different seeds never match.
+fn noise(seed: &mut u64) -> f32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    ((*seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 0.4
+}
+
+/// Runs DAW mode for `secs` with a peer playing noise and the plugin sending its own
+/// noise, plus (if `loop_back`) the mix it got back, as a DAW routing gachi's output
+/// into its input would. Returns whether the engine flagged feedback.
+fn run_loop(name: &str, loop_back: bool, secs: f64) -> bool {
+    std::env::set_var("GACHI_BRIDGE_NAME", name);
+    let cfg = EngineConfig {
+        host: HostChoice::Daw,
+        input_device: None,
+        output_device: None,
+        sample_rate: 48_000,
+        buffer_size: 64,
+        packet_frames: 32,
+        input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
+    };
+    let mut engine = Engine::start(cfg, Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let (mut peer_tx, peer) = engine.add_peer(2);
+    peer.params.jitter_target.store(300, Relaxed);
+    let (mut peer_seed, mut own_seed) = (0x1234_5678_9abc_def1u64, 0x0fed_cba9_8765_4321u64);
+    let mut up = [0f32; 64 * 2];
+    let mut down = [0f32; 64 * 2];
+    let blocks = (secs * 48_000.0 / 64.0) as u32;
+    for b in 0..blocks {
+        for k in 0..2 {
+            let mut f = Frame {
+                seq: b * 2 + k,
+                channels: 1,
+                frames: 32,
+                ..Frame::EMPTY
+            };
+            for s in &mut f.data[..32] {
+                *s = noise(&mut peer_seed);
+            }
+            let _ = peer_tx.push(f);
+        }
+        for i in 0..64 {
+            let own = noise(&mut own_seed) * 0.7;
+            // the loop: what came back last block goes out again
+            let back = if loop_back { down[i * 2] * 0.5 } else { 0.0 };
+            up[i * 2] = own + back;
+            up[i * 2 + 1] = own + back;
+        }
+        plugin.write_up(&up);
+        let t = Instant::now();
+        while plugin.down_available() < 64 && t.elapsed() < Duration::from_millis(20) {
+            std::hint::spin_loop();
+        }
+        if plugin.read_down(&mut down) < 64 {
+            down.fill(0.0);
+        }
+        thread::sleep(Duration::from_micros(1300));
+    }
+    engine.feedback()
+}
+
+#[test]
+fn the_others_routed_back_into_the_plugin_are_noticed() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let base = format!("gachi-engine-fb-{}", std::process::id());
+    assert!(
+        !run_loop(&format!("{base}-clean"), false, 4.0),
+        "no loop: no warning"
+    );
+    assert!(
+        run_loop(&format!("{base}-loop"), true, 4.0),
+        "the others' mix came back: warned"
+    );
+}

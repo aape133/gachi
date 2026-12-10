@@ -31,7 +31,7 @@ pub fn localize(kind: ErrorKind, message: &str) -> String {
 /// The sentences the server and hosts send (Korean), in the current language.
 fn known(m: &str) -> Option<String> {
     Some(match m {
-        // the connection server (worker/src/index.ts)
+        // the connection server (worker/src/)
         "잠시 후 다시 해 주세요." => tr!("refusal.please_try_again"),
         "시도가 너무 많아요. 잠시 후 다시 해 주세요." => tr!("refusal.too_many_attempts"),
         "비밀번호가 여러 번 틀렸어요. 10분 뒤에 다시 해 주세요." => tr!("refusal.too_many_wrong"),
@@ -42,7 +42,7 @@ fn known(m: &str) -> Option<String> {
         "방장이 응답하지 않았어요. 다시 시도해 주세요." => tr!("refusal.host_didnt_answer"),
         "이 코드는 다른 방이 쓰고 있어요. 새 코드를 만들어 주세요." => tr!("refusal.another_room_using_code"),
         "다른 기기에서 방을 이어받았어요." => tr!("refusal.room_taken_over"),
-        // the host (session.rs, `admit`)
+        // the host (session/room.rs, `admit`)
         "방을 찾을 수 없어요." => tr!("refusal.room_not_found_2"),
         "방이 가득 찼어요." => tr!("refusal.room_full"),
         "비밀번호가 있는 방이에요." => tr!("app.room_has_password"),

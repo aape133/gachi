@@ -1,4 +1,11 @@
-/* gachi — UI logic. Talks only to window.backend (see backend.js). */
+/* gachi — UI logic. Talks only to window.backend (see backend.js).
+ *
+ * One file on purpose. Its sections share one scope and a few dozen variables, and the whole
+ * of it runs in one go: every listener is set and every function exists before any event can
+ * arrive. Cut into several plain scripts, an event (a resize, a message from the app) could
+ * come between two of them and call a function the next one has yet to define; as modules,
+ * the order the listeners are set in would follow the imports instead of this file. The
+ * sections are marked with banners (HOME, CONNECTING, ROOM, …): search for those. */
 (() => {
   'use strict';
   const backend = window.backend;

@@ -2,6 +2,7 @@
 name = "gachi-net"
 description = "P2P UDP transport: hole punching, audio packets, RTT/loss/jitter stats"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 

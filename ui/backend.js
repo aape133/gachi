@@ -3,7 +3,7 @@
  *
  * The UI (app.js) talks ONLY to `window.backend`. Two implementations:
  *  - TauriBackend: the desktop app. Methods are Tauri commands (app/src/commands.rs),
- *    events are emitted from Rust (app/src/session.rs).
+ *    events are emitted from Rust (app/src/session/).
  *  - MockBackend: simulates the audio engine + network so the UI can be designed and
  *    tested in a plain browser.
  *
@@ -432,7 +432,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.11.3'; }
+    async appVersion() { return '0.11.4'; }
     // (preview: add ?update to the address to see a newer version announced)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));

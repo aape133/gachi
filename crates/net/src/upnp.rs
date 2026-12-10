@@ -123,11 +123,6 @@ fn search(lan_ip: Option<IpAddr>) -> Option<igd_next::Gateway> {
     found
 }
 
-/// Our address on the local network (the one the default route leaves through).
-fn lan_ip() -> Option<IpAddr> {
-    crate::local_ip_toward("1.1.1.1:53".parse().expect("valid")).filter(|ip| ip.is_ipv4())
-}
-
 /// Can the router forward a port for us, by UPnP or NAT-PMP? (Asks only: changes nothing.)
 /// Both are asked at once; a UPnP router that answers ends the wait.
 pub fn available() -> bool {
@@ -136,7 +131,7 @@ pub fn available() -> bool {
     let _ = std::thread::Builder::new()
         .name("gachi-upnp-check".into())
         .spawn(move || {
-            let _ = tx.send(search(lan_ip()).is_some());
+            let _ = tx.send(search(crate::lan_ip_now()).is_some());
         });
     let _ = std::thread::Builder::new()
         .name("gachi-natpmp-check".into())

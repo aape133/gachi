@@ -26,7 +26,7 @@ pub fn gateway() -> Option<Ipv4Addr> {
 
 /// One request/response exchange, retried with growing waits (RFC: 250 ms, doubling).
 fn ask(router: SocketAddr, req: &[u8], expect_op: u8, resp: &mut [u8]) -> Option<usize> {
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let sock = UdpSocket::bind(SocketAddr::from((crate::sock::any_v4(), 0))).ok()?;
     let mut wait = Duration::from_millis(250);
     for _ in 0..3 {
         sock.set_read_timeout(Some(wait)).ok()?;

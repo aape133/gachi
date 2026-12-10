@@ -1,5 +1,5 @@
 //! The whole automatic jitter chain over time: arrival measurement (as gachi-net's
-//! `StreamTracker`), the app's target (`auto_target_ms`, `hold_auto` in app/src/session.rs)
+//! `StreamTracker`), the app's target (`auto_target_ms`, `hold_auto` in app/src/session/tuning.rs)
 //! and the real `JitterBuffer`, against links whose quality changes while playing.
 //!
 //! cargo run -p gachi-engine --release --example jitter_live
@@ -152,7 +152,7 @@ fn everyday(seconds: &[f64]) -> Option<f64> {
     Some(level.max(lately))
 }
 
-/// Mirror of app/src/session.rs `auto_target_ms` (without the averaged-jitter term when
+/// Mirror of app/src/session/tuning.rs `auto_target_ms` (without the averaged-jitter term when
 /// `use_jitter` is off).
 fn auto_target_ms(spread: f64, jitter: f64, pm: f64, out_ms: f64, use_jitter: bool) -> f64 {
     let by_spread = spread + 1.6 * pm + 0.25 * out_ms + 0.15;
@@ -270,8 +270,8 @@ fn run(c: &Case, use_jitter: bool, seed: u64) -> Result {
                 frames: pf as u16,
                 ..Frame::EMPTY
             };
-            for i in 0..pf {
-                f.data[i] = (s as usize * pf + i) as f32;
+            for (i, v) in f.data[..pf].iter_mut().enumerate() {
+                *v = (s as usize * pf + i) as f32;
             }
             jb.push(f);
             tracker.on_arrival(s, arr);

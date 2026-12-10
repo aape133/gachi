@@ -227,8 +227,8 @@ fn main() {
             frames: PF as u16,
             ..Frame::EMPTY
         };
-        for i in 0..PF {
-            f.data[i] = signal(0, s as usize * PF + i, &mut noise);
+        for (i, v) in f.data[..PF].iter_mut().enumerate() {
+            *v = signal(0, s as usize * PF + i, &mut noise);
         }
         jb.push(f);
     };

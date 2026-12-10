@@ -2,6 +2,7 @@
 name = "gachi"
 description = "gachi desktop app (Tauri shell around the web UI + native audio engine)"
 license.workspace = true
+repository.workspace = true
 version.workspace = true
 edition.workspace = true
 
