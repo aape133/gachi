@@ -68,6 +68,61 @@ impl PeerNetStats {
     }
 }
 
+/// How far behind the newest packet one must be to start another numbering (the sender
+/// restarted its stream), rather than be late.
+pub(crate) const RESTART_BEHIND: i32 = 1000;
+/// So far behind that no packet is that late: a new stream at once (a sender since 0.12
+/// starts its next one a quarter of the way round behind).
+pub(crate) const RESTART_FAR: i32 = 1 << 20;
+/// Packets of a numbering between the two, one after another (a few lost between them
+/// allowed) with none of the stream going on between them, that make it a new stream. One
+/// late packet (from inside a stop, a copy held up somewhere) is not one: taken for one,
+/// it was counted a restart (the timing measured anew) and the next packet a stop.
+pub(crate) const RESTART_RUN: usize = 3;
+
+/// A run of packets of a numbering far behind (see [`RESTART_RUN`]).
+#[derive(Default)]
+pub(crate) struct RestartRun {
+    seqs: [u32; RESTART_RUN],
+    n: usize,
+}
+
+impl RestartRun {
+    /// Counts `seq` (far behind): whether the run is now long enough to be a new stream
+    /// (and starts over); a repeat of one already counted is left out.
+    pub(crate) fn note(&mut self, seq: u32) -> bool {
+        if self.seen(seq) {
+            return false;
+        }
+        let goes_on = self.n > 0 && (1..=4).contains(&seq.wrapping_sub(self.seqs[self.n - 1]));
+        if !goes_on {
+            self.n = 0;
+        }
+        self.seqs[self.n] = seq;
+        self.n += 1;
+        if self.n < RESTART_RUN {
+            return false;
+        }
+        self.n = 0;
+        true
+    }
+
+    /// Whether `seq` is one of the run counted so far (a copy of it).
+    pub(crate) fn seen(&self, seq: u32) -> bool {
+        self.seqs[..self.n].contains(&seq)
+    }
+
+    /// The packets of the run that made a new stream (just after `note` said so).
+    pub(crate) fn seqs(&self) -> [u32; RESTART_RUN] {
+        self.seqs
+    }
+
+    /// A packet of the stream going on: what was counted came late.
+    pub(crate) fn clear(&mut self) {
+        self.n = 0;
+    }
+}
+
 /// Tracks sequence gaps and arrival jitter for one peer's audio stream.
 pub(crate) struct StreamTracker {
     packet_ms: f64,
@@ -76,6 +131,8 @@ pub(crate) struct StreamTracker {
     /// packets from the first one to `highest`, counted on past the top of the numbers
     /// (a stream may start anywhere: the timing reads the packet's place from it)
     highest_n: i64,
+    /// packets of a numbering far behind, until there are enough of it for a new stream
+    restart: RestartRun,
     window_recv: u32,
     window_lost: u32,
     /// gaps filled later (by a late packet or its copy) in this window
@@ -166,6 +223,7 @@ impl StreamTracker {
             sample_rate: sample_rate as f64,
             highest: None,
             highest_n: 0,
+            restart: RestartRun::default(),
             window_recv: 0,
             window_lost: 0,
             window_filled: 0,
@@ -254,6 +312,9 @@ impl StreamTracker {
         // (where in the stream: from the newest so far, as the numbers wrap)
         let d = self.highest.map_or(0, |h| seq.wrapping_sub(h) as i32);
         let n = self.highest_n + d as i64;
+        if d >= -RESTART_BEHIND {
+            self.restart.clear();
+        }
         match self.highest {
             None => self.highest = Some(seq),
             Some(h) => {
@@ -270,7 +331,12 @@ impl StreamTracker {
                     }
                     self.highest = Some(seq);
                     self.highest_n = n;
-                } else if d < -1000 {
+                } else if d < -RESTART_BEHIND {
+                    if d >= -RESTART_FAR && !self.restart.note(seq) {
+                        // one packet far behind, so far: too late to be lateness worth
+                        // covering, nor a new stream yet
+                        return;
+                    }
                     // the sender restarted its stream (new audio settings): numbering
                     // starts over, and so do the timing measurements
                     self.highest = Some(seq);

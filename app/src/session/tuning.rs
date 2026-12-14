@@ -50,6 +50,27 @@ pub(super) fn copies_wanted(raw_loss: f32, last_loss_ago: Option<Duration>) -> O
     }
 }
 
+/// What sets a peer's jitter target: "peer" (manual on its card), "room" (manual for
+/// everyone, in the settings), "auto" (measured). Each peer's card follows the room's
+/// setting until set by hand; with manual for everyone the card said "auto" all the same.
+pub(super) fn jitter_mode(card_follows: bool, room: Option<u32>) -> &'static str {
+    match (card_follows, room) {
+        (false, _) => "peer",
+        (true, Some(_)) => "room",
+        (true, None) => "auto",
+    }
+}
+
+/// Whether a peer at `theirs` Hz is further from our `ours` than the jitter buffer reads
+/// (`gachi_engine::MAX_RATIO`, either way): it plays off pitch then.
+pub(super) fn rates_too_far(theirs: u32, ours: u32) -> bool {
+    if theirs == 0 || ours == 0 {
+        return false;
+    }
+    let r = theirs as f64 / ours as f64;
+    !(1.0 / gachi_engine::MAX_RATIO..=gachi_engine::MAX_RATIO).contains(&r)
+}
+
 /// The loss to report to a peer: its figure, if measured anew since the last report
 /// (`reported`: the windows told of). While its audio stopped and only room messages came,
 /// the last figure went out every 2 s as a fresh one: each one a loss that repeats, which
@@ -281,6 +302,11 @@ impl Session {
         let spread =
             gachi_net::buffer_level(st.seconds(), self.jitter_worth).unwrap_or(st.spread_ms);
         auto_target_ms(spread, st.jitter_ms, self.peer_packet_ms(st), out_ms)
+    }
+
+    /// Which of them sets this peer's target (see [`jitter_mode`]).
+    pub(super) fn jitter_mode_of(&self, p: &PeerEntry) -> &'static str {
+        jitter_mode(p.ui.jitter_auto, self.global_jitter)
     }
 
     /// The target in this peer's packets: manual per peer, else room-wide manual, else auto.

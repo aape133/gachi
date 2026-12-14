@@ -61,6 +61,16 @@ const RESTART_BEHIND: i32 = 1000;
 /// numbering, more than the buffer behind what we play, is the start of its new stream
 /// even nearer than `RESTART_BEHIND` (a stream that had lasted under a second or so).
 const OLD_RESTART_SEQS: u32 = 64;
+/// So far behind that no packet is that late (at 16 frames, 6 minutes): a new stream at
+/// once. A sender since 0.12 starts its next stream a quarter of the way round behind.
+const RESTART_FAR: i32 = 1 << 20;
+/// Packets of a numbering far behind (but not `RESTART_FAR`) that must come one after
+/// another, with none of the stream going on between them, before they are taken for a new
+/// stream: one late packet (from inside a stop, a copy held up somewhere) is not one. Taken
+/// for one, it threw everything waiting away.
+const RESTART_CONFIRM: usize = 3;
+/// The largest sample rate ratio read (either way): 192 kHz to 44.1 is 4.35.
+pub const MAX_RATIO: f64 = 4.5;
 /// Max read-rate correction (1000 ppm).
 const MAX_CORRECTION: f64 = 0.001;
 /// PI controller on the fill error (packets, beyond the dead band):
@@ -307,6 +317,10 @@ pub struct JitterBuffer {
     phase_fill_sum: f64,
     phase_fill: Option<f64>,
     last_fill: f64,
+    /// packets of a numbering far behind ours, held until enough of it says it is a new
+    /// stream (see `RESTART_CONFIRM`)
+    pending: Box<[Frame]>,
+    pending_n: usize,
 }
 
 impl JitterBuffer {
@@ -369,6 +383,8 @@ impl JitterBuffer {
             phase_fill_sum: 0.0,
             phase_fill: None,
             last_fill: 0.0,
+            pending: vec![Frame::EMPTY; RESTART_CONFIRM].into_boxed_slice(),
+            pending_n: 0,
         };
         jb.set_target(target);
         jb
@@ -447,12 +463,12 @@ impl JitterBuffer {
         }
     }
 
-    /// Sender's sample rate / ours. Clamped to 0.25..=4. A sender faster than us is read
-    /// through a lower cutoff, once [`prepare_ratio`] made its weights (until then, and
-    /// with no such call, through the full band).
+    /// Sender's sample rate / ours, within [`MAX_RATIO`] either way. A sender faster than
+    /// us is read through a lower cutoff, once [`prepare_ratio`] made its weights (until
+    /// then, and with no such call, through the full band).
     pub fn set_base_ratio(&mut self, r: f64) {
         if r.is_finite() {
-            self.base_ratio = r.clamp(0.25, 4.0);
+            self.base_ratio = r.clamp(1.0 / MAX_RATIO, MAX_RATIO);
             let level = level_for(self.base_ratio);
             if level != self.sinc_level {
                 if let Some(t) = ready_table(level) {
@@ -710,11 +726,22 @@ impl JitterBuffer {
         let d = f.seq.wrapping_sub(next) as i32;
         if d < -RESTART_BEHIND || (d < -(CAP as i32) && f.seq < OLD_RESTART_SEQS) {
             // far behind anything we could still play: the sender restarted its stream
-            // (changed its audio settings → sequence numbers start over). Follow it instead
-            // of dropping everything it sends from now on as "late".
-            self.reset_to(f.seq);
-            self.slots[Self::idx(f.seq)] = Some(f);
+            // (changed its audio settings → sequence numbers start over), or one packet came
+            // very late. Follow a new stream instead of dropping everything it sends from
+            // now on as "late"; leave the stream going on for one late packet
+            if d < -RESTART_FAR {
+                self.pending_n = 0;
+                self.reset_to(f.seq);
+                self.slots[Self::idx(f.seq)] = Some(f);
+            } else {
+                self.hold_restart(f);
+            }
             return;
+        }
+        // (the stream goes on: what was held of a numbering behind it came late)
+        if self.pending_n > 0 {
+            self.stats.late += self.pending_n as u32;
+            self.pending_n = 0;
         }
         if d < 0 {
             self.stats.late += 1;
@@ -727,6 +754,33 @@ impl JitterBuffer {
             self.newest = f.seq;
         }
         self.slots[Self::idx(f.seq)] = Some(f);
+    }
+
+    /// A packet of a numbering far behind ours: held, and once `RESTART_CONFIRM` of it have
+    /// come one after another (a few lost between them allowed), the new stream is played
+    /// from the first of them.
+    fn hold_restart(&mut self, f: Frame) {
+        let goes_on = self.pending_n > 0
+            && (1..=4).contains(&f.seq.wrapping_sub(self.pending[self.pending_n - 1].seq));
+        if !goes_on {
+            // (another numbering, or a packet out of the run: what was held came late)
+            self.stats.late += self.pending_n as u32;
+            self.pending_n = 0;
+        }
+        self.pending[self.pending_n] = f;
+        self.pending_n += 1;
+        if self.pending_n < RESTART_CONFIRM {
+            return;
+        }
+        let n = std::mem::take(&mut self.pending_n);
+        self.reset_to(self.pending[0].seq);
+        for k in 0..n {
+            let p = self.pending[k];
+            if (p.seq.wrapping_sub(self.newest) as i32) > 0 {
+                self.newest = p.seq;
+            }
+            self.slots[Self::idx(p.seq)] = Some(p);
+        }
     }
 }
 

@@ -6,9 +6,14 @@
 //! thread. The input side's network send is not in here (a counting sink): see gachi-net's
 //! `send_cost` example for that part.
 //!
-//! cargo run -p gachi-engine --release --example load_bench [seconds per case] [--stress] [--send | --send=copies]
+//! cargo run -p gachi-engine --release --example load_bench [seconds per case] [--stress] [--send | --send=copies] [--matrix]
 //!
 //! --send: the sink takes as long as sending to the room really does (see `send_time`).
+//!
+//! --matrix: rooms of 2, 4, 8 and 16, blocks of 16, 64 and 128 (packets as the app picks
+//! them for the block), each link once and doubled (copies), sends timed as real ones: the
+//! processing times, the upload that room needs at PCM16 and PCM24, the packets the others'
+//! queues had no room for, and the times a buffer ran dry.
 //!
 //! --stress: 7 others, with the CPU kept busy (normal or audio priority threads), and how
 //! often the mix comes back later than the plugin waits for it.
@@ -27,8 +32,8 @@ fn main() {
 mod imp {
     use gachi_bridge::PluginEnd;
     use gachi_engine::{
-        CallbackLoad, Engine, EngineConfig, Frame, HostChoice, InputChannels, LoadWindow,
-        PacketSink,
+        auto_packet_frames, CallbackLoad, Engine, EngineConfig, Frame, HostChoice, InputChannels,
+        LoadWindow, PacketSink,
     };
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::sync::Arc;
@@ -79,7 +84,32 @@ mod imp {
         ((*seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 0.4
     }
 
+    /// What a case measured beyond the times it prints.
+    struct Outcome {
+        /// packets we sent a second (to each other member)
+        sent_per_s: f64,
+        /// the others' packets their queues had no room for
+        dropped: u64,
+        /// times one of the others' buffers ran dry, after the warm-up
+        dry: u64,
+        /// the processing times (in, out, round trip)
+        times: [LoadWindow; 3],
+    }
+
     fn case(name: &str, peers: usize, block: usize, secs: f64) {
+        case_with(name, peers, block, PACKET, send_time(peers), secs);
+    }
+
+    /// One case: `peers` others, the DAW's `block`, the others' packets of `packet` frames,
+    /// each of our packets taking `send` to go out to the room.
+    fn case_with(
+        name: &str,
+        peers: usize,
+        block: usize,
+        packet: usize,
+        send: Duration,
+        secs: f64,
+    ) -> Outcome {
         std::env::set_var("GACHI_BRIDGE_NAME", name);
         let cfg = EngineConfig {
             host: HostChoice::Daw,
@@ -87,22 +117,28 @@ mod imp {
             output_device: None,
             sample_rate: RATE,
             buffer_size: block as u32,
-            packet_frames: PACKET as u16,
+            packet_frames: packet as u16,
             input: InputChannels::Stereo(0, 1),
             output: (0, 1),
         };
         let sent = Arc::new(AtomicUsize::new(0));
-        let mut engine =
-            Engine::start(cfg, Box::new(Count(sent.clone(), send_time(peers)))).expect("engine");
+        let mut engine = Engine::start(cfg, Box::new(Count(sent.clone(), send))).expect("engine");
         let mut plugin = PluginEnd::open(name, 1).expect("bridge");
         plugin.set_format(RATE, block as u32);
-        let mut txs: Vec<_> = (0..peers)
+        let (mut txs, handles): (Vec<_>, Vec<_>) = (0..peers)
             .map(|i| {
                 let (tx, h) = engine.add_peer(10 + i as u16);
                 h.params.jitter_target.store(300, Relaxed);
-                tx
+                (tx, h)
             })
-            .collect();
+            .unzip();
+        let dry = || -> u64 {
+            handles
+                .iter()
+                .map(|h| h.stats.underruns.load(Relaxed) as u64)
+                .sum()
+        };
+        let (mut dropped, mut dry_before, mut sent_before) = (0u64, 0u64, 0usize);
 
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut up = vec![0f32; block * 2];
@@ -119,19 +155,21 @@ mod imp {
         for b in 0..blocks {
             // the network thread: packets arrive at the rate they are played
             acc += block;
-            while acc >= PACKET {
-                acc -= PACKET;
+            while acc >= packet {
+                acc -= packet;
                 for tx in &mut txs {
                     let mut f = Frame {
                         seq,
                         channels: 2,
-                        frames: PACKET as u16,
+                        frames: packet as u16,
                         ..Frame::EMPTY
                     };
-                    for s in &mut f.data[..PACKET * 2] {
+                    for s in &mut f.data[..packet * 2] {
                         *s = noise(&mut seed);
                     }
-                    let _ = tx.push(f);
+                    if tx.push(f).is_err() {
+                        dropped += 1;
+                    }
                 }
                 seq += 1;
             }
@@ -163,8 +201,14 @@ mod imp {
                 round.take();
                 engine.input_cb.load.take();
                 engine.output_cb.load.take();
+                dry_before = dry();
+                sent_before = sent.load(Relaxed);
+                dropped = 0;
             }
         }
+        // (the buffers publish their figures a moment after)
+        std::thread::sleep(Duration::from_millis(50));
+        let measured = start.elapsed().as_secs_f64() * 0.9;
         let (r, i, o) = (
             round.take(),
             engine.input_cb.load.take(),
@@ -179,7 +223,64 @@ mod imp {
             wait.as_secs_f64() * 1e6,
         );
         assert!(sent.load(Relaxed) > 0);
+        let out = Outcome {
+            sent_per_s: (sent.load(Relaxed) - sent_before) as f64 / measured,
+            dropped,
+            dry: dry() - dry_before,
+            times: [i, o, r],
+        };
         drop(engine);
+        out
+    }
+
+    /// `--matrix`: see the top of the file.
+    fn matrix(secs: f64) {
+        let name = format!("gachi-load-bench-{}", std::process::id());
+        let mut rows = Vec::new();
+        for people in [2usize, 4, 8, 16] {
+            for block in [16usize, 64, 128] {
+                for copies in [false, true] {
+                    let others = people - 1;
+                    let packet = auto_packet_frames(block);
+                    let per_peer = if copies { 9.5 } else { 5.5 };
+                    let send = Duration::from_secs_f64(per_peer * others as f64 * 1e-6);
+                    let o = case_with(
+                        &format!("{name}-m-{people}-{block}-{copies}"),
+                        others,
+                        block,
+                        packet,
+                        send,
+                        secs,
+                    );
+                    rows.push((people, block, packet, copies, o));
+                }
+            }
+        }
+        println!();
+        println!("people block packet copies | upload Mbps PCM16 PCM24 | in p99.9/max µs | out p99.9/max µs | round trip p99.9/max µs | dropped | ran dry");
+        for (people, block, packet, copies, o) in rows {
+            // what goes on the wire for each of our packets, to each other member: the
+            // audio (stereo) + its header (12) + encryption (28) + IP/UDP (28)
+            let mbps = |bytes: usize| {
+                let wire = (packet * 2 * bytes + 68) as f64 * 8.0;
+                o.sent_per_s * wire * (people - 1) as f64 * if copies { 2.0 } else { 1.0 } / 1e6
+            };
+            let [i, out, r] = &o.times;
+            println!(
+                "{people:>6} {block:>5} {packet:>6} {:>6} | {:>17.1} {:>5.1} | {:>6.0} / {:>5.0} | {:>7.0} / {:>5.0} | {:>13.0} / {:>5.0} | {:>7} | {:>7}",
+                if copies { "yes" } else { "no" },
+                mbps(2),
+                mbps(3),
+                i.p999_us,
+                i.max_us,
+                out.p999_us,
+                out.max_us,
+                r.p999_us,
+                r.max_us,
+                o.dropped,
+                o.dry,
+            );
+        }
     }
 
     /// Busy threads walking a big buffer (cache and memory traffic as well as CPU), at
@@ -219,6 +320,11 @@ mod imp {
             .nth(1)
             .and_then(|s| s.parse().ok())
             .unwrap_or(5.0);
+        if std::env::args().any(|a| a == "--matrix") {
+            gachi_bridge::pro_audio();
+            matrix(secs);
+            return;
+        }
         if std::env::args().any(|a| a == "--stress") {
             // 7 others, under no load, every logical CPU busy at normal priority, and half of
             // them busy at audio priority (a DAW with heavy plugins)

@@ -33,7 +33,7 @@ pub use engine::{
 };
 pub use extras::{safe_name, MetronomeParams, RecOptions, RecordingResult, MIX_TRACK, SELF_TRACK};
 pub use frame::{now_us, Frame};
-pub use jitter::{JitterBuffer, JitterStats};
+pub use jitter::{JitterBuffer, JitterStats, MAX_RATIO};
 pub use load::{CallbackLoad, LoadWindow};
 pub use meter::{ChannelMeters, Meter};
 pub use params::{db_to_gain, PeerParams, SelfParams, FADER_MAX_DB, FADER_MIN_DB};

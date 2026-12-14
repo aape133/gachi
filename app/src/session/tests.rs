@@ -161,6 +161,30 @@ fn the_same_pc_is_known_by_its_addresses() {
     assert!(same_pc(&a(&["192.168.0.7:1"]), &a(&["192.168.0.7:2"])));
 }
 
+/// The screen says what really sets a peer's buffer: with manual for everyone, a card
+/// that follows the room is the room's, not "auto".
+#[test]
+fn the_jitter_mode_shown_is_the_one_applied() {
+    use super::tuning::jitter_mode;
+    assert_eq!(jitter_mode(true, None), "auto");
+    assert_eq!(jitter_mode(true, Some(4)), "room");
+    assert_eq!(jitter_mode(false, Some(4)), "peer");
+    assert_eq!(jitter_mode(false, None), "peer");
+}
+
+/// Sample rates further apart than the jitter buffer reads are told (192 kHz to 44.1 is
+/// read; 384 to 44.1 is not).
+#[test]
+fn rates_too_far_apart_are_told() {
+    use super::tuning::rates_too_far;
+    assert!(!rates_too_far(192_000, 44_100));
+    assert!(!rates_too_far(44_100, 192_000));
+    assert!(!rates_too_far(48_000, 48_000));
+    assert!(rates_too_far(384_000, 44_100));
+    assert!(rates_too_far(44_100, 384_000));
+    assert!(!rates_too_far(0, 48_000), "not told yet");
+}
+
 /// A loss is reported once: while nothing new is measured (the peer's audio stopped,
 /// only room messages come), no report goes out.
 #[test]

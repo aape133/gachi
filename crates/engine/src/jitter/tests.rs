@@ -351,6 +351,45 @@ fn a_very_late_packet_is_not_a_new_stream() {
     assert_eq!(read(&mut jb, 8), vec![1.0; 8], "goes on with the stream");
 }
 
+/// One packet far behind (more than `RESTART_BEHIND`), and one of the first numbers
+/// (as an old sender's stream starts) come late: the stream goes on with what waits.
+#[test]
+fn one_packet_far_behind_is_not_a_new_stream() {
+    for late in [3_000u32, 10] {
+        let mut jb = raw(JitterBuffer::new(2));
+        for first in (4_600..5_000).step_by(4) {
+            for seq in first..first + 4 {
+                jb.push(frame(seq, 1.0));
+            }
+            assert_eq!(read(&mut jb, 16), vec![1.0; 16]);
+        }
+        jb.push(frame(5_000, 1.0));
+        jb.push(frame(late, 2.0));
+        for seq in 5_001..5_004 {
+            jb.push(frame(seq, 1.0));
+        }
+        assert_eq!(
+            read(&mut jb, 16),
+            vec![1.0; 16],
+            "packet {late}: what waited plays"
+        );
+        assert_eq!(jb.stats().late, 1);
+    }
+}
+
+/// A new stream of a sender since 0.12 (a quarter of the way round behind) is followed at
+/// its first packet.
+#[test]
+fn a_new_stream_far_round_is_followed_at_once() {
+    let mut jb = raw(JitterBuffer::new(1));
+    for seq in 5000..5004 {
+        jb.push(frame(seq, 1.0));
+    }
+    assert_eq!(read(&mut jb, 8), vec![1.0; 8]);
+    jb.push(frame(5000u32.wrapping_sub(1 << 30), 2.0));
+    assert_eq!(read(&mut jb, 4), vec![2.0; 4]);
+}
+
 #[test]
 fn follows_an_old_sender_that_restarted_soon() {
     let mut jb = raw(JitterBuffer::new(2));
@@ -843,6 +882,57 @@ fn a_high_tone_survives_the_drift_correction() {
         (lo - 0.5).abs() < 0.005 && (hi - 0.5).abs() < 0.005,
         "level {lo:.4}..{hi:.4}"
     );
+}
+
+/// A sender at 192 kHz to our 44.1 (4.35 times) and the other way round: its tone plays
+/// at its pitch, and the buffer keeps up with what comes (at most 4 times, read a quarter
+/// too slow, it filled up and was cut short, or ran dry).
+#[test]
+fn the_furthest_rates_apart_play_at_their_pitch() {
+    for (src, dst) in [(192_000.0f64, 44_100.0f64), (44_100.0, 192_000.0)] {
+        let ratio = src / dst;
+        super::prepare_ratio(ratio);
+        let mut jb = JitterBuffer::new(6);
+        jb.set_base_ratio(ratio);
+        let (pf, block, tone) = (64usize, 64usize, 1_000.0f64);
+        let (mut n, mut seq) = (0usize, 0u32);
+        let mut out: Vec<f64> = Vec::new();
+        let mut buf = vec![0f32; block * 2];
+        let blocks = (6.0 * dst / block as f64) as usize;
+        for _ in 0..blocks {
+            // what the sender has captured by the end of this read, the target ahead
+            let due = ((out.len() + block) as f64 * ratio) as usize + 6 * pf;
+            while n < due {
+                let mut fr = Frame {
+                    seq,
+                    channels: 1,
+                    frames: pf as u16,
+                    ..Frame::EMPTY
+                };
+                for (k, v) in fr.data[..pf].iter_mut().enumerate() {
+                    *v = (0.5 * (std::f64::consts::TAU * tone * (n + k) as f64 / src).sin()) as f32;
+                }
+                n += pf;
+                seq += 1;
+                jb.push(fr);
+            }
+            jb.read_stereo(&mut buf);
+            out.extend(buf.iter().step_by(2).map(|&s| s as f64));
+        }
+        // the last 4 s: rising zero crossings a second
+        let tail = &out[out.len() - (4.0 * dst) as usize..];
+        let ups = tail
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        let heard = ups as f64 / 4.0;
+        assert!(
+            (heard - tone).abs() < 2.0,
+            "{src} Hz to {dst}: a {tone} Hz tone came out at {heard} Hz"
+        );
+        let st = jb.stats();
+        assert_eq!(st.skipped, 0, "{src} Hz to {dst}: cut short");
+    }
 }
 
 #[test]

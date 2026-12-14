@@ -65,6 +65,8 @@ The installer is not code-signed.
 
 - If a "Windows protected your PC" window appears, click **More info → Run anyway**.
 - Some antivirus programs may flag it by mistake, because it is an unsigned program they have not seen before (a false positive). All of the source is public in this repository. Download the installer only from this repository's releases.
+- A release's `gachi_<version>_SHA256SUMS.txt` lists the SHA-256 of the installer and the plugin ZIP, and of the `gachi.exe` and plugin DLL inside them. Check a downloaded file in PowerShell with `Get-FileHash <file>`.
+- The `.sig` next to the installer is the signature the in-app update checks a new installer with. It is not Windows code signing.
 
 ## Privacy
 
@@ -77,7 +79,7 @@ The installer is not code-signed.
 
 ## Building from source
 
-The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.4` and so on) is the source that release was built from.
+The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.5` and so on) is the source that release was built from.
 
 **What you need** (Windows 10 / 11, 64-bit)
 

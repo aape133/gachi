@@ -27,13 +27,14 @@ package's own copyright lines, follow it.
 
 Not from crates.io:
 
-- **Steinberg ASIO SDK** 2.3.5 (the app's audio device access): used under the SDK's GPLv3
-  option. Not in this repository; fetched when building (`scripts/fetch_asio_sdk.py`). ASIO
-  is a registered trademark of Steinberg Media Technologies GmbH.
-- **Steinberg VST 3 SDK** 3.8.1 (the VST 3 plugin is built with it, and parts of it are
-  in the plugin): MIT License, its text below. Not in this repository; fetched when building
-  (`scripts/fetch_vst3_sdk.py`). VST is a registered trademark of Steinberg Media
+- **Steinberg ASIO SDK** {asio_version} (the app's audio device access): used under the SDK's
+  GPLv3 option. Not in this repository; fetched when building (`scripts/fetch_asio_sdk.py`,
+  {asio_url}, SHA-256 {asio_sha}). ASIO is a registered trademark of Steinberg Media
   Technologies GmbH.
+- **Steinberg VST 3 SDK** {vst3_tag} (the VST 3 plugin is built with it, and parts of it are
+  in the plugin): MIT License, its text below. Not in this repository; fetched when building
+  (`scripts/fetch_vst3_sdk.py`, {vst3_url} at commit {vst3_commit}). VST is a registered
+  trademark of Steinberg Media Technologies GmbH.
 - **libFLAC** (recordings as FLAC): Xiph.Org's FLAC library, built into the app from the
   source libflac-sys carries. Its license (BSD-style) is at the end.
 - **Microsoft WebView2 runtime** (draws the window): part of Windows, not distributed by gachi.
@@ -127,6 +128,63 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE."""
 
 
+# Packages that carry no license file of their own, the file of the repository they come
+# from (where it says the copyright holder, as their license asks to be kept with them)
+WEBVIEW2_RS_LICENSE = """MIT License
+
+Copyright (c) 2021 Bill Avery
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+FROM_REPOSITORY = {
+    # https://github.com/wravery/webview2-rs (LICENSE)
+    "webview2-com": WEBVIEW2_RS_LICENSE,
+    "webview2-com-sys": WEBVIEW2_RS_LICENSE,
+    "webview2-com-macros": WEBVIEW2_RS_LICENSE,
+}
+# ... or another package of the same repository, which does carry it
+SAME_REPOSITORY = {"alloc-stdlib": "alloc-no-stdlib"}
+
+
+def repository_texts(p, pkgs):
+    """For a package without a license file: its repository's, as (file name, text)."""
+    if p["name"] in FROM_REPOSITORY:
+        return [("LICENSE of its repository", FROM_REPOSITORY[p["name"]])]
+    sibling = SAME_REPOSITORY.get(p["name"])
+    for q in pkgs:
+        if q["name"] == sibling and q.get("repository") == p.get("repository"):
+            return [(f"LICENSE of its repository, as {q['name']} carries it", text)
+                    for _, text in texts(q)]
+    return []
+
+
+def sdk_pins():
+    """The SDK versions the fetch scripts pin, with what they check them by."""
+    asio = (ROOT / "scripts" / "fetch_asio_sdk.py").read_text(encoding="utf-8")
+    vst3 = (ROOT / "scripts" / "fetch_vst3_sdk.py").read_text(encoding="utf-8")
+    get = lambda src, name: re.search(rf'^{name} = "([^"]+)"', src, re.M).group(1)
+    return {
+        "asio_version": get(asio, "VERSION"), "asio_url": get(asio, "URL"),
+        "asio_sha": get(asio, "SHA256"), "vst3_tag": get(vst3, "TAG"),
+        "vst3_url": get(vst3, "URL").removesuffix(".git"), "vst3_commit": get(vst3, "COMMIT"),
+    }
+
+
 def bundled(pkgs):
     """C libraries a package builds into gachi from sources it carries, as (heading, license
     text): their licenses sit deeper in the package than `texts` looks."""
@@ -148,14 +206,14 @@ def main():
     shared = collections.OrderedDict()
     bare = []
     for p in pkgs:
-        found = texts(p)
+        found = texts(p) or repository_texts(p, pkgs)
         if not found:
             bare.append(p)
         for name, text in found:
             key = hashlib.sha256(re.sub(r"\s+", " ", text).encode()).hexdigest()
             shared.setdefault(key, (text, []))[1].append(f"{p['name']} {p['version']} ({name})")
 
-    out = [HEAD, f"## Rust packages ({len(pkgs)}, for the Windows build)\n",
+    out = [HEAD.format(**sdk_pins()), f"## Rust packages ({len(pkgs)}, for the Windows build)\n",
            "Generated by `scripts/third_party_licenses.py` from `cargo metadata`; run it again after changing dependencies.\n",
            "By license: " + ", ".join(f"{k}: {v}" for k, v in by_license.most_common()) + "\n",
            "| Package | Version | License | Source |", "|---|---|---|---|"]
@@ -179,6 +237,11 @@ def main():
         for p in bare:
             who = ", ".join(p.get("authors") or []) or "its authors"
             out.append(f"- {p['name']} {p['version']}: {p.get('license')}, {who}")
+        # (licenses whose text, among those below, names no copyright holder to keep)
+        if all(re.search(r"Apache-2\.0|MPL-2\.0", p.get("license") or "") for p in bare):
+            out += ["", "Their license texts are among those below (Apache License 2.0, Mozilla "
+                    "Public License 2.0). gachi uses the ones offered under MIT OR Apache-2.0 "
+                    "under the Apache License 2.0."]
         out.append("")
     # the most shared first
     for text, users in sorted(shared.values(), key=lambda e: -len(e[1])):

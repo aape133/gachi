@@ -312,7 +312,8 @@
       const total = Object.values(b).reduce((a, v) => a + v, 0);
       const { speed, base, netNow, ...rest } = p;
       const stream = { bits: 24, channels: 2, sampleRate: 48000, packetFrames: 64 };
-      return { ...rest, stream, packets, autoPackets: this.autoPackets(p), breakdown: b, total, rtt: netNow * 2 };
+      const jitterMode = !p.jitterAuto ? 'peer' : s.jitterMode === 'manual' ? 'room' : 'auto';
+      return { ...rest, stream, packets, autoPackets: this.autoPackets(p), jitterMode, rateFar: false, ourRate: s.sampleRate, breakdown: b, total, rtt: netNow * 2 };
     }
 
     /* ── rooms ── */
@@ -440,7 +441,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.4'; }
+    async appVersion() { return '0.12.5'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

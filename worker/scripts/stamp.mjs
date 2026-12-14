@@ -12,7 +12,7 @@ import { readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+export const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 // what a page refers to that is kept a year: the path as written in the page
 // (and the site's icon: asked for anew each visit like the pages, but browsers keep the
@@ -27,11 +27,16 @@ function pages(dir = PUBLIC) {
   });
 }
 
-/** The stamp of a file in public/ (text with its line ends as LF, so a checkout's CRLF
- * does not change it). */
+/** The stamp of a file in public/ (see `stampOfBytes`). */
 export function stampOf(path) {
-  let bytes = readFileSync(join(PUBLIC, path));
-  if (/\.(css|js)$/.test(path)) bytes = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
+  return stampOfBytes(path, readFileSync(join(PUBLIC, path)));
+}
+
+/** The stamp of `bytes` as the file at `path`: text (stylesheets, scripts, SVG pictures)
+ * with its line ends as LF, so a checkout's CRLF does not change it. The SVGs were left
+ * out: a Windows checkout gave other stamps than the repository's, and the check failed. */
+export function stampOfBytes(path, bytes) {
+  if (/\.(css|js|svg)$/.test(path)) bytes = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
   return createHash('sha256').update(bytes).digest('hex').slice(0, 10);
 }
 

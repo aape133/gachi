@@ -13,8 +13,8 @@ const KAISER_BETA: f64 = 8.0;
 
 /// A sender at a higher rate than ours (96 kHz to our 48) has sound above the top we can
 /// play, which read as it is folds back down into what we hear. Its frames are weighed with
-/// a lower cutoff then: our top, in steps of 1/`LEVELS` of the sender's (down to a quarter,
-/// the lowest rate ratio there is).
+/// a lower cutoff then: our top, in steps of 1/`LEVELS` of the sender's (down to what the
+/// largest rate ratio read needs, `MAX_RATIO`).
 pub(super) const LEVELS: usize = 32;
 
 /// The weights for each cutoff level, made when first asked for; `LEVELS` (the full band)
@@ -28,7 +28,8 @@ pub(super) fn level_for(ratio: f64) -> usize {
         return LEVELS;
     }
     // (a hair of leeway: a clock a few ppm fast is still the full band)
-    ((LEVELS as f64 / ratio + 0.01).floor() as usize).clamp(LEVELS / 4, LEVELS)
+    let lowest = (LEVELS as f64 / super::MAX_RATIO).floor() as usize;
+    ((LEVELS as f64 / ratio + 0.01).floor() as usize).clamp(lowest, LEVELS)
 }
 
 /// The full-band weights (made on first use).

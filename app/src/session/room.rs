@@ -384,6 +384,10 @@ impl Session {
             },
         );
         self.apply_peer_rate(id);
+        // its buffer's target, before any of its sound comes: the engine's own (3 packets)
+        // stood until the next round of targets (half a second), far under the start
+        // value for small packets
+        self.update_jitter_targets();
         // (until it tells its rate: taken to run at ours, the device's real one, not the
         // one in the settings the network side was started with)
         if self.peers.get(&id).is_some_and(|p| p.info.audio.is_none()) {

@@ -81,6 +81,13 @@ pub struct PeerView {
     /// the jitter buffer's target (ms): its packets times their length. The jitter part of
     /// `breakdown` is the time the sound really waits here, which the two ends' blocks move
     pub jitter_target_ms: f32,
+    /// what sets the target: "peer" (manual on its card), "room" (manual for everyone),
+    /// "auto"
+    pub jitter_mode: &'static str,
+    /// its sample rate is further from ours than the jitter buffer reads (off pitch)
+    pub rate_far: bool,
+    /// our sample rate (for saying so)
+    pub our_rate: u32,
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -193,6 +193,9 @@ struct Peer {
 struct SeqWindow {
     newest: Option<u32>,
     bits: u64,
+    /// packets of a numbering far behind, until there are enough of it for a new stream
+    /// (see `stats::RESTART_RUN`)
+    restart: crate::stats::RestartRun,
 }
 
 impl SeqWindow {
@@ -204,6 +207,9 @@ impl SeqWindow {
             return true;
         };
         let d = seq.wrapping_sub(newest) as i32;
+        if d >= -crate::stats::RESTART_BEHIND {
+            self.restart.clear();
+        }
         if d > 0 {
             self.bits = if d >= 64 { 0 } else { self.bits << d };
             self.bits |= 1;
@@ -214,10 +220,27 @@ impl SeqWindow {
             let fresh = self.bits & bit == 0;
             self.bits |= bit;
             fresh
-        } else if d < -1000 {
+        } else if d < -crate::stats::RESTART_FAR {
             // the sender restarted its stream: start over
             self.newest = Some(seq);
             self.bits = 1;
+            true
+        } else if d < -crate::stats::RESTART_BEHIND {
+            // far behind: a new stream once enough of it has come (its packets counted so
+            // far are marked seen), one late packet passes on as it is
+            if self.restart.seen(seq) {
+                return false;
+            }
+            if self.restart.note(seq) {
+                self.newest = Some(seq);
+                self.bits = self
+                    .restart
+                    .seqs()
+                    .iter()
+                    .map(|&s| seq.wrapping_sub(s))
+                    .filter(|&back| back < 64)
+                    .fold(0, |b, back| b | 1 << back);
+            }
             true
         } else {
             true // too old to tell; let the jitter buffer decide
@@ -546,6 +569,29 @@ mod seq_tests {
         // a restarted stream
         assert!(w.first_time(3));
         assert!(w.first_time(4));
+    }
+
+    /// One packet far behind does not move the window back: the copies of what follows
+    /// are still known. An old sender's new stream (from 0) is followed after three, its
+    /// copies known then too.
+    #[test]
+    fn one_late_packet_does_not_start_over() {
+        let mut w = SeqWindow::default();
+        for s in 5_000..5_010 {
+            assert!(w.first_time(s));
+        }
+        assert!(
+            w.first_time(3_000),
+            "passed on: the jitter buffer leaves it"
+        );
+        assert!(!w.first_time(5_009), "a copy, still known");
+        assert!(w.first_time(5_010));
+        for s in 0..3 {
+            assert!(w.first_time(s));
+            assert!(!w.first_time(s), "a copy of {s}");
+        }
+        assert!(w.first_time(3));
+        assert!(!w.first_time(1), "a copy of the new stream");
     }
 }
 

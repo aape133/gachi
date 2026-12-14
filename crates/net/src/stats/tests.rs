@@ -33,6 +33,31 @@ fn a_restarted_stream_does_not_look_hugely_late() {
     assert_eq!(st.lost, 0);
 }
 
+/// One packet comes far behind the stream (more than a restart's distance): no restart,
+/// no stop, no lateness of a second and more; three of an old sender's new numbering are
+/// its new stream.
+#[test]
+fn one_packet_far_behind_is_no_restart() {
+    let mut t = StreamTracker::new(48_000);
+    t.packet_ms = 32.0 / 48.0;
+    let mut st = PeerNetStats::default();
+    let ms = t.packet_ms;
+    for seq in 5_000..6_000u32 {
+        t.on_packet_at(seq, 32, seq as f64 * ms + 1.0, &mut st);
+    }
+    t.on_packet_at(3_000, 32, 6_000.0 * ms + 1.0, &mut st);
+    for seq in 6_000..6_100u32 {
+        t.on_packet_at(seq, 32, seq as f64 * ms + 1.0, &mut st);
+    }
+    assert_eq!((st.restarts, st.outages, st.lost), (0, 0, 0), "{st:?}");
+    assert!(st.spread_ms < 5.0, "late by {} ms", st.spread_ms);
+    // an old sender starts its next stream at 0
+    for seq in 0..20u32 {
+        t.on_packet_at(seq, 32, (6_100 + seq) as f64 * ms + 1.0, &mut st);
+    }
+    assert_eq!((st.restarts, st.outages, st.lost), (1, 0, 0), "{st:?}");
+}
+
 /// The stream stops for 0.7 s (a link dropping for a moment): a stop, not 60% loss,
 /// while a few scattered missing packets still count as loss.
 #[test]

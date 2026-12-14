@@ -7,13 +7,14 @@ package's own copyright lines, follow it.
 
 Not from crates.io:
 
-- **Steinberg ASIO SDK** 2.3.5 (the app's audio device access): used under the SDK's GPLv3
-  option. Not in this repository; fetched when building (`scripts/fetch_asio_sdk.py`). ASIO
-  is a registered trademark of Steinberg Media Technologies GmbH.
-- **Steinberg VST 3 SDK** 3.8.1 (the VST 3 plugin is built with it, and parts of it are
-  in the plugin): MIT License, its text below. Not in this repository; fetched when building
-  (`scripts/fetch_vst3_sdk.py`). VST is a registered trademark of Steinberg Media
+- **Steinberg ASIO SDK** 2.3.5 (the app's audio device access): used under the SDK's
+  GPLv3 option. Not in this repository; fetched when building (`scripts/fetch_asio_sdk.py`,
+  https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip, SHA-256 ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6). ASIO is a registered trademark of Steinberg Media
   Technologies GmbH.
+- **Steinberg VST 3 SDK** v3.8.1_build_84 (the VST 3 plugin is built with it, and parts of it are
+  in the plugin): MIT License, its text below. Not in this repository; fetched when building
+  (`scripts/fetch_vst3_sdk.py`, https://github.com/steinbergmedia/vst3sdk at commit 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96). VST is a registered
+  trademark of Steinberg Media Technologies GmbH.
 - **libFLAC** (recordings as FLAC): Xiph.Org's FLAC library, built into the app from the
   source libflac-sys carries. Its license (BSD-style) is at the end.
 - **Microsoft WebView2 runtime** (draws the window): part of Windows, not distributed by gachi.
@@ -348,14 +349,12 @@ As the packages carry them. A text several packages share word for word is given
 
 These packages come without a license file of their own; their license is the one the table names, by the authors their package states:
 
-- alloc-stdlib 0.3.0: BSD-3-Clause, Daniel Reiter Horn <danielrh@dropbox.com>
 - asio-sys 0.4.0: Apache-2.0, Tom Gowan <tomrgowan@gmail.com>
 - dasp_sample 0.11.0: MIT OR Apache-2.0, mitchmindtree <mitchell.nordine@gmail.com>
 - selectors 0.41.0: MPL-2.0, The Servo Project Developers
 - tauri-plugin 2.8.1: Apache-2.0 OR MIT, Tauri Programme within The Commons Conservancy
-- webview2-com 0.39.1: MIT, its authors
-- webview2-com-macros 0.8.1: MIT, its authors
-- webview2-com-sys 0.39.1: MIT, its authors
+
+Their license texts are among those below (Apache License 2.0, Mozilla Public License 2.0). gachi uses the ones offered under MIT OR Apache-2.0 under the Apache License 2.0.
 
 ### arc-swap 1.9.5 (LICENSE-APACHE) and 94 more
 
@@ -2003,6 +2002,25 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
+### alloc-no-stdlib 3.0.0 (LICENSE) and 3 more
+
+Carried by: alloc-no-stdlib 3.0.0 (LICENSE), alloc-stdlib 0.3.0 (LICENSE of its repository, as alloc-no-stdlib carries it), brotli 9.1.5 (LICENSE.BSD-3-Clause), brotli-decompressor 6.4.2 (LICENSE).
+
+````text
+Copyright (c) 2016 Dropbox, Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
 ### attohttpc 0.30.1 (LICENSE) and 3 more
 
 Carried by: attohttpc 0.30.1 (LICENSE), cssparser 0.38.0 (LICENSE), cssparser-macros 0.7.1 (LICENSE), dtoa-short 0.3.5 (LICENSE).
@@ -2447,25 +2465,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### alloc-no-stdlib 3.0.0 (LICENSE) and 2 more
-
-Carried by: alloc-no-stdlib 3.0.0 (LICENSE), brotli 9.1.5 (LICENSE.BSD-3-Clause), brotli-decompressor 6.4.2 (LICENSE).
-
-````text
-Copyright (c) 2016 Dropbox, Inc.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
 ### darling 0.24.1 (LICENSE) and 2 more
 
 Carried by: darling 0.24.1 (LICENSE), darling_core 0.24.1 (LICENSE), darling_macro 0.24.1 (LICENSE).
@@ -2564,6 +2563,34 @@ Carried by: time 0.3.55 (LICENSE-MIT), time-core 0.1.9 (LICENSE-MIT), time-macro
 
 ````text
 Copyright (c) Jacob Pratt et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+### webview2-com 0.39.1 (LICENSE of its repository) and 2 more
+
+Carried by: webview2-com 0.39.1 (LICENSE of its repository), webview2-com-macros 0.8.1 (LICENSE of its repository), webview2-com-sys 0.39.1 (LICENSE of its repository).
+
+````text
+MIT License
+
+Copyright (c) 2021 Bill Avery
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

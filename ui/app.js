@@ -1129,7 +1129,11 @@
     $('[data-f=rtt]', pop).textContent = p.rtt > 0 ? f1(p.rtt) + ' ms' : tr('card.measuring');
     $('[data-f=loss]', pop).textContent = f1(p.loss) + ' %';
     const tip = $('[data-f=tip]', pop);
-    const tipText = p.outageMs > 0
+    const khz = (hz) => `${hz % 1000 ? (hz / 1000).toFixed(1) : hz / 1000} kHz`;
+    const tipText = p.rateFar
+      // (further apart than the jitter buffer reads: it plays off pitch)
+      ? tr('latency.rates_too_far', { name: p.name, theirs: khz(p.stream?.sampleRate || 0), ours: khz(p.ourRate || 0) })
+      : p.outageMs > 0
         // the stream stopped for a moment (not loss: more buffer would not have helped)
         ? tr('latency.connection_dropped_moment', { dur: p.outageMs >= 1000 ? tr('latency.n_s', { n: f1(p.outageMs / 1000) }) : Math.round(p.outageMs) + 'ms', name: p.name })
       : p.conn.link === 'wifi' && b.jitter - (p.jitterIfWired ?? b.jitter) >= 0.5
@@ -1141,11 +1145,16 @@
     tip.hidden = !tipText;
     if (tipText) tip.innerHTML = icon('alert') + `<span>${esc(tipText)}</span>`;
     $('[data-f=jb]', pop).textContent = (+p.packets).toFixed(1);
-    $('[data-pop=auto]', pop).classList.toggle('on', p.jitterAuto);
-    $('[data-f=jb-note]', pop).textContent = p.jitterAuto
-      // (the target itself: the jitter part above is the time the sound waits here, which
-      // the two ends' buffer sizes move a little)
-      ? tr('latency.auto_n_packets', { n: (+p.packets).toFixed(1), ms: f1(p.jitterTargetMs ?? b.jitter) })
+    // (what really sets it: the card by hand, manual for everyone in the settings, or auto)
+    const mode = p.jitterMode || (p.jitterAuto ? 'auto' : 'peer');
+    const chip = $('[data-pop=auto]', pop);
+    chip.classList.toggle('on', p.jitterAuto);
+    chip.textContent = mode === 'room' ? tr('latency.follow_settings') : tr('latency.auto');
+    // (the target itself: the jitter part above is the time the sound waits here, which
+    // the two ends' buffer sizes move a little)
+    const target = { n: (+p.packets).toFixed(1), ms: f1(p.jitterTargetMs ?? b.jitter) };
+    $('[data-f=jb-note]', pop).textContent = mode === 'auto' ? tr('latency.auto_n_packets', target)
+      : mode === 'room' ? tr('latency.manual_all_n_packets', target)
       : tr('latency.manual_auto_would', { n: (+p.autoPackets).toFixed(1) });
     // only the host can put people out (asked once more: the button says so for a moment)
     $('[data-f=kick]', pop).hidden = !room?.isHost;
@@ -2163,7 +2172,9 @@
     const pkt = backend.frameMs(frames);
     $('#pkt-ms').textContent = s.packetSize ? tr('settings.ms_ms_packet', { ms: f1(pkt) }) : tr('latency.auto') + ` · ${frames} · ` + tr('settings.ms_ms_packet', { ms: f1(pkt) });
     // what one stream really costs on the wire: payload + audio header (12) + encryption (28) + IP/UDP (28)
-    const ch = s.inputChannel.includes('-') ? 2 : 1; // a pair (or mic + pair) is stereo
+    // (a pair, or mic + pair, is stereo; through the DAW it is stereo whatever the input
+    // channel the app had)
+    const ch = s.connection === 'daw' || s.inputChannel.includes('-') ? 2 : 1;
     const pps = s.sampleRate / frames;
     const payload = frames * ch * (s.quality === 'pcm16' ? 2 : 3);
     const bw = (payload + 68) * 8 * pps;

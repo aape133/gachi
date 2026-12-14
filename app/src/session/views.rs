@@ -190,6 +190,12 @@ impl Session {
             measured: st.rtt_ms.is_some() && p.settled,
             jitter_if_wired,
             jitter_target_ms: packets * pm,
+            jitter_mode: self.jitter_mode_of(p),
+            rate_far: super::tuning::rates_too_far(
+                p.info.audio.map_or(0, |a| a.sample_rate),
+                self.sample_rate,
+            ),
+            our_rate: self.sample_rate,
             breakdown,
         })
     }
