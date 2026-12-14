@@ -82,9 +82,20 @@ pub async fn check_update() -> Result<Option<crate::update::Update>, String> {
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    if state.session.lock().await.is_some() {
+    if state.session.lock().await.is_some() || state.entering() {
         return Err(gachi_lang::tr!("update.leave_room_first"));
     }
+    // no room is entered until this is over (the window may be closed meanwhile)
+    struct Updating<'a>(&'a std::sync::atomic::AtomicBool);
+    impl Drop for Updating<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    state
+        .updating
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let _updating = Updating(&state.updating);
     let events = app.clone();
     let mut told = 0usize;
     let mut progress = move |done: usize, total: Option<usize>| {
@@ -94,13 +105,16 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             let _ = events.emit("update-progress", json!({ "done": done, "total": total }));
         }
     };
-    match crate::update::install(&mut progress).await {
-        Ok(v) => tracing::info!(version = %v, "update: the installer runs, closing"),
-        Err(e) => {
-            tracing::info!(error = %e, "update failed");
-            return Err(e);
-        }
+    let ready = crate::update::fetch(&mut progress).await.map_err(|e| {
+        tracing::info!(error = %e, "update failed");
+        e
+    })?;
+    // (one that had begun before the download did: kept, not closed under it)
+    if state.session.lock().await.is_some() || state.entering() {
+        return Err(gachi_lang::tr!("update.leave_room_first"));
     }
+    ready.run()?;
+    tracing::info!(version = %ready.version, "update: the installer runs, closing");
     drop(state.preview.lock().await.take());
     app.exit(0);
     Ok(())

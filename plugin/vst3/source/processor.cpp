@@ -146,7 +146,11 @@ tresult PLUGIN_API Processor::process (ProcessData& data)
 	AudioBusBuffers& out = data.outputs[0];
 	int32 outcome = gachi_core_process (core, in.channelBuffers32, in.numChannels,
 	                                    out.channelBuffers32, out.numChannels, data.numSamples,
-	                                    data.processMode == kOffline, bypass, own);
+	                                    // (not live: rendered, or ahead of time by a host
+	                                    // that does so anyway; see getPrefetchableSupport)
+	                                    data.processMode == kOffline ||
+	                                        data.processMode == kPrefetch,
+	                                    bypass, own);
 	int32 channels = out.numChannels < 0 ? 0 : out.numChannels > 2 ? 2 : out.numChannels;
 	switch (outcome)
 	{

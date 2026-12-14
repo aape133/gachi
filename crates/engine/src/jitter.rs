@@ -51,6 +51,16 @@ use resample::*;
 /// smallest (16-frame) packets, enough for a bad Wi-Fi link (~25 ms) with room to spare.
 /// (A slot holds one frame of up to 1 KB: 256 KB per peer.)
 const CAP: usize = 256;
+/// How far behind what we play a packet must be to be a new stream's (its sender restarted
+/// it: see `engine::input::first_seq`, which starts a quarter of the way round behind),
+/// not a late one: the same as the network's duplicate window takes (`gachi-net`'s
+/// `SeqWindow`). A packet 256 behind, 85 ms late at 16 frames, was taken for one before,
+/// and everything waiting was thrown away for it.
+const RESTART_BEHIND: i32 = 1000;
+/// A sender up to 0.11 starts every new stream at 0: a packet among the first of the
+/// numbering, more than the buffer behind what we play, is the start of its new stream
+/// even nearer than `RESTART_BEHIND` (a stream that had lasted under a second or so).
+const OLD_RESTART_SEQS: u32 = 64;
 /// Max read-rate correction (1000 ppm).
 const MAX_CORRECTION: f64 = 0.001;
 /// PI controller on the fill error (packets, beyond the dead band):
@@ -689,7 +699,7 @@ impl JitterBuffer {
             return;
         };
         let d = f.seq.wrapping_sub(next) as i32;
-        if d < -(CAP as i32) {
+        if d < -RESTART_BEHIND || (d < -(CAP as i32) && f.seq < OLD_RESTART_SEQS) {
             // far behind anything we could still play: the sender restarted its stream
             // (changed its audio settings → sequence numbers start over). Follow it instead
             // of dropping everything it sends from now on as "late".

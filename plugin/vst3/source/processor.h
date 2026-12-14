@@ -5,13 +5,14 @@
 #pragma once
 
 #include "gachi_plugin_core.h"
+#include "pluginterfaces/vst/ivstprefetchablesupport.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
 
 #include <atomic>
 
 namespace gachi {
 
-class Processor : public Steinberg::Vst::AudioEffect
+class Processor : public Steinberg::Vst::AudioEffect, public Steinberg::Vst::IPrefetchableSupport
 {
 public:
 	Processor ();
@@ -39,6 +40,21 @@ public:
 	Steinberg::tresult PLUGIN_API process (Steinberg::Vst::ProcessData& data) override;
 	Steinberg::tresult PLUGIN_API setState (Steinberg::IBStream* state) override;
 	Steinberg::tresult PLUGIN_API getState (Steinberg::IBStream* state) override;
+
+	// Live sound, never processed ahead of time: a host that may (Cubase's ASIO-Guard, by
+	// default on tracks not monitored) would hand the app blocks before their time, in bursts
+	Steinberg::tresult PLUGIN_API getPrefetchableSupport (
+	    Steinberg::Vst::PrefetchableSupport& prefetchable) override
+	{
+		prefetchable = Steinberg::Vst::kIsNeverPrefetchable;
+		return Steinberg::kResultOk;
+	}
+
+	OBJ_METHODS (Processor, Steinberg::Vst::AudioEffect)
+	DEFINE_INTERFACES
+		DEF_INTERFACE (Steinberg::Vst::IPrefetchableSupport)
+	END_DEFINE_INTERFACES (Steinberg::Vst::AudioEffect)
+	REFCOUNT_METHODS (Steinberg::Vst::AudioEffect)
 
 private:
 	void readParameters (Steinberg::Vst::IParameterChanges* changes);

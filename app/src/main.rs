@@ -37,6 +37,9 @@ pub struct AppState {
     /// `session::reopen`), and by a create/join from before it lets the old room go: one
     /// reopen at a time, and none still under way when the next room opens the device
     pub device_gate: tokio::sync::Mutex<()>,
+    /// an update's installer is being fetched: no room is entered meanwhile (the app would
+    /// close under it, when the installer starts)
+    pub updating: std::sync::atomic::AtomicBool,
     /// room code from a `gachi://join/…` link the UI has not picked up yet
     pub pending_join: Mutex<Option<String>>,
     /// where the settings are saved (app config dir)

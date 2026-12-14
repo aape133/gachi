@@ -77,14 +77,14 @@
 
 ## ソースからビルドする
 
-アプリ、VST3プラグイン、接続サーバーのソースはすべてこのリポジトリにあります。リリースごとの同じ名前のタグ（`v0.12.1` など）が、そのリリースをビルドしたソースです。
+アプリ、VST3プラグイン、接続サーバーのソースはすべてこのリポジトリにあります。リリースごとの同じ名前のタグ（`v0.12.2` など）が、そのリリースをビルドしたソースです。
 
 **必要なもの**（Windows 10 / 11、64ビット）
 
 - [Rust](https://rustup.rs)（stable、MSVCツールチェーン）
 - Visual StudioまたはBuild Toolsの **C++によるデスクトップ開発**（CMakeを含む）と **C++ Clangツール**。libclangとCMakeのパスは [.cargo/config.toml](.cargo/config.toml) にあります。別の場所にある場合は `LIBCLANG_PATH`、`CMAKE` で指定してください。CMakeはFLAC録音に使うlibFLACのビルドに必要です。
 - [Node.js](https://nodejs.org)（インストーラーと接続サーバーに必要です）
-- [Python](https://www.python.org) 3.9以上（SDKの取得とプラグインのビルドに必要です）
+- [Python](https://www.python.org) 3.10以上（SDKの取得とプラグインのビルドに必要です）
 - SteinbergのASIO SDKとVST 3 SDKはリポジトリに含まれていません。決まったバージョンを取得するスクリプトがあります（`scripts/fetch_asio_sdk.py`、`scripts/fetch_vst3_sdk.py`）。インストーラーをビルドすると、両方とも自動で取得します。
 
 ```bash

@@ -344,11 +344,23 @@ impl Engine {
     /// platform, so they live on an owner thread until the engine is dropped: the shared
     /// ASIO thread for ASIO (drivers are bound to one thread), else a thread of our own.
     pub fn start(cfg: EngineConfig, sink: Box<dyn PacketSink>) -> Result<Self, EngineError> {
+        Self::start_with(cfg, sink, |_| {})
+    }
+
+    /// [`Engine::start`], with `preset` setting our own sound's controls (mute, gain, ...)
+    /// before the first callback: a device reopened in a room sends from its first block,
+    /// and the defaults (not muted, gain 1) would let a muted input out until they were set.
+    pub fn start_with(
+        cfg: EngineConfig,
+        sink: Box<dyn PacketSink>,
+        preset: impl FnOnce(&SelfParams),
+    ) -> Result<Self, EngineError> {
         // (room to spare: a whole room joining or leaving at once is 15 commands, and what
         // does not fit the way back would be freed on the audio thread)
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(128);
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(128);
         let self_params = Arc::new(SelfParams::default());
+        preset(&self_params);
         self_params.input_map.store(cfg.input.encode(), Relaxed);
         if cfg.host != HostChoice::Daw {
             self_params
@@ -381,7 +393,18 @@ impl Engine {
         };
 
         let daw = cfg.host == HostChoice::Daw;
-        let (owner, info) = open(cfg, sink, cmd_rx, garbage_tx, shared)?;
+        let (owner, info) = match open(cfg, sink, cmd_rx, garbage_tx, shared) {
+            Ok(opened) => opened,
+            Err(e) => {
+                // (no engine to stop it when it goes: it would wake every 100 ms for good,
+                // one more with every failed try)
+                fb_stop.store(true, Relaxed);
+                if let Some(t) = fb_thread {
+                    let _ = t.join();
+                }
+                return Err(e);
+            }
+        };
         // (DAW mode: the plugin may not be there yet, and it reports its block size itself)
         if !daw {
             wait_for_first_callbacks(&output_cb);

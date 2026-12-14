@@ -31,6 +31,9 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
         );
     };
     let cancelled = || state.join_gen.load(Ordering::SeqCst) != gen;
+    if state.updating.load(Ordering::SeqCst) {
+        return Err(gachi_lang::tr!("update.installing_now"));
+    }
 
     // from here until this returns the audio device is ours to open: said before the
     // preview is closed, so that whoever would open one after that sees it
@@ -107,7 +110,7 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
                 &step,
                 gathered.take().expect("gathered once"),
                 me,
-                &settings,
+                (&settings, &self_ui),
                 candidates_n,
                 peers.len(),
             )
@@ -229,8 +232,10 @@ async fn create_room(
     };
     // (waits on the driver, for seconds with some: the runtime is told, so that its
     // other tasks are not held up on this thread meanwhile)
-    let media =
-        tokio::task::block_in_place(|| open_media(step, gathered, 1, settings, candidates_n, 0));
+    let ui = app.state::<AppState>().self_ui.lock().unwrap().clone();
+    let media = tokio::task::block_in_place(|| {
+        open_media(step, gathered, 1, (settings, &ui), candidates_n, 0)
+    });
     let o = match unless_cancelled(code_task, cancelled).await {
         Ok(done) => done.map_err(|e| e.to_string())?.map_err(|(_, e)| e)?,
         // the code may still open after this; nobody holds it, it is never listed
@@ -264,12 +269,21 @@ async fn join_room(
     cancelled: &impl Fn() -> bool,
 ) -> Result<(PeerId, RoomState, Vec<PeerInfo>), String> {
     let url = endpoint.join_url(code);
+    // (what is worth another try in a moment, for the page: see `ERR_TEMPORARY`)
+    let for_now = |message: String| format!("{ERR_TEMPORARY}{message}");
     let (tx, mut rx) = unless_cancelled(signal::connect(&url), cancelled)
         .await?
-        .map_err(|e| gachi_lang::tr!("room.cant_reach_connection", e))?;
+        .map_err(|e| for_now(gachi_lang::tr!("room.cant_reach_connection", e)))?;
     let refused = |kind: ErrorKind, message: String| match kind {
         ErrorKind::PasswordRequired => ERR_PASSWORD_REQUIRED.to_string(),
         ErrorKind::WrongPassword => ERR_WRONG_PASSWORD.to_string(),
+        ErrorKind::NotFound => format!(
+            "{ERR_NOT_FOUND}{}",
+            crate::refusal::localize(kind, &message)
+        ),
+        ErrorKind::RateLimited | ErrorKind::Timeout => {
+            for_now(crate::refusal::localize(kind, &message))
+        }
         _ => crate::refusal::localize(kind, &message),
     };
     // first the host's join key (and whether the room has a password)
@@ -293,8 +307,12 @@ async fn join_room(
             (key, kem, locked)
         }
         Ok(Some(FromWorker::Error { kind, message })) => return Err(refused(kind, message)),
-        Ok(_) => return Err(server_gone()),
-        Err(_) => return Err(gachi_lang::tr!("room.connection_server_not_answering")),
+        Ok(_) => return Err(for_now(server_gone())),
+        Err(_) => {
+            return Err(for_now(gachi_lang::tr!(
+                "room.connection_server_not_answering"
+            )))
+        }
     };
     let password = match (locked, password) {
         (true, None) => return Err(ERR_PASSWORD_REQUIRED.into()),
@@ -322,8 +340,8 @@ async fn join_room(
     {
         Ok(Some(FromWorker::Welcome { welcome })) => welcome,
         Ok(Some(FromWorker::Error { kind, message })) => return Err(refused(kind, message)),
-        Ok(_) => return Err(server_gone()),
-        Err(_) => return Err(gachi_lang::tr!("room.host_not_answering")),
+        Ok(_) => return Err(for_now(server_gone())),
+        Err(_) => return Err(for_now(gachi_lang::tr!("room.host_not_answering"))),
     };
     drop(tx); // done with the connection server
               // only the host (who knows the password, if there is one) could seal this
@@ -456,6 +474,22 @@ async fn punch(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let direct = session.peers.values().filter(|p| p.route.is_some()).count();
+    // no path to the host (through whom the room's state comes), or to nobody at all: the
+    // room would be joined in name only, and after a while (`NEVER_CAME`) the others would
+    // be taken off our list, leaving us alone in it as its host. Not in, then; why, and
+    // worth another try later (the punching is over: see `NetConfig::punch_timeout`)
+    let unreached = session
+        .peers
+        .iter()
+        .find(|(_, p)| p.info.is_host && p.route.is_none())
+        .or_else(|| session.peers.iter().next().filter(|_| direct == 0))
+        .map(|(&id, _)| id);
+    if let Some(id) = unreached {
+        let why = session
+            .why_no_path(id)
+            .unwrap_or_else(|| gachi_lang::tr!("room.host_not_answering"));
+        return Err(format!("{ERR_TEMPORARY}{why}"));
+    }
     let detail = if session.peers.is_empty() {
         gachi_lang::tr!("room.waiting")
     } else {
@@ -552,12 +586,13 @@ pub(super) async fn ticker(app: AppHandle) {
     }
 }
 
-/// Opens our UDP socket (as peer `me`) and the audio device.
+/// Opens our UDP socket (as peer `me`) and the audio device (with our mute and gain on it
+/// from the start: `ui`).
 pub(super) fn open_media(
     step: &impl Fn(&str, &str, String),
     gathered: Gathered,
     me: PeerId,
-    settings: &Settings,
+    (settings, ui): (&Settings, &SelfUi),
     candidates_n: usize,
     members: usize,
 ) -> Result<(Net, Engine), String> {
@@ -578,7 +613,7 @@ pub(super) fn open_media(
         "done",
         gachi_lang::tr!("room.candidates_n_addresses", candidates_n, members),
     );
-    let engine = start_engine(&net, settings)?;
+    let engine = start_engine(&net, settings, ui)?;
     Ok((net, engine))
 }
 

@@ -358,7 +358,9 @@
       if (err.kind === 'not_found' && recent?.code === code) { recent = null; renderRecent(); }
       if (err.kind === 'password_required' || err.kind === 'wrong_password') { askPassword(code, err.kind === 'wrong_password'); return 'stop'; }
       if (err.message !== 'cancelled') { setHint(err.message, true); shake(); }
-      return err.kind || err.message === 'cancelled' ? 'stop' : 'retry';
+      // (only what may work in a moment is tried again: the server or the host out of
+      // reach for now; not a room that is gone, full or closed to us)
+      return err.kind === 'temporary' ? 'retry' : 'stop';
     }
   }
 
@@ -441,7 +443,7 @@
    *  the room goes on without us (our connection dropped, or we left with others still in
    *  it), not when we were the last one out or were put out */
   function leaveRoom({ keepRecent = false } = {}) {
-    backend.leaveRoom();
+    const left = Promise.resolve(backend.leaveRoom());
     // (a room with its code turned off cannot be joined)
     recent = keepRecent && room && room.open !== false ? { code: room.code, name: room.name, pw: room.pw || '', at: Date.now() } : null;
     renderRecent();
@@ -452,7 +454,12 @@
     // (the room's own window: its buttons speak of a room that is no more)
     closeModal($('#modal-invite'));
     setMetro(false, { send: false });
-    if (rec.on) { setRecUi(false); toast(tr('app.recording_saved_left')); }
+    // (said once the files are written out, or what went wrong)
+    if (rec.on) {
+      setRecUi(false);
+      toast(tr('app.recording_saving_left'));
+      left.then(recSaved, (e) => toast(e.message));
+    }
     closeMenus();
     $('#screen-room').classList.remove('chat-open');
     unread = 0; updateBadge();
@@ -1455,7 +1462,9 @@
     try {
       const r = await backend.setRecording(want);
       setRecUi(want);
-      if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + (picked === peers.size + 1 ? tr('rec.separate_track_each') : tr('rec.only_n_picked', { n: picked })));
+      // (the mix file is everyone as heard here, picked or not: said so when not all are)
+      const some = $('#rec-mix').checked ? 'rec.only_n_picked_mix' : 'rec.only_n_picked';
+      if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + (picked === peers.size + 1 ? tr('rec.separate_track_each') : tr(some, { n: picked })));
       else recSaved(r);
     } catch (e) {
       toast(e.message);

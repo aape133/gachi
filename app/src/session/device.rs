@@ -56,9 +56,11 @@ pub fn device_note(settings: &Settings, info: &gachi_engine::StreamInfo) -> Opti
 }
 
 /// Opens the ASIO device. We send uncompressed PCM (24 or 16 bit): no codec, no codec delay.
-pub(super) fn start_engine(net: &Net, settings: &Settings) -> Result<Engine, String> {
+/// Our mute and gain are on it before its first block (it sends from there).
+pub(super) fn start_engine(net: &Net, settings: &Settings, ui: &SelfUi) -> Result<Engine, String> {
     let sender = net.sender_with(sample_format(settings));
-    Engine::start(settings.engine_config(), Box::new(sender)).map_err(|e| {
+    let preset = |p: &gachi_engine::SelfParams| super::views::set_self_params(p, ui);
+    Engine::start_with(settings.engine_config(), Box::new(sender), preset).map_err(|e| {
         tracing::warn!(device = %settings.device, daw = settings.daw_mode(), "audio device: {e}");
         open_error(settings, &e)
     })
@@ -118,12 +120,20 @@ pub async fn reopen(
         (s.id, s.reopen_begin(&settings))
     };
     let opening = settings.clone();
+    // (the newest of the mute button and the faders, on the new engine from its first block:
+    // the room hears it at once. What changes while it opens goes in at the end)
+    let first_ui = state
+        .self_ui
+        .lock()
+        .map(|u| u.clone())
+        .unwrap_or(self_ui.clone());
     let (rec, opened) = tauri::async_runtime::spawn_blocking(move || {
         let Reopen { old, rec, sender } = taken;
         let rec = rec.map(|files| files.and_then(|f| f.finish()));
         // close first: ASIO drivers can only be opened once
         drop(old);
-        let opened = Engine::start(opening.engine_config(), Box::new(sender)).map_err(|e| {
+        let preset = |p: &gachi_engine::SelfParams| super::views::set_self_params(p, &first_ui);
+        let opened = Engine::start_with(opening.engine_config(), Box::new(sender), preset).map_err(|e| {
             tracing::warn!(device = %opening.device, daw = opening.daw_mode(), "audio device: {e}");
             open_error(&opening, &e)
         });

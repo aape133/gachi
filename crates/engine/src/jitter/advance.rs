@@ -121,8 +121,10 @@ impl JitterBuffer {
         n
     }
 
-    /// Drops the `drop` oldest packets that wait.
+    /// Drops the `drop` oldest packets that wait (no more than wait: the refill's measure
+    /// counts in the sound not here yet, which a burst can make large).
     pub(super) fn drop_oldest(&mut self, next: &mut u32, buffered: &mut u32, drop: u32) {
+        let drop = drop.min(*buffered);
         for _ in 0..drop {
             self.slots[Self::idx(*next)] = None;
             *next = next.wrapping_add(1);

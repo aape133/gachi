@@ -83,12 +83,30 @@ async fn latest() -> Result<Option<Release>, String> {
     }
 }
 
-/// Downloads the latest release's installer, checks its signature and starts it as an
-/// update. `progress` hears of the installer's bytes so far (and the whole, when known).
-/// Returns the version being installed, once its installer runs: the app is to close then.
-pub async fn install(
+/// An update's installer, downloaded and its signature checked: ready to run.
+pub struct Ready {
+    pub version: String,
+    path: PathBuf,
+}
+
+impl Ready {
+    /// Starts the installer as an update. The app is to close then: the installer replaces
+    /// it and starts the new version.
+    pub fn run(&self) -> Result<(), String> {
+        std::process::Command::new(&self.path)
+            .args(["/P", "/R", "/UPDATE"])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| tr!("update.couldnt_start_s", s = e))
+    }
+}
+
+/// Downloads the latest release's installer and checks its signature. `progress` hears of
+/// the installer's bytes so far (and the whole, when known). Not run yet (see
+/// [`Ready::run`]): whoever asked looks first whether a room was entered meanwhile.
+pub async fn fetch(
     progress: &mut (dyn FnMut(usize, Option<usize>) + Send),
-) -> Result<String, String> {
+) -> Result<Ready, String> {
     let rel = latest().await?.ok_or_else(|| tr!("update.none_newer"))?;
     let (exe_url, sig_url) = rel.files.ok_or_else(|| tr!("update.no_installer"))?;
     let file = installer_name(&rel.version);
@@ -104,11 +122,10 @@ pub async fn install(
     std::fs::create_dir_all(&dir)
         .and_then(|_| std::fs::write(&path, &exe))
         .map_err(|e| tr!("update.couldnt_start_s", s = e))?;
-    std::process::Command::new(&path)
-        .args(["/P", "/R", "/UPDATE"])
-        .spawn()
-        .map_err(|e| tr!("update.couldnt_start_s", s = e))?;
-    Ok(rel.version)
+    Ok(Ready {
+        version: rel.version,
+        path,
+    })
 }
 
 /// Where a downloaded installer is put.

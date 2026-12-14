@@ -175,6 +175,17 @@ mod imp {
                 "initialize",
             );
             check(processor.getLatencySamples() == 0, "reports no latency");
+            // live sound: a host that may process ahead of time (Cubase's ASIO-Guard) is told
+            // not to
+            let mut support: PrefetchableSupport = 1;
+            check(
+                component
+                    .cast::<IPrefetchableSupport>()
+                    .is_some_and(|p| p.getPrefetchableSupport(&mut support) == kResultOk)
+                    && support
+                        == ePrefetchableSupport_::kIsNeverPrefetchable as PrefetchableSupport,
+                "never processed ahead of time",
+            );
             check(
                 processor.getTailSamples() == u32::MAX,
                 "infinite tail (keeps running in silence)",

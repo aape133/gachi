@@ -339,6 +339,47 @@ fn follows_a_sender_that_restarted_its_stream() {
 }
 
 #[test]
+fn a_very_late_packet_is_not_a_new_stream() {
+    let mut jb = raw(JitterBuffer::new(2));
+    for seq in 5000..5010 {
+        jb.push(frame(seq, 1.0));
+    }
+    assert_eq!(read(&mut jb, 8), vec![1.0; 8]);
+    // 300 packets late (100 ms at 16 frames): goes, and what waits is kept
+    jb.push(frame(4702, 2.0));
+    assert_eq!(jb.stats().late, 1);
+    assert_eq!(read(&mut jb, 8), vec![1.0; 8], "goes on with the stream");
+}
+
+#[test]
+fn follows_an_old_sender_that_restarted_soon() {
+    let mut jb = raw(JitterBuffer::new(2));
+    for first in (0..400).step_by(4) {
+        for seq in first..first + 4 {
+            jb.push(frame(seq, 1.0));
+        }
+        assert_eq!(read(&mut jb, 16), vec![1.0; 16]);
+    }
+    // up to 0.11 a new stream starts at 0, here 400 behind (a stream of about a second)
+    for seq in 0..4 {
+        jb.push(frame(seq, 2.0));
+    }
+    assert_eq!(read(&mut jb, 8), vec![2.0; 8], "plays the new stream");
+    assert_eq!(jb.stats().late, 0);
+}
+
+#[test]
+fn drops_no_more_than_waits() {
+    let mut jb = raw(JitterBuffer::new(2));
+    jb.push(frame(0, 1.0));
+    jb.push(frame(1, 1.0));
+    let (mut next, mut buffered) = (0u32, 2u32);
+    jb.drop_oldest(&mut next, &mut buffered, 33);
+    assert_eq!((next, buffered), (2, 0));
+    assert_eq!(jb.stats().skipped, 2);
+}
+
+#[test]
 fn reorders() {
     let mut jb = JitterBuffer::new(3);
     jb.push(frame(0, 1.0));

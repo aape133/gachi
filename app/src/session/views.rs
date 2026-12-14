@@ -4,15 +4,9 @@ use super::*;
 
 impl Session {
     pub fn apply_self(&self, ui: &SelfUi) {
-        let Some(e) = &self.engine else { return };
-        let p = &e.self_params;
-        p.input_gain.store(ui.input_gain());
-        p.muted.store(ui.muted, Ordering::Relaxed);
-        p.monitor.store(ui.monitor, Ordering::Relaxed);
-        p.monitor_gain.store(db_to_gain(ui.monitor_db));
-        p.own_on.store(ui.own, Ordering::Relaxed);
-        p.rec.store(ui.rec, Ordering::Relaxed);
-        p.master.store(db_to_gain(ui.master_db));
+        if let Some(e) = &self.engine {
+            set_self_params(&e.self_params, ui);
+        }
     }
 
     pub fn apply_peer(p: &PeerEntry) {
@@ -246,4 +240,16 @@ impl Session {
         };
         json!({ "self": me, "master": master, "peers": peers, "inputs": inputs })
     }
+}
+
+/// Our own sound's controls from what the UI has (also on an engine still opening: see
+/// `start_engine`).
+pub(super) fn set_self_params(p: &gachi_engine::SelfParams, ui: &SelfUi) {
+    p.input_gain.store(ui.input_gain());
+    p.muted.store(ui.muted, Ordering::Relaxed);
+    p.monitor.store(ui.monitor, Ordering::Relaxed);
+    p.monitor_gain.store(db_to_gain(ui.monitor_db));
+    p.own_on.store(ui.own, Ordering::Relaxed);
+    p.rec.store(ui.rec, Ordering::Relaxed);
+    p.master.store(db_to_gain(ui.master_db));
 }

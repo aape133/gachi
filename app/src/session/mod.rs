@@ -62,6 +62,16 @@ pub const ERR_PASSWORD_REQUIRED: &str = "password_required";
 
 pub const ERR_WRONG_PASSWORD: &str = "wrong_password";
 
+/// Marks a `start` error as one of the moment, not for good: the connection server or the
+/// host out of reach, or asking to be tried again later. The page tries again after a while
+/// when it is getting back into a room it dropped out of (`commands::join_room` takes the
+/// mark off and gives the kind `temporary`).
+pub const ERR_TEMPORARY: &str = "temporary\u{0}";
+
+/// Marks a `start` error as "no such room" (closed, or its code turned off): kind
+/// `not_found`.
+pub const ERR_NOT_FOUND: &str = "not_found\u{0}";
+
 pub struct PeerEntry {
     pub info: PeerInfo,
     /// which safety code it shows, once it has said (see `PeerMsg::Status`)

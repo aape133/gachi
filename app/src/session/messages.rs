@@ -340,16 +340,25 @@ impl Session {
 
     /// No direct path to this person: says why, from what both sides know.
     fn on_punch_failed(&mut self, app: &AppHandle, id: PeerId) {
-        if let Some(p) = self.peers.get(&id) {
-            // why, from what both sides know of their networks, and what helps
-            let me = crate::diagnose::Side::new(
-                Some(crate::diagnose::nat_kind(self.net.mapping, self.net.public)),
-                &self.my_candidates,
-            );
-            let them = crate::diagnose::Side::new(p.info.nat, &p.info.candidates);
-            let text = crate::diagnose::no_direct_path(&me, &them, &p.info.profile.name);
-            tracing::info!(id, mine = ?me.nat, theirs = ?them.nat, "no direct path");
+        if let Some(text) = self.why_no_path(id) {
             notice(app, text);
         }
+    }
+
+    /// Why there is no direct path to this person, from what both sides know of their
+    /// networks, and what helps.
+    pub(super) fn why_no_path(&self, id: PeerId) -> Option<String> {
+        let p = self.peers.get(&id)?;
+        let me = crate::diagnose::Side::new(
+            Some(crate::diagnose::nat_kind(self.net.mapping, self.net.public)),
+            &self.my_candidates,
+        );
+        let them = crate::diagnose::Side::new(p.info.nat, &p.info.candidates);
+        tracing::info!(id, mine = ?me.nat, theirs = ?them.nat, "no direct path");
+        Some(crate::diagnose::no_direct_path(
+            &me,
+            &them,
+            &p.info.profile.name,
+        ))
     }
 }

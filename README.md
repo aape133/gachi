@@ -77,14 +77,14 @@
 
 ## 소스에서 빌드하기
 
-앱, VST3 플러그인, 연결 서버의 소스가 모두 이 저장소에 있어요. 릴리스마다 같은 이름의 태그(`v0.12.1` 등)가 그 릴리스를 만든 소스예요.
+앱, VST3 플러그인, 연결 서버의 소스가 모두 이 저장소에 있어요. 릴리스마다 같은 이름의 태그(`v0.12.2` 등)가 그 릴리스를 만든 소스예요.
 
 **준비물** (Windows 10 / 11, 64비트)
 
 - [Rust](https://rustup.rs) (stable, MSVC 도구 모음)
 - Visual Studio 또는 Build Tools의 **C++ 데스크톱 개발**(CMake 포함)과 **C++ Clang 도구**. libclang과 CMake 경로는 [.cargo/config.toml](.cargo/config.toml)에 있어요. 다른 곳에 있으면 `LIBCLANG_PATH`, `CMAKE`로 알려 주세요. CMake는 FLAC 녹음에 쓰는 libFLAC을 빌드할 때 필요해요.
 - [Node.js](https://nodejs.org) (설치 파일과 연결 서버에 필요해요)
-- [Python](https://www.python.org) 3.9 이상 (SDK 받기와 플러그인 빌드에 필요해요)
+- [Python](https://www.python.org) 3.10 이상 (SDK 받기와 플러그인 빌드에 필요해요)
 - Steinberg의 ASIO SDK와 VST 3 SDK는 저장소에 없어요. 정해진 버전을 받는 스크립트가 있어요(`scripts/fetch_asio_sdk.py`, `scripts/fetch_vst3_sdk.py`). 설치 파일을 빌드하면 둘 다 알아서 받아요.
 
 ```bash

@@ -213,7 +213,8 @@
       try { return await this.call('join_room', { code, password: password || null }); } finally { un(); }
     }
     cancelJoin() { this.call('cancel_join'); }
-    leaveRoom() { this._localMs = null; this.call('leave_room'); }
+    /** → what came of a recording under way (as `setRecording(false)`), or null */
+    leaveRoom() { this._localMs = null; return this.call('leave_room'); }
     localMs() { return this._localMs ?? super.localMs(); }
     // host: code on/off, size, new code → the app answers with a 'room' event
     setRoom({ open, maxPeers, newCode } = {}) {
@@ -394,9 +395,11 @@
     leaveRoom() {
       this._timers.forEach(clearTimeout);
       this._timers = [];
+      const rec = this.recording ? { recording: false, files: this.peers.size + 1, seconds: (Date.now() - this._recStart) / 1000, dir: WORDS.recDir } : null;
       this.peers.clear();
       this.room = null;
       this.recording = false;
+      return Promise.resolve(rec);
     }
 
     _openRoom(r) {
@@ -437,7 +440,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.1'; }
+    async appVersion() { return '0.12.2'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

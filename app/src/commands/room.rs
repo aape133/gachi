@@ -30,7 +30,9 @@ pub async fn create_room(app: AppHandle, opts: CreateOpts) -> Result<RoomView, S
 }
 
 /// Errors come back as `{ kind, message }`; kind `password_required` / `wrong_password`
-/// makes the UI ask for the room password and call again with it.
+/// makes the UI ask for the room password and call again with it; `temporary` (the server
+/// or the host out of reach for now) is tried again when getting back into a room, and
+/// `not_found` tells that the room is gone.
 #[tauri::command]
 pub async fn join_room(
     app: AppHandle,
@@ -48,10 +50,20 @@ pub async fn join_room(
     let password = password.filter(|p| !p.is_empty());
     session::start(app, Intent::Join { code, password }, gen)
         .await
-        .map_err(|e| match e.as_str() {
-            session::ERR_PASSWORD_REQUIRED => fail(&e, &gachi_lang::tr!("app.room_has_password")),
-            session::ERR_WRONG_PASSWORD => fail(&e, &gachi_lang::tr!("app.wrong_password")),
-            _ => fail("other", &e),
+        .map_err(|e| {
+            if let Some(m) = e.strip_prefix(session::ERR_TEMPORARY) {
+                return fail("temporary", m);
+            }
+            if let Some(m) = e.strip_prefix(session::ERR_NOT_FOUND) {
+                return fail("not_found", m);
+            }
+            match e.as_str() {
+                session::ERR_PASSWORD_REQUIRED => {
+                    fail(&e, &gachi_lang::tr!("app.room_has_password"))
+                }
+                session::ERR_WRONG_PASSWORD => fail(&e, &gachi_lang::tr!("app.wrong_password")),
+                _ => fail("other", &e),
+            }
         })
 }
 
@@ -60,8 +72,11 @@ pub fn cancel_join(state: State<'_, AppState>) {
     state.join_gen.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Leaves the room. A recording under way is finished first, as the record button does:
+/// what came of it (`recording_json`, or null without one) is the answer, once its files
+/// are written out.
 #[tauri::command]
-pub async fn leave_room(app: AppHandle) -> Result<(), String> {
+pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
     let state = app.state::<AppState>();
     // Nothing opens the audio device until the room's engine has let go of it. The page asks
     // for the settings' preview the moment a room is left with the settings open (a room that
@@ -73,11 +88,22 @@ pub async fn leave_room(app: AppHandle) -> Result<(), String> {
     // new engine to a room that is gone, and hold the driver meanwhile)
     let _gate = state.device_gate.lock().await;
     let _no_preview = state.preview.lock().await;
-    let old = state.session.lock().await.take();
-    // stops audio, closes the socket and the signaling connection. Off the async runtime:
-    // letting go of the device waits on its driver (seconds, if the driver hangs)
-    let _ = tauri::async_runtime::spawn_blocking(move || drop(old)).await;
-    Ok(())
+    let (old, rec) = {
+        let mut guard = state.session.lock().await;
+        let rec = guard.as_mut().and_then(|s| s.stop_recording_begin());
+        (guard.take(), rec)
+    };
+    // the files written out, then the room let go: stops audio, closes the socket and the
+    // signaling connection. Off the async runtime: writing out a long recording takes
+    // seconds, and letting go of the device waits on its driver (seconds, if it hangs)
+    let rec = tauri::async_runtime::spawn_blocking(move || {
+        let rec = rec.map(|files| files.and_then(|f| f.finish()));
+        drop(old);
+        rec
+    })
+    .await
+    .unwrap_or_else(|e| Some(Err(e.to_string())));
+    Ok(rec.map_or(Value::Null, super::recording::recording_json))
 }
 
 /// Host: puts a member out of the room (and keeps them out).

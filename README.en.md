@@ -77,14 +77,14 @@ The installer is not code-signed.
 
 ## Building from source
 
-The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.1` and so on) is the source that release was built from.
+The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.2` and so on) is the source that release was built from.
 
 **What you need** (Windows 10 / 11, 64-bit)
 
 - [Rust](https://rustup.rs) (stable, MSVC toolchain)
 - Visual Studio or its Build Tools with **Desktop development with C++** (including CMake) and **C++ Clang tools**. The paths to libclang and CMake are in [.cargo/config.toml](.cargo/config.toml); if yours are elsewhere, set `LIBCLANG_PATH` and `CMAKE`. CMake builds libFLAC, used for FLAC recordings.
 - [Node.js](https://nodejs.org) (for the installer and the connection server)
-- [Python](https://www.python.org) 3.9 or later (to fetch the SDKs and build the plugin)
+- [Python](https://www.python.org) 3.10 or later (to fetch the SDKs and build the plugin)
 - Steinberg's ASIO SDK and VST 3 SDK are not in the repository. Scripts fetch the pinned versions (`scripts/fetch_asio_sdk.py`, `scripts/fetch_vst3_sdk.py`); building the installer fetches both by itself.
 
 ```bash
