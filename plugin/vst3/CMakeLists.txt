@@ -33,8 +33,10 @@ set(SMTG_ENABLE_VSTGUI_SUPPORT OFF)
 set(SMTG_CREATE_PLUGIN_LINK OFF)
 set(SMTG_RUN_VST_VALIDATOR ON)
 set(SMTG_CREATE_MODULE_INFO ON)
-# (the Rust core is built against the shared C runtime: so is all of this)
-set(SMTG_USE_STATIC_CRT OFF)
+# The C runtime linked into the plugin (/MT; plugin/build.py builds the Rust core to match).
+# The plugin then loads on a PC without the Visual C++ Redistributable, and has none of the
+# runtime DLL imports that 0.12.0's had when Bitdefender's heuristics flagged it.
+set(SMTG_USE_STATIC_CRT ON)
 
 add_subdirectory(${vst3sdk_SOURCE_DIR} ${PROJECT_BINARY_DIR}/vst3sdk)
 smtg_enable_vst3_sdk()

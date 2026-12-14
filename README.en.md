@@ -77,7 +77,7 @@ The installer is not code-signed.
 
 ## Building from source
 
-The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.0` and so on) is the source that release was built from.
+The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.1` and so on) is the source that release was built from.
 
 **What you need** (Windows 10 / 11, 64-bit)
 

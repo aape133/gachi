@@ -10,7 +10,8 @@ of its own; the app's installer does not carry it):
     python plugin/build.py
 
 1. fetches Steinberg's VST 3 SDK at the pinned version (scripts/fetch_vst3_sdk.py),
-2. builds the plugin's core with cargo (crates/plugin-core, a static library),
+2. builds the plugin's core with cargo (crates/plugin-core, a static library; on Windows
+   with the C runtime inside it, as the rest of the plugin has it),
 3. builds the plugin with CMake (plugin/vst3): the SDK makes the bundle and runs its
    validator on it,
 4. puts the licences in the bundle and zips it.
@@ -33,9 +34,9 @@ BUILD = ROOT / "target" / "vst3-build"
 OUT = ROOT / "target" / "release" / "vst3"
 
 
-def run(*cmd, cwd=ROOT):
+def run(*cmd, cwd=ROOT, env=None):
     print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, check=True)
 
 
 def find_cmake() -> str:
@@ -65,11 +66,19 @@ def main():
     # 1. the SDK
     run(sys.executable, ROOT / "scripts" / "fetch_vst3_sdk.py")
 
-    # 2. the core
-    run("cargo", "build", "-p", "gachi-plugin-core", "--release")
-    core = ROOT / "target" / "release" / (
-        "gachi_plugin_core.lib" if system == "Windows" else "libgachi_plugin_core.a"
-    )
+    # 2. the core. On Windows with the C runtime linked in (crt-static), like the SDK's side
+    #    (plugin/vst3/CMakeLists.txt). Built for the target by name: the flag then reaches the
+    #    core and what it is built from, not the build scripts, and the core gets a folder of
+    #    its own, apart from the app's build (which keeps the shared runtime).
+    if system == "Windows":
+        triple = "x86_64-pc-windows-msvc"
+        env = dict(os.environ)
+        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
+        run("cargo", "build", "-p", "gachi-plugin-core", "--release", "--target", triple, env=env)
+        core = ROOT / "target" / triple / "release" / "gachi_plugin_core.lib"
+    else:
+        run("cargo", "build", "-p", "gachi-plugin-core", "--release")
+        core = ROOT / "target" / "release" / "libgachi_plugin_core.a"
 
     # 3. the plugin
     cmake = find_cmake()
