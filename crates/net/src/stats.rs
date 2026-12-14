@@ -209,6 +209,12 @@ const SPREAD_WINDOW_MS: f64 = 2000.0;
 /// The loss told to the sender is the worst window over 2–4 s (two spans): reports go
 /// every 2 s, and so every window is in one.
 const LOSS_SPAN_MS: f64 = 2000.0;
+
+/// The longest one lost packet stays in `raw_loss_recent_pct`, and so in the reports to its
+/// sender: two spans, each ended by the first window to end after its 2 s (a window of 500
+/// packets is 0.73 s at most: 64 frames, the most the app sends in one, at 44.1 kHz). Two
+/// reports further apart than this are of two losses.
+pub const LOSS_TOLD_FOR: std::time::Duration = std::time::Duration::from_millis(5_500);
 /// The earliest transit drifts up this much per second (sound-card clocks differ by
 /// ≤ 0.2 ms/s; route changes are rarer), so an old minimum does not stick forever.
 const MIN_TRANSIT_LEAK_PER_MS: f64 = 0.001;

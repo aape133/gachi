@@ -106,6 +106,8 @@ pub(super) struct OutputProcessor {
     pub(super) metro: Metronome,
     pub(super) metro_params: Arc<MetronomeParams>,
     pub(super) rec: Option<Box<RecTap>>,
+    /// DAW mode: where on the clock the recording's timeline stands (see [`RecClock`])
+    pub(super) rec_clock: RecClock,
     pub(super) limiter: crate::limiter::Limiter,
     /// the local-only sounds' own (metronome, test tone): see `Limiter::frame_over`
     pub(super) local_room: crate::limiter::Limiter,
@@ -125,24 +127,80 @@ pub(super) struct OutputProcessor {
     pub(super) fb: (crate::feedback::Decimator, rtrb::Producer<f32>),
 }
 
+/// DAW mode: the moment on the clock a recording's timeline stands at, so that a stop of
+/// the DAW (no block for a while: see `run_bridge`) gives the recording the part of the
+/// stop it ran for, once. It was the whole time from the block before the stop to the one
+/// after: a recording started in the stop took the time before it too (400 ms of it, in a
+/// stop of 600), and one ended in it lost the silence up to its end.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RecClock(Option<Instant>);
+
+impl RecClock {
+    /// A block was processed at `now`: the timeline (the recording's, or the next one's) is
+    /// there.
+    pub(super) fn block(&mut self, now: Instant) {
+        self.0 = Some(now);
+    }
+
+    /// A recording starts at `at` while the DAW is stopped: its timeline begins there.
+    pub(super) fn started_while_stopped(&mut self, at: Instant) {
+        self.0 = Some(self.0.map_or(at, |c| c.max(at)));
+    }
+
+    /// The DAW goes on at `now` with a block of `frames`: the silence the recording takes
+    /// before it.
+    pub(super) fn resumed(&self, now: Instant, frames: u64, rate: u32) -> u64 {
+        frames_between(self.0.unwrap_or(now), now, rate).saturating_sub(frames)
+    }
+
+    /// A recording ends at `at` while the DAW is stopped: the silence it takes at its end.
+    pub(super) fn ended_while_stopped(&self, at: Instant, rate: u32) -> u64 {
+        self.0.map_or(0, |c| frames_between(c, at, rate))
+    }
+}
+
+/// DAW mode, between blocks (see `OutputProcessor::apply_commands_between`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Between {
+    /// when the last block came
+    pub(super) last: Instant,
+    /// how long without one is a stop of the DAW
+    pub(super) stall: Duration,
+    pub(super) rate: u32,
+}
+
+fn frames_between(from: Instant, to: Instant, rate: u32) -> u64 {
+    (to.saturating_duration_since(from).as_secs_f64() * rate as f64).round() as u64
+}
+
 impl OutputProcessor {
-    /// The DAW stopped processing for a while and goes on (see `run_bridge`). What came
-    /// from the others meanwhile waited in their rings: old sound now, which played on as if
-    /// it were new (the start of the stop, a stop's length late). It goes, and their
-    /// buffers start anew with what comes next. A recording keeps time: `missed` frames of
-    /// silence (the writer fills the gap), so that its files match the clock and the time
-    /// shown.
-    pub(super) fn after_stall(&mut self, missed: u64) {
+    /// The DAW stopped processing for a while and goes on at `now`, with a block of
+    /// `frames` (see `run_bridge`). What came from the others meanwhile waited in their
+    /// rings: old sound now, which played on as if it were new (the start of the stop, a
+    /// stop's length late). It goes, and their buffers start anew with what comes next. A
+    /// recording keeps time: silence for the part of the stop it ran for (the writer fills
+    /// the gap), so that its files match the clock and the time shown.
+    pub(super) fn after_stall(&mut self, now: Instant, frames: u64, rate: u32) {
         for p in self.peers.iter_mut().flatten() {
             while p.rx.pop().is_ok() {}
             p.jitter.start_over();
         }
         if let Some(rec) = self.rec.as_mut() {
-            rec.pos += missed;
+            rec.pos += self.rec_clock.resumed(now, frames, rate);
         }
     }
 
     pub(super) fn apply_commands(&mut self) {
+        self.apply_commands_between(None);
+    }
+
+    /// DAW mode, while no block comes (see `run_bridge`): a recording started now begins at
+    /// the moment it was asked for, and one ended when the DAW had stopped (no block for
+    /// longer than a stop takes, by the moment it was asked for) ends there, with the
+    /// silence since its last block (see [`RecClock`]).
+    pub(super) fn apply_commands_between(&mut self, between: Option<Between>) {
+        let in_stop =
+            |at: Instant| between.filter(|b| at.saturating_duration_since(b.last) > b.stall);
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 Cmd::AddPeer(slot) => match self.peers.iter_mut().find(|p| p.is_none()) {
@@ -161,13 +219,23 @@ impl OutputProcessor {
                     }
                 }
                 Cmd::StartRec(tap) => {
+                    if between.is_some() {
+                        self.rec_clock.started_while_stopped(tap.started);
+                    }
                     if let Some(old) = self.rec.replace(tap) {
                         let _ = self.garbage_tx.push(Garbage::Rec(old));
                     }
                 }
-                Cmd::StopRec => {
+                Cmd::StopRec(at) => {
                     if let Some(mut tap) = self.rec.take() {
                         tap.flush_all();
+                        if let Some(b) = in_stop(at) {
+                            let silence = self.rec_clock.ended_while_stopped(at, b.rate);
+                            if silence > 0 {
+                                tap.pos += silence;
+                                tap.end_at(tap.pos);
+                            }
+                        }
                         let _ = self.garbage_tx.push(Garbage::Rec(tap));
                     }
                 }
@@ -379,5 +447,60 @@ mod output_route_tests {
         for pair in [(0, 1), (2, 3), (30, 31), (5, 4)] {
             assert_eq!(decode_output(encode_output(pair)), pair);
         }
+    }
+}
+
+/// The recording's part of a stop of the DAW, on a clock set by hand (48 kHz).
+#[cfg(test)]
+mod rec_clock_tests {
+    use super::RecClock;
+    use std::time::{Duration, Instant};
+
+    const RATE: u32 = 48_000;
+    const BLOCK: u64 = 64;
+
+    fn ms(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    /// Stopped 400 ms, then a recording; the DAW goes on 200 ms after: 200 ms of silence
+    /// up to the end of the first block, none of the 400 before.
+    #[test]
+    fn started_in_a_stop_takes_the_stop_from_its_start() {
+        let t0 = Instant::now();
+        let mut c = RecClock::default();
+        c.block(t0);
+        c.started_while_stopped(ms(t0, 400));
+        assert_eq!(c.resumed(ms(t0, 600), BLOCK, RATE) + BLOCK, 9_600);
+    }
+
+    /// Recording, then the DAW stops; the recording is ended 400 ms on: it ends with them.
+    #[test]
+    fn ended_in_a_stop_takes_the_stop_up_to_its_end() {
+        let t0 = Instant::now();
+        let mut c = RecClock::default();
+        c.block(t0);
+        assert_eq!(c.ended_while_stopped(ms(t0, 400), RATE), 19_200);
+    }
+
+    /// Recording through a stop of 400 ms: all of it, as before.
+    #[test]
+    fn through_a_stop_takes_all_of_it() {
+        let t0 = Instant::now();
+        let mut c = RecClock::default();
+        c.block(t0);
+        assert_eq!(c.resumed(ms(t0, 400), BLOCK, RATE) + BLOCK, 19_200);
+    }
+
+    /// Two recordings in one stop: the second takes none of the first one's time.
+    #[test]
+    fn a_second_recording_in_the_stop_takes_none_of_the_first() {
+        let t0 = Instant::now();
+        let mut c = RecClock::default();
+        c.block(t0);
+        c.started_while_stopped(ms(t0, 100));
+        assert_eq!(c.ended_while_stopped(ms(t0, 250), RATE), 7_200);
+        c.started_while_stopped(ms(t0, 300));
+        assert_eq!(c.resumed(ms(t0, 500), BLOCK, RATE) + BLOCK, 9_600);
     }
 }

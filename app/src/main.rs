@@ -42,6 +42,9 @@ pub struct AppState {
     pub updating: std::sync::atomic::AtomicBool,
     /// room code from a `gachi://join/…` link the UI has not picked up yet
     pub pending_join: Mutex<Option<String>>,
+    /// the room we were last let into (its code) and our `token` in it: told to its host
+    /// when we come back in (see `JoinRequest::back`)
+    pub seat: Mutex<Option<(String, u32)>>,
     /// where the settings are saved (app config dir)
     pub settings_path: OnceLock<PathBuf>,
 }
@@ -260,7 +263,9 @@ fn leave_before_exit(app: &tauri::AppHandle) {
     // (a recording's files are finished with it; one being written out already, from a room
     // left or a recording stopped just before, is waited for)
     drop(session);
-    commands::wait_saved(commands::SAVE_WAIT);
+    // (closed again while it waited, or by the system: a disk that hangs does not keep the
+    // app from ending. Otherwise the window waited for them: see `close_after_saving`)
+    commands::wait_saved(Some(commands::SAVE_WAIT));
     drop(tauri::async_runtime::block_on(async {
         state.preview.lock().await.take()
     }));
@@ -313,9 +318,14 @@ fn main() {
             Ok(())
         })
         // closing: the window goes at once; saying goodbye to the room and closing the audio
-        // device follow (a few hundred ms that need no window)
+        // device follow (a few hundred ms that need no window). With a recording to write
+        // out, it stays until that is done, and says so (see `close_after_saving`)
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if commands::close_after_saving(tauri::Manager::app_handle(window)) {
+                    api.prevent_close();
+                    return;
+                }
                 let _ = window.hide();
             }
         })
@@ -328,7 +338,11 @@ fn main() {
             commands::create_room,
             commands::join_room,
             commands::cancel_join,
+            commands::stop_sending,
             commands::leave_room,
+            commands::wait_saving,
+            commands::close_app,
+            commands::stay_open,
             commands::set_peer,
             commands::kick_peer,
             commands::set_self,

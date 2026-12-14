@@ -262,19 +262,39 @@ fn a_seat_left_behind_is_found_by_the_same_pc_only() {
     assert_eq!(seated(&peers), 0);
     // the same PC again (other ports): it takes the seat it left; another PC does not
     assert_eq!(
-        ghosts_of(&peers, &a(&["192.168.0.20:6000", "198.51.100.40:6001"])),
+        ghosts_of(
+            &peers,
+            &a(&["192.168.0.20:6000", "198.51.100.40:6001"]),
+            None
+        ),
         [2]
     );
-    assert!(ghosts_of(&peers, &a(&["192.168.0.21:6000", "198.51.100.40:6001"])).is_empty());
+    assert!(ghosts_of(
+        &peers,
+        &a(&["192.168.0.21:6000", "198.51.100.40:6001"]),
+        None
+    )
+    .is_empty());
     // got through to us: counted, and nobody's to take
     let p = peers.get_mut(&2).unwrap();
     p.route = Some(here[0]);
     assert_eq!(seated(&peers), 1);
-    assert!(ghosts_of(&peers, &here).is_empty());
+    assert!(ghosts_of(&peers, &here, None).is_empty());
     // gone silent: free in the server's count, its own again
     peers.get_mut(&2).unwrap().lost_since = Some(now);
     assert_eq!(seated(&peers), 0);
-    assert_eq!(ghosts_of(&peers, &here), [2]);
+    assert_eq!(ghosts_of(&peers, &here, None), [2]);
+    // back from another network (its line changed): not known by its addresses, but by
+    // the token it had in the room; another token is someone else
+    let elsewhere = a(&["10.1.0.5:7000", "203.0.113.9:7000"]);
+    let token = 0x5eed_0002;
+    peers.get_mut(&2).unwrap().info.token = token;
+    assert!(ghosts_of(&peers, &elsewhere, None).is_empty());
+    assert_eq!(ghosts_of(&peers, &elsewhere, Some(token)), [2]);
+    assert!(ghosts_of(&peers, &elsewhere, Some(token ^ 1)).is_empty());
+    // one still here is nobody's to take, whatever token comes
+    peers.get_mut(&2).unwrap().lost_since = None;
+    assert!(ghosts_of(&peers, &elsewhere, Some(token)).is_empty());
 }
 
 #[test]
@@ -383,6 +403,7 @@ fn sealed_join(host: &gachi_net::joinseal::JoinKey, pw: Option<&[u8; 32]>) -> Se
         aes: true,
         seats: gachi_proto::signal::ROOM_MAX,
         nat: None,
+        back: None,
     };
     let plain = serde_json::to_vec(&join).unwrap();
     let (eph, sealed, _) = gachi_net::joinseal::seal(&host.public, pw, &plain).unwrap();

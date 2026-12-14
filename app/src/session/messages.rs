@@ -305,7 +305,7 @@ impl Session {
             && self.room_state.open
             && self.gate.is_none()
         {
-            tauri::async_runtime::spawn(gate::take_over(app.clone()));
+            tauri::async_runtime::spawn(gate::take_over(app.clone(), self.id, None));
         }
     }
 

@@ -30,12 +30,21 @@ pub const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 #[tauri::command]
 pub async fn restart_app(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // a recording still being written out (stopped, or its room left, just before): not
+    // under it. Not written by then, nothing happens, and the page says why
+    let saved = tauri::async_runtime::spawn_blocking(|| wait_saved(Some(SAVE_WAIT)))
+        .await
+        .unwrap_or(false);
+    if !saved {
+        return Err(gachi_lang::tr!("rec.still_saving"));
+    }
     let old = state.session.lock().await.take();
     // (letting go of the room finishes a recording's files, and the device waits on its
-    // driver: off the async runtime. One being written out already is waited for too)
+    // driver: off the async runtime. Once the room is let go the app starts again, after
+    // whatever is being written out, however long that takes)
     let _ = tauri::async_runtime::spawn_blocking(move || {
         drop(old);
-        wait_saved(SAVE_WAIT);
+        wait_saved(None);
     })
     .await;
     drop(state.preview.lock().await.take());
@@ -123,8 +132,14 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     if state.session.lock().await.is_some() || state.entering() {
         return Err(gachi_lang::tr!("update.leave_room_first"));
     }
-    // (a recording still being written out, from a room left just before: finished first)
-    let _ = tauri::async_runtime::spawn_blocking(|| wait_saved(SAVE_WAIT)).await;
+    // (a recording still being written out, from a room left just before: finished first.
+    // Not by then, the installer does not run under it)
+    let saved = tauri::async_runtime::spawn_blocking(|| wait_saved(Some(SAVE_WAIT)))
+        .await
+        .unwrap_or(false);
+    if !saved {
+        return Err(gachi_lang::tr!("update.wait_saving"));
+    }
     ready.run()?;
     tracing::info!(version = %ready.version, "update: the installer runs, closing");
     drop(state.preview.lock().await.take());

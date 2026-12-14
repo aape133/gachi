@@ -208,7 +208,8 @@ pub struct Session {
     /// the device is being reopened (see [`reopen`]): no engine meanwhile, and no second
     /// reopen asked for
     reopening: bool,
-    /// which session this is (a reopen that comes back to another one drops its engine)
+    /// which session this is (a reopen that comes back to another one drops its engine;
+    /// the page lets go of a room by it: see `RoomView::session`)
     id: u64,
     /// host: recent join attempts with a wrong password (limits guessing)
     bad_tries: Vec<Instant>,

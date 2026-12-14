@@ -25,6 +25,10 @@ pub static JOIN_KEY: LazyLock<JoinKey> = LazyLock::new(JoinKey::generate);
 pub struct Gate {
     tx: UnboundedSender<ToWorker>,
     task: JoinHandle<()>,
+    /// which connection this is (see `serve`)
+    id: u64,
+    /// tells `serve` whose room it is, once it is put in one (see [`Gate::serve_for`])
+    start: Option<tokio::sync::oneshot::Sender<u64>>,
 }
 
 impl Drop for Gate {
@@ -37,6 +41,29 @@ impl Gate {
     pub fn send(&self, msg: ToWorker) {
         let _ = self.tx.send(msg);
     }
+
+    /// The connection is the room `session`'s from now on (it is put in it): what the
+    /// server sends is taken from here. Until then it waits: a join request, a new key or
+    /// "your code is taken" that came for a connection still being opened was taken for
+    /// whatever room there was then.
+    pub fn serve_for(&mut self, session: u64) {
+        if let Some(start) = self.start.take() {
+            let _ = start.send(session);
+        }
+    }
+}
+
+/// Whether a connection (`gate`) opened for the room `session` is still that room's: the
+/// room is the one there now (`now`) and has it (`its`). One that is not was replaced (a
+/// new code, the code turned off and on), or its room left for another: what it still
+/// brings is not that room's.
+pub(crate) fn serves(session: u64, gate: u64, now: u64, its: Option<u64>) -> bool {
+    session == now && its == Some(gate)
+}
+
+/// See [`serves`].
+fn still_serves(s: &crate::session::Session, session: u64, gate: u64) -> bool {
+    serves(session, gate, s.id(), s.gate.as_ref().map(|g| g.id))
 }
 
 pub struct Opened {
@@ -128,16 +155,34 @@ async fn open_once(
         ms = started.elapsed().as_millis() as u64,
         "room code opened"
     );
-    let task = tauri::async_runtime::spawn(serve(app.clone(), rx));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (start, started) = tokio::sync::oneshot::channel();
+    let task = tauri::async_runtime::spawn(serve(app.clone(), rx, id, started));
     Ok(Opened {
         code,
         host_key,
-        gate: Gate { tx, task },
+        gate: Gate {
+            tx,
+            task,
+            id,
+            start: Some(start),
+        },
     })
 }
 
-/// Answers join requests until the connection ends; then tries to get the code back.
-async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<FromWorker>) {
+/// Answers join requests until the connection ends; then tries to get the code back. Only
+/// while the connection (`gate`) is the room's it was put in (see [`serves`]): from a
+/// connection replaced, or one whose room was left for another, nothing changes the room
+/// there now (its code, its key, who is let in) and it is not taken back.
+async fn serve(
+    app: AppHandle,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<FromWorker>,
+    gate: u64,
+    started: tokio::sync::oneshot::Receiver<u64>,
+) {
+    // (put in no room: the connection was let go before)
+    let Ok(session) = started.await else { return };
     // the room password stretched into a key (slow: done once per code and password)
     let mut pw_cache: Option<((String, String), joinseal::PasswordKeys)> = None;
     while let Some(msg) = rx.recv().await {
@@ -145,7 +190,9 @@ async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<From
         if let FromWorker::JoinRequest { join, .. } = &msg {
             let room = {
                 let guard = state.session.lock().await;
-                let Some(s) = guard.as_ref() else { return };
+                let Some(s) = guard.as_ref().filter(|s| still_serves(s, session, gate)) else {
+                    return;
+                };
                 s.room_state
                     .password
                     .clone()
@@ -165,7 +212,9 @@ async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<From
             }
         }
         let mut guard = state.session.lock().await;
-        let Some(s) = guard.as_mut() else { return };
+        let Some(s) = guard.as_mut().filter(|s| still_serves(s, session, gate)) else {
+            return;
+        };
         match msg {
             FromWorker::JoinRequest { req, join } => {
                 // only the key for this room's current code and password
@@ -206,35 +255,63 @@ async fn serve(app: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<From
         }
     }
     // the connection dropped (network hiccup): take the code back while we still can
-    tracing::warn!("connection server link lost");
-    tauri::async_runtime::spawn(take_over(app.clone()));
+    let ours = {
+        let state = app.state::<AppState>();
+        let guard = state.session.lock().await;
+        guard
+            .as_ref()
+            .is_some_and(|s| still_serves(s, session, gate))
+    };
+    if ours {
+        tracing::warn!("connection server link lost");
+        tauri::async_runtime::spawn(take_over(app.clone(), session, Some(gate)));
+    }
 }
 
-/// We are the host and the code should be open, but we hold no connection: open one with
-/// the room's `host_key`. Retries for ~25 s (the server keeps the code 30 s). If the code is
-/// gone or taken, opens a new one and tells the room.
+/// We are the host of the room `session` and its code should be open, but we hold no
+/// connection (`dropped`: the one that did dropped): open one with the room's `host_key`.
+/// Retries for ~25 s (the server keeps the code 30 s). If the code is gone or taken, opens a
+/// new one and tells the room. Not for another room than `session` (it was left meanwhile),
+/// nor once the room has a connection again (the code turned off and on meanwhile).
 pub fn take_over(
     app: AppHandle,
+    session: u64,
+    dropped: Option<u64>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     // boxed: open → serve → take_over → open would otherwise be an infinitely sized future
-    Box::pin(take_over_inner(app))
+    Box::pin(take_over_inner(app, session, dropped))
 }
 
-async fn take_over_inner(app: AppHandle) {
+/// Whether the room there now is still `session` (what is said about its code is not for
+/// another one).
+async fn same_room(app: &AppHandle, session: u64) -> bool {
+    let state = app.state::<AppState>();
+    let guard = state.session.lock().await;
+    guard.as_ref().is_some_and(|s| s.id() == session)
+}
+
+async fn take_over_inner(app: AppHandle, session: u64, dropped: Option<u64>) {
     let state = app.state::<AppState>();
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut wait = Duration::from_millis(300);
     loop {
         let (server, code, key, max, members, locked, ticket) = {
             let mut guard = state.session.lock().await;
-            let Some(s) = guard.as_mut() else { return };
+            let Some(s) = guard.as_mut().filter(|s| s.id() == session) else {
+                return;
+            };
             // (cut off from the room: it has another host by now, and its code is theirs.
             // Reopening it here would take it away from them)
             if !s.is_host || !s.room_state.open || s.cut_off {
                 return;
             }
-            // a stale gate from before the drop: let it go
-            s.gate = None;
+            match &s.gate {
+                // the connection that dropped: let it go
+                Some(g) if Some(g.id) == dropped => s.gate = None,
+                // the room has one again (the code turned off and on meanwhile)
+                Some(_) => return,
+                None => {}
+            }
             let locked = s.room_state.password.is_some();
             (
                 s.server.clone(),
@@ -261,12 +338,18 @@ async fn take_over_inner(app: AppHandle) {
                             notice(&app, gachi_lang::tr!("code.room_code_changed", new));
                         }
                     }
-                    Err((_, e)) => notice(&app, gachi_lang::tr!("code.couldnt_reopen_room", e)),
+                    Err((_, e)) => {
+                        if same_room(&app, session).await {
+                            notice(&app, gachi_lang::tr!("code.couldnt_reopen_room", e));
+                        }
+                    }
                 }
                 return;
             }
             Err((_, e)) if Instant::now() > deadline => {
-                notice(&app, gachi_lang::tr!("code.couldnt_reopen_room_code", e));
+                if same_room(&app, session).await {
+                    notice(&app, gachi_lang::tr!("code.couldnt_reopen_room_code", e));
+                }
                 return;
             }
             Err(_) => {
@@ -309,7 +392,9 @@ pub async fn install(app: &AppHandle, o: Opened, ticket: crate::session::GateTic
     s.room_state.code = o.code;
     s.room_state.host_key = Some(o.host_key);
     s.room_state.open = true;
-    s.gate = Some(o.gate);
+    let mut gate = o.gate;
+    gate.serve_for(s.id());
+    s.gate = Some(gate);
     // (a code we took over from the last host counts from now, too)
     s.code_since = Some(Instant::now());
     s.broadcast_room_state();
@@ -395,9 +480,10 @@ pub async fn configure(
         }
         Err((ErrorKind::CodeTaken, _)) => {
             // our old code is in use elsewhere now: open with a new one
-            let o = open(&app, &server, None, None, max, members, locked)
-                .await
-                .map_err(|(_, e)| e)?;
+            let o = match open(&app, &server, None, None, max, members, locked).await {
+                Ok(o) => o,
+                Err((_, e)) => return failed(&app, ticket, e).await,
+            };
             let new = o.code.clone();
             if install(&app, o, ticket).await {
                 let new = gachi_proto::code::display(&new);
@@ -405,6 +491,37 @@ pub async fn configure(
             }
             Ok(())
         }
-        Err((_, e)) => Err(e),
+        Err((_, e)) => failed(&app, ticket, e).await,
+    }
+}
+
+/// Opening the code failed: said (`Err`) if the request is still wanted. One no longer
+/// wanted is not: the room may be another by now.
+async fn failed(
+    app: &AppHandle,
+    ticket: crate::session::GateTicket,
+    e: String,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let guard = state.session.lock().await;
+    match guard.as_ref().is_some_and(|s| s.wants_gate(ticket)) {
+        true => Err(e),
+        false => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serves;
+
+    /// A connection is the room's it was put in, as long as that room is there and has it:
+    /// not once it is replaced, nor in another room (whatever connection that one has).
+    #[test]
+    fn a_connection_serves_its_own_room_only() {
+        assert!(serves(3, 7, 3, Some(7)));
+        assert!(!serves(3, 7, 3, Some(8)), "replaced by a new code");
+        assert!(!serves(3, 7, 3, None), "the code turned off");
+        assert!(!serves(3, 7, 4, Some(7)), "another room");
+        assert!(!serves(3, 7, 4, None));
     }
 }

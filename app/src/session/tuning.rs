@@ -16,8 +16,12 @@ pub(super) const COPIES_HOLD: Duration = Duration::from_secs(60);
 pub(super) const COPIES_REPEAT_WITHIN: Duration = Duration::from_secs(120);
 
 /// …and at least this long after the last one: reports come every 2 s and each is of the
-/// last couple of seconds, so two in a row can be the same lost packet told twice.
-pub(super) const COPIES_REPEAT_APART: Duration = Duration::from_secs(5);
+/// last couple of seconds, so two or three in a row can be the same lost packet told
+/// again. It is told for up to `gachi_net::LOSS_TOLD_FOR` (5.5 s): at 5 s, a report that
+/// came late (the room busy for a moment) could take one loss for a loss that repeats,
+/// and keep the copies on for 5 minutes.
+pub(super) const COPIES_REPEAT_APART: Duration = Duration::from_secs(6);
+const _: () = assert!(COPIES_REPEAT_APART.as_millis() > gachi_net::LOSS_TOLD_FOR.as_millis());
 
 /// Copies that came on for a little loss that repeats stay on until this long of clean
 /// reports: such a link's losses come minutes apart, and at a minute the copies went off

@@ -318,7 +318,8 @@ enum Cmd {
     AddPeer(Box<PeerSlot>),
     RemovePeer(PeerId),
     StartRec(Box<RecTap>),
-    StopRec,
+    /// (when it was asked for: see `RecClock`)
+    StopRec(Instant),
 }
 
 /// Things the audio thread hands back so they are freed elsewhere.
@@ -395,6 +396,17 @@ impl Engine {
         sink: Box<dyn PacketSink>,
         self_params: Arc<SelfParams>,
     ) -> Result<Self, EngineError> {
+        Self::start_within(cfg, sink, self_params, crate::host_thread::SLOW)
+    }
+
+    /// [`Engine::start_shared`], giving the driver at most `limit` to open the device
+    /// (tests make it run out on purpose: see `asio_tests`).
+    pub(crate) fn start_within(
+        cfg: EngineConfig,
+        sink: Box<dyn PacketSink>,
+        self_params: Arc<SelfParams>,
+        limit: std::time::Duration,
+    ) -> Result<Self, EngineError> {
         // (room to spare: a whole room joining or leaving at once is 15 commands, and what
         // does not fit the way back would be freed on the audio thread)
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(128);
@@ -431,7 +443,7 @@ impl Engine {
         };
 
         let daw = cfg.host == HostChoice::Daw;
-        let (owner, info) = match open(cfg, sink, cmd_rx, garbage_tx, shared) {
+        let (owner, info) = match open(cfg, sink, cmd_rx, garbage_tx, shared, limit) {
             Ok(opened) => opened,
             Err(e) => {
                 // (no engine to stop it when it goes: it would wake every 100 ms for good,
@@ -600,7 +612,7 @@ impl Engine {
     /// caller may do elsewhere (it waits for the disk: seconds for a long FLAC recording).
     pub fn stop_recording_begin(&mut self) -> Option<Result<RecordingFiles, String>> {
         let rec = self.recorder.take()?;
-        if self.cmd_tx.push(Cmd::StopRec).is_ok() {
+        if self.cmd_tx.push(Cmd::StopRec(Instant::now())).is_ok() {
             // the audio thread flushes and hands the tap back; dropping it ends the writer
             let deadline = Instant::now() + Duration::from_secs(2);
             while !self.rec_tap_back && Instant::now() < deadline {
@@ -948,3 +960,6 @@ mod daw_tests;
 
 #[cfg(test)]
 mod monitor_tests;
+
+#[cfg(all(test, windows, feature = "asio"))]
+mod asio_tests;

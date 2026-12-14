@@ -94,16 +94,16 @@ impl Sink {
         }
     }
 
-    /// `frames` frames of silence.
+    /// `frames` frames of silence: the file's zeros as they are, not each sample through
+    /// the conversion (a track that joins an hour into a recording gets an hour of them,
+    /// and the others' sound waits meanwhile: see `extras::write_loop`). The same file as
+    /// `write` of zeros makes.
     pub fn silence(&mut self, frames: u64, channels: usize) -> Result<(), String> {
-        const ZEROS: [f32; 4096] = [0.0; 4096];
-        let mut left = frames * channels as u64;
-        while left > 0 {
-            let n = left.min(ZEROS.len() as u64) as usize;
-            self.write(&ZEROS[..n])?;
-            left -= n as u64;
+        let samples = frames * channels as u64;
+        match self {
+            Self::Wav(s) => s.silence(samples),
+            Self::Flac(s) => s.silence(samples),
         }
-        Ok(())
     }
 
     /// Finishes the file (headers get their lengths, what is buffered goes out).
@@ -203,6 +203,28 @@ impl WavSink {
         if self.since_header >= self.header_every && self.data.is_multiple_of(frame) {
             self.since_header = 0;
             self.header_now(false).map_err(io)?;
+        }
+        Ok(())
+    }
+
+    /// `samples` samples of silence: zero bytes, whatever the depth (and no dither: there
+    /// is none on silence).
+    fn silence(&mut self, mut samples: u64) -> Result<(), String> {
+        static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
+        let width = self.bits as u64 / 8;
+        let frame = self.channels as u64 * width;
+        while samples > 0 {
+            let n = samples.min(ZEROS.len() as u64 / width);
+            self.out
+                .write_all(&ZEROS[..(n * width) as usize])
+                .map_err(io)?;
+            self.data += n * width;
+            self.since_header += n as usize;
+            samples -= n;
+            if self.since_header >= self.header_every && self.data.is_multiple_of(frame) {
+                self.since_header = 0;
+                self.header_now(false).map_err(io)?;
+            }
         }
         Ok(())
     }
@@ -571,6 +593,26 @@ impl FlacSink {
             };
             self.ints.push(to_int(s, self.bits, d));
         }
+        self.encode()
+    }
+
+    /// `samples` samples of silence: zeros straight to libFLAC (no dither: there is none on
+    /// silence).
+    fn silence(&mut self, mut samples: u64) -> Result<(), String> {
+        const CHUNK: u64 = 1 << 16;
+        while samples > 0 {
+            let n = samples.min(CHUNK) as usize;
+            self.ints.clear();
+            self.ints.append(&mut self.carry);
+            self.ints.resize(self.ints.len() + n, 0);
+            self.encode()?;
+            samples -= n as u64;
+        }
+        Ok(())
+    }
+
+    /// Hands the whole frames of `ints` to libFLAC; the rest waits in `carry`.
+    fn encode(&mut self) -> Result<(), String> {
         let whole = self.ints.len() / self.channels * self.channels;
         self.carry.extend(self.ints.drain(whole..));
         let frames = (whole / self.channels) as u32;

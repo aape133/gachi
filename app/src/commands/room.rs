@@ -2,8 +2,14 @@
 
 use super::*;
 
+/// `req`: the page's number for the request, in its `connect-step` events (see
+/// `session::start`).
 #[tauri::command]
-pub async fn create_room(app: AppHandle, opts: CreateOpts) -> Result<RoomView, String> {
+pub async fn create_room(
+    app: AppHandle,
+    opts: CreateOpts,
+    req: Option<u64>,
+) -> Result<RoomView, String> {
     let gen = app
         .state::<AppState>()
         .join_gen
@@ -25,6 +31,7 @@ pub async fn create_room(app: AppHandle, opts: CreateOpts) -> Result<RoomView, S
             password,
         },
         gen,
+        req,
     )
     .await
 }
@@ -38,6 +45,7 @@ pub async fn join_room(
     app: AppHandle,
     code: String,
     password: Option<String>,
+    req: Option<u64>,
 ) -> Result<RoomView, Value> {
     let fail = |kind: &str, message: &str| json!({ "kind": kind, "message": message });
     let code = code::normalize(&code)
@@ -48,7 +56,7 @@ pub async fn join_room(
         .fetch_add(1, Ordering::SeqCst)
         + 1;
     let password = password.filter(|p| !p.is_empty());
-    session::start(app, Intent::Join { code, password }, gen)
+    session::start(app, Intent::Join { code, password }, gen, req)
         .await
         .map_err(|e| {
             if let Some(m) = e.strip_prefix(session::ERR_TEMPORARY) {
@@ -72,17 +80,47 @@ pub fn cancel_join(state: State<'_, AppState>) {
     state.join_gen.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Leaving, before anything else: not one more packet of our sound goes to the room. The
+/// page goes home once this has answered, `true` when nothing more of ours goes out (see
+/// `Net::stop_audio`); `leave_room` follows, which may take seconds. `session`: only that
+/// room (see `RoomView::session`), not one entered since.
+#[tauri::command]
+pub async fn stop_sending(app: AppHandle, session: Option<u64>) -> bool {
+    let state = app.state::<AppState>();
+    let room = state.session.lock().await;
+    room.as_ref()
+        .filter(|s| is_it(s, session))
+        .is_none_or(quiet)
+}
+
+/// `s` is the room asked for (`session`: see `RoomView::session`; none: whichever there is).
+fn is_it(s: &Session, session: Option<u64>) -> bool {
+    session.is_none_or(|id| id == s.id())
+}
+
+/// Stops our sound to the room for good: at the network, for every engine of the room's (one
+/// a device reopen is starting too), copies on lossy links included. It used to be the
+/// mute alone, which fades out: some 28 packets of what we played after pressing leave
+/// still went out. (The mute stays, for what the engine still makes meanwhile.)
+fn quiet(s: &Session) -> bool {
+    s.own.muted.store(true, Ordering::Relaxed);
+    s.net.stop_audio()
+}
+
 /// Leaves the room. A recording under way is finished first, as the record button does:
 /// what came of it (`recording_json`, or null without one) is the answer, once its files
-/// are written out.
+/// are written out. `session`: only that room (see `RoomView::session`): the page lets go
+/// of one whose answer came after it asked for another, or cancelled, and must not take
+/// the newer one with it.
 #[tauri::command]
-pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
+pub async fn leave_room(app: AppHandle, session: Option<u64>) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    // not one more block of ours goes to the room from here: the page is home already, and
-    // the device gate, the driver and the files may each take seconds (what is sent fades
-    // to silence; see `Session::own`, which an engine still opening has too)
+    // not one more packet of ours goes to the room from here (as `stop_sending`, which the
+    // page asks first): the device gate, the driver and the files may each take seconds
     if let Some(s) = state.session.lock().await.as_ref() {
-        s.own.muted.store(true, Ordering::Relaxed);
+        if is_it(s, session) {
+            quiet(s);
+        }
     }
     // Nothing opens the audio device until the room's engine has let go of it. The page asks
     // for the settings' preview the moment a room is left with the settings open (a room that
@@ -94,12 +132,20 @@ pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
     // new engine to a room that is gone, and hold the driver meanwhile)
     let _gate = state.device_gate.lock().await;
     let _no_preview = state.preview.lock().await;
-    let old = state.session.lock().await.take();
+    // (a recording of the room's is being written out from here, before its lock is let go)
+    let saving = super::Saving::begin();
+    let old = {
+        let mut room = state.session.lock().await;
+        if room.as_ref().is_some_and(|s| is_it(s, session)) {
+            room.take()
+        } else {
+            None
+        }
+    };
     // the recording's last part in (as its stop button does), the room let go (stops audio,
     // tells the others, closes the socket and the signaling connection), then the files
     // written out. Off the async runtime: letting go of the device waits on its driver
     // (seconds, if it hangs), and writing out a long recording takes seconds
-    let saving = super::Saving::begin();
     let rec = tauri::async_runtime::spawn_blocking(move || {
         let _saving = saving;
         let mut old = old;
@@ -109,6 +155,9 @@ pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
     })
     .await
     .unwrap_or_else(|e| Some(Err(e.to_string())));
+    if let Some(r) = &rec {
+        super::saved_as(r);
+    }
     Ok(rec.map_or(Value::Null, super::recording::recording_json))
 }
 

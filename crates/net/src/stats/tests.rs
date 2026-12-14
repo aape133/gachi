@@ -372,6 +372,61 @@ fn a_report_tells_the_worst_window_since_the_last() {
     assert_eq!(st.raw_loss_recent_pct, 0.0);
 }
 
+/// One lost packet is in the figure told to its sender for at least 2 s (reports go every
+/// 2 s: none misses it) and for less than `LOSS_TOLD_FOR` (two reports further apart are
+/// two losses: see the app's `COPIES_REPEAT_APART`), whatever the packet size the app
+/// sends (8 to 64 frames), the rate, and where the loss falls in the spans.
+#[test]
+fn one_lost_packet_is_told_for_a_while_and_no_longer() {
+    let mut longest = (0.0f64, 0u16, 0u32);
+    for rate in [44_100u32, 48_000, 96_000] {
+        for frames in [8u16, 16, 32, 48, 60, 63, 64] {
+            let packet_ms = frames as f64 / rate as f64 * 1000.0;
+            // the loss at 30 places over 3 s, a while into the stream
+            for k in 0..30u32 {
+                let mut t = StreamTracker::new(rate);
+                let mut st = PeerNetStats::default();
+                let lost = ((4_000.0 + k as f64 * 100.0) / packet_ms) as u32;
+                let end = lost + (8_000.0 / packet_ms) as u32;
+                let (mut on, mut off) = (None, None);
+                for seq in 0..end {
+                    if seq == lost {
+                        continue;
+                    }
+                    // (arrivals a little uneven, as on a real link)
+                    let arrival =
+                        seq as f64 * packet_ms + (seq.wrapping_mul(7919) % 97) as f64 * 0.004;
+                    t.on_packet_at(seq, frames, arrival, &mut st);
+                    let told = st.raw_loss_recent_pct > 0.0;
+                    if told && on.is_none() {
+                        on = Some(arrival);
+                    } else if !told && on.is_some() && off.is_none() {
+                        off = Some(arrival);
+                    }
+                }
+                let (on, off) = (on.expect("told"), off.expect("and then no longer"));
+                let held = off - on;
+                assert!(
+                    held >= 2000.0,
+                    "{frames} frames at {rate} Hz, loss {k}: told for {held:.0} ms only"
+                );
+                assert!(
+                    held < super::LOSS_TOLD_FOR.as_secs_f64() * 1000.0,
+                    "{frames} frames at {rate} Hz, loss {k}: told for {held:.0} ms"
+                );
+                if held > longest.0 {
+                    longest = (held, frames, rate);
+                }
+            }
+        }
+    }
+    // (the longest seen, to keep the bound honest)
+    eprintln!(
+        "longest told: {:.0} ms ({} frames at {} Hz)",
+        longest.0, longest.1, longest.2
+    );
+}
+
 /// Packet numbers that go round past the top keep their timing: a stream may start
 /// anywhere (each new one starts far behind the one before, see gachi-engine).
 #[test]

@@ -37,3 +37,7 @@ windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
 [dev-dependencies]
 # reads our WAV files back in the tests (FLAC: libFLAC's own decoder)
 hound = "3.5.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+# (this process's threads, counted in the tests on this PC's own ASIO driver)
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }

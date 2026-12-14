@@ -636,3 +636,47 @@ fn flac_reads_back_exactly() {
     );
     std::fs::remove_file(path).ok();
 }
+
+/// Silence is written as zeros are, in every format (only without each sample going
+/// through the conversion).
+#[test]
+fn silence_makes_the_file_zeros_make() {
+    let formats = [
+        RecFormat::Wav { bits: 16 },
+        RecFormat::Wav { bits: 24 },
+        RecFormat::Wav { bits: 32 },
+        RecFormat::Flac { bits: 16 },
+        RecFormat::Flac { bits: 24 },
+    ];
+    for format in formats {
+        for channels in [1, 2] {
+            let sound = sine(1000, 48_000, 440.0, channels);
+            // (more than a chunk of zeros, and not a whole one)
+            let quiet = 70_001;
+            let files = [temp("silence-a"), temp("silence-b")].map(|path| {
+                let mut s = Sink::create(&path, format, channels, 48_000).unwrap();
+                // the same hiss in both (each file has its own)
+                match &mut s {
+                    Sink::Wav(w) => w.dither = Dither(7),
+                    Sink::Flac(f) => f.dither = Dither(7),
+                }
+                (path, s)
+            });
+            let [(a, mut sa), (b, mut sb)] = files;
+            sa.write(&sound).unwrap();
+            sa.silence(quiet, channels).unwrap();
+            sa.write(&sound).unwrap();
+            sa.finish().unwrap();
+            sb.write(&sound).unwrap();
+            sb.write(&vec![0.0; quiet as usize * channels]).unwrap();
+            sb.write(&sound).unwrap();
+            sb.finish().unwrap();
+            let (fa, fb) = (std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
+            let _ = (std::fs::remove_file(&a), std::fs::remove_file(&b));
+            assert!(
+                fa == fb,
+                "{format:?}, {channels} channels: not the same file"
+            );
+        }
+    }
+}

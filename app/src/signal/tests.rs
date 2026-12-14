@@ -115,6 +115,7 @@ fn worker_roundtrip() {
             token: 42,
             key: [9; 32],
             aes: true,
+            back: None,
         };
         let pw = joinseal::password_key(&code, "pw");
         // (a server that knows of the host's ML-KEM key hands it on: sealed to it too)

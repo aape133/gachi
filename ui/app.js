@@ -270,7 +270,8 @@
 
   $('#btn-create').addEventListener('click', async () => {
     if (!haveName()) return;
-    userGen++; joinSeq++;
+    userGen++;
+    const mine = ++joinSeq;
     const btn = $('#btn-create'), label = $('span:last-child', btn);
     btn.disabled = true; label.textContent = tr('app.creating');
     try {
@@ -280,7 +281,9 @@
       const me = $('#home-name').value.trim() || backend.getSettings().name;
       const name = named || (me ? tr('home.names_room', { name: me }) : '');
       metroEarly = null;
-      const r = await backend.createRoom({ name, maxPeers: createMax, password });
+      const r = await backend.createRoom({ name, maxPeers: createMax, password }, mine);
+      // (a join asked for meanwhile took over: this room is let go)
+      if (mine !== joinSeq) { backend.leaveRoom(r.session); return; }
       enterRoom(r, password);
       openInvite();
     } catch (err) {
@@ -354,10 +357,16 @@
     try {
       metroEarly = null;
       const r = await backend.joinRoom(code, (id, st, detail) => {
+        // (the steps of a join another one or a cancel took over are not this screen's)
+        if (mine !== joinSeq) return;
         const li = $(`[data-step="${id}"]`);
+        if (!li) return;
         li.className = st;
         if (st === 'done') { li.querySelector('.st').innerHTML = icon('check'); li.querySelector('.detail').textContent = detail || ''; }
-      }, password);
+      }, password, mine);
+      // in, after another join or a cancel took over: that room is let go (only it: the
+      // newer one may be in by now)
+      if (mine !== joinSeq) { backend.leaveRoom(r.session); return 'stop'; }
       codeReal.value = ''; renderCode();
       enterRoom(r, password);
       return 'ok';
@@ -411,7 +420,14 @@
     closeModal($('#modal-pw'));
     join(pwFor, pw);
   });
-  $('#btn-cancel-connect').addEventListener('click', () => { userGen++; backend.cancelJoin(); });
+  /** The connecting screen's cancel (its button, Esc): the join under way is no longer
+   *  waited for, nor tried again; what comes of it is let go (see `join`) */
+  function cancelConnect() {
+    userGen++; joinSeq++;
+    backend.cancelJoin();
+    show('home');
+  }
+  $('#btn-cancel-connect').addEventListener('click', cancelConnect);
 
   /* ═══════════════════════ ROOM ═══════════════════════ */
   let room = null;
@@ -455,7 +471,10 @@
    *  the room goes on without us (our connection dropped, or we left with others still in
    *  it), not when we were the last one out or were put out */
   function leaveRoom({ keepRecent = false } = {}) {
-    const left = Promise.resolve(backend.leaveRoom());
+    // our sound stops first: the room screen goes once the app says nothing more of it goes
+    // out (at most a second: the room is let go all the same)
+    const quiet = Promise.resolve(backend.stopSending(room?.session)).catch(() => {});
+    const left = Promise.resolve(backend.leaveRoom(room?.session));
     // (a room with its code turned off cannot be joined)
     recent = keepRecent && room && room.open !== false ? { code: room.code, name: room.name, pw: room.pw || '', at: Date.now() } : null;
     renderRecent();
@@ -475,13 +494,30 @@
     closeMenus();
     $('#screen-room').classList.remove('chat-open');
     unread = 0; updateBadge();
-    show('home');
-    syncIdleEngine();
-    // the room's device closes in the background: read it once it has
-    setTimeout(probeDevice, 1500);
-    refreshNearby();
     toast(tr('app.left_room'));
+    Promise.race([quiet, new Promise((res) => setTimeout(res, 1000))]).then(() => {
+      // (not over a room entered since, or the screen of getting back into this one)
+      if (!room && $('#screen-room').classList.contains('active')) show('home');
+      syncIdleEngine();
+      // the room's device closes in the background: read it once it has
+      setTimeout(probeDevice, 1500);
+      refreshNearby();
+    });
+    return left;
   }
+
+  // the window was closed with a recording to write out (or one running): the room is left
+  // as its button does, the files are waited for, then the app closes; when one could not
+  // be written, the window stays to say so (closed again meanwhile, it goes at once)
+  backend.on('close-wait', async () => {
+    toast(tr('app.closing_after_saving'), { kind: 'warn' });
+    try {
+      if (room) await leaveRoom();
+      if (await backend.waitSaving()) { backend.closeApp(); return; }
+    } catch { /* (said where it went wrong) */ }
+    backend.stayOpen();
+    toast(tr('app.close_kept_open'), { kind: 'warn' });
+  });
 
   /* ── the people's colours: given out in the order they come in, on this screen (each one
      sees it from their own side, themselves first), stepping through the palette so that
@@ -686,6 +722,8 @@
   function toggleMute() {
     backend.setSelf({ muted: !backend.self.muted });
     syncSelfControls();
+    // (the recording menu says whether our sound is in the mix)
+    syncRecMenu();
     toast(backend.self.muted ? tr('card.mute_mic') : tr('card.mic_2'), { kind: backend.self.muted ? 'warn' : 'ok' });
   }
   function toggleMonitor() {
@@ -1430,6 +1468,10 @@
     }).join('');
     $('#rec-mix').checked = s.recMix !== false;
     $('#rec-mix').disabled = rec.on;
+    // who is in the mix, before it is recorded: what is heard here, and our own sound as it
+    // is sent (also with the monitor or our own track off; muted, in neither)
+    $('#rec-mix-note').hidden = s.recMix === false;
+    $('#rec-mix-note').textContent = tr('rec.mix_holds') + (backend.self.muted ? ' ' + tr('rec.mix_holds_muted') : '');
     $('#rec-menu').classList.toggle('locked', rec.on);
     $('#rec-locked').hidden = !rec.on;
     // what an hour of one stereo track comes to (a mono one: half)
@@ -1488,9 +1530,11 @@
     try {
       const r = await backend.setRecording(want);
       setRecUi(want);
-      // (the mix file is everyone, us included, picked or not: said so when not all are)
-      const some = $('#rec-mix').checked ? 'rec.only_n_picked_mix' : 'rec.only_n_picked';
-      if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + (picked === peers.size + 1 ? tr('rec.separate_track_each') : tr(some, { n: picked })));
+      // the tracks picked, and the mix: what is heard here, picked or not, and our own
+      // sound as it is sent (muted: not)
+      const tracks = picked === peers.size + 1 ? tr('rec.separate_track_each') : tr('rec.only_n_picked', { n: picked });
+      const mix = $('#rec-mix').checked ? ' · ' + tr(backend.self.muted ? 'rec.mix_as_heard_muted' : 'rec.mix_as_heard') : '';
+      if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + tracks + mix);
       else recSaved(r);
     } catch (e) {
       toast(e.message);
@@ -1523,6 +1567,13 @@
     while (chatList.childElementCount > CHAT_KEEP) chatList.firstElementChild.remove();
     if (atBottom) chatList.scrollTop = chatList.scrollHeight;
   }
+  /** The links our sound goes out on: one to each of the others, and one more to each we
+   *  send every packet twice (they told of loss: the copy is a packet as big). */
+  function uploadLinks() {
+    let copies = 0;
+    for (const p of peers.values()) if (p.copies) copies++;
+    return { others: peers.size, copies, links: peers.size + copies };
+  }
   /** What we send to one person, bits per second: payload + audio header (12) + encryption
    *  (28) + IP/UDP (28) per packet. `bits`: 16 or 24 (default: the setting). */
   function streamBps(bits) {
@@ -1540,8 +1591,11 @@
     const others = peers.size;
     if (others + 1 < BIG_ROOM || myStream().bits !== 24) return;
     qualityAdvised = true;
-    const mbps = (bits) => f1((streamBps(bits) * others) / 1e6);
-    const text = tr('quality.n_people_room', { n: others + 1, a: mbps(24), b: mbps(16) });
+    const { copies, links } = uploadLinks();
+    const mbps = (bits) => f1((streamBps(bits) * links) / 1e6);
+    const text = copies
+      ? tr('quality.n_people_room_copies', { n: others + 1, k: copies, a: mbps(24), b: mbps(16) })
+      : tr('quality.n_people_room', { n: others + 1, a: mbps(24), b: mbps(16) });
     sysMsg(text);
     if (!chatOpen()) toast(text);
   }
@@ -2179,9 +2233,13 @@
     const payload = frames * ch * (s.quality === 'pcm16' ? 2 : 3);
     const bw = (payload + 68) * 8 * pps;
     $('#q-bw').textContent = tr('settings.bw_per_person', { bw: bw >= 1e6 ? f1(bw / 1e6) + ' Mbps' : Math.round(bw / 1000) + ' kbps' });
-    // upload grows with the room: everyone sends to everyone
+    // upload grows with the room: everyone sends to everyone (and twice to whoever told of
+    // loss, for as long as the copies are on)
     const mb = (n) => f1((bw * (n - 1)) / 1e6);
-    const here = room ? tr('settings.about_mb_mbps', { n: peers.size + 1, mb: mb(peers.size + 1) }) : '';
+    const { others, copies, links } = uploadLinks();
+    const here = !room ? ''
+      : copies ? tr('settings.about_mb_mbps_copies', { n: others + 1, k: copies, mb: f1((bw * links) / 1e6) })
+      : tr('settings.about_mb_mbps', { n: others + 1, mb: mb(others + 1) });
     $('#q-note').textContent = tr('settings.sent_uncompressed_0', { here, a: mb(8), b: mb(16) }) + ' ' + (s.quality === 'pcm16' ? tr('settings.higher_quality_pick') : tr('settings.short_upload_try'));
     $('#jb-val').textContent = `${s.jitterPackets} · ${f1(s.jitterPackets * pkt)}ms`;
   }
@@ -2321,7 +2379,7 @@
       if (popFor) return closePop();
       const open = topModal();
       if (open) return closeModal(open);
-      if ($('#screen-connecting').classList.contains('active')) backend.cancelJoin();
+      if ($('#screen-connecting').classList.contains('active')) cancelConnect();
       return;
     }
     if (isTyping() || e.ctrlKey || e.metaKey || e.altKey) return;

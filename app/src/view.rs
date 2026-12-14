@@ -57,6 +57,8 @@ pub struct PeerView {
     pub connected: bool,
     pub conn: ConnView,
     pub stream: StreamView,
+    /// we send them every packet twice (they told of loss): our upload to them is double
+    pub copies: bool,
     pub loss: f32,
     /// the stream stopped for a moment within the last 30 s: how long (ms), else 0
     pub outage_ms: f32,
@@ -93,6 +95,9 @@ pub struct PeerView {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomView {
+    /// which of the app's sessions this room is: an answer that comes after the page asked
+    /// for another room, or cancelled, is let go by it (`leave_room`), and only it
+    pub session: u64,
     pub code: String,
     pub name: String,
     pub max_peers: u8,

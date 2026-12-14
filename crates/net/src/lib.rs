@@ -33,7 +33,9 @@ pub mod stun;
 pub mod upnp;
 pub mod wifi;
 
-pub use stats::{buffer_level, PeerNetStats, WORTH_BALANCED, WORTH_FAST, WORTH_STEADY};
+pub use stats::{
+    buffer_level, PeerNetStats, LOSS_TOLD_FOR, WORTH_BALANCED, WORTH_FAST, WORTH_STEADY,
+};
 
 use arc_swap::ArcSwap;
 use crypto::{Identity, PeerCrypto};
@@ -44,7 +46,7 @@ use sock::Sock;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -270,6 +272,8 @@ pub struct Net {
     thread: Option<thread::JoinHandle<()>>,
     /// our audio packets the system would not take (see [`UdpSender`])
     send_failed: Arc<AtomicU64>,
+    /// our sound to the room stopped for good (see [`Net::stop_audio`])
+    audio_stop: Arc<AudioStop>,
     /// put in our punch packets; peers learn it from the room
     pub token: u32,
     /// addresses peers should try
@@ -370,6 +374,7 @@ impl Net {
             stop,
             thread: Some(thread),
             send_failed,
+            audio_stop: Arc::default(),
             token,
             candidates,
             mapping,
@@ -395,7 +400,23 @@ impl Net {
             next: 0,
             wire: Box::new([0u8; MAX_WIRE]),
             failed: self.send_failed.clone(),
+            stop: self.audio_stop.clone(),
         }
+    }
+
+    /// Leaving: not one more packet of our sound goes to the room, from any sender this
+    /// network made (the engine's, and one a device reopen is starting), copies on lossy
+    /// links included. Returns once a send under way has finished, so that what was sent
+    /// is all that ever will be; `false` if one had not after `AudioStop::WAIT` (it is
+    /// stopped all the same: it sends to no one after the one it is at). The room is still
+    /// told we leave: that is not our sound.
+    pub fn stop_audio(&self) -> bool {
+        self.audio_stop.stop()
+    }
+
+    /// See [`Net::stop_audio`].
+    pub fn audio_stopped(&self) -> bool {
+        self.audio_stop.stopped.load(Ordering::SeqCst)
     }
 
     /// The peer's sample rate (it reports it in the room).
@@ -471,6 +492,36 @@ impl Drop for Net {
     }
 }
 
+/// Our sound stopped for good (leaving the room), for every sender of one network: see
+/// [`Net::stop_audio`]. A sender says it is sending before it looks whether it may, and
+/// stopping says it is stopped before it looks whether one is sending (all in one order,
+/// `SeqCst`): either the sender sees the stop and sends nothing, or the stop sees it
+/// sending and waits until it is done.
+#[derive(Default)]
+struct AudioStop {
+    stopped: AtomicBool,
+    /// sends under way
+    sending: AtomicU32,
+}
+
+impl AudioStop {
+    /// how long a send under way is waited for: one takes some 100 µs for a full room
+    const WAIT: Duration = Duration::from_millis(100);
+
+    fn stop(&self) -> bool {
+        self.stopped.store(true, Ordering::SeqCst);
+        let t = Instant::now();
+        while self.sending.load(Ordering::SeqCst) != 0 {
+            if t.elapsed() > Self::WAIT {
+                tracing::warn!("a send of our sound had not finished when leaving");
+                return false;
+            }
+            thread::yield_now();
+        }
+        true
+    }
+}
+
 /// Engine → network. Runs on the input audio callback: encode once, then seal for each
 /// confirmed peer (its own key) into a preallocated buffer and `send_to`.
 /// No locks, no allocation.
@@ -488,10 +539,22 @@ pub struct UdpSender {
     /// as they must be (see `Sock::set_nonblocking`), and counted: the receive thread says
     /// so in the log, where nothing said it before (others heard gaps, we heard nothing)
     failed: Arc<AtomicU64>,
+    /// we left the room: nothing goes out (see [`Net::stop_audio`])
+    stop: Arc<AudioStop>,
 }
 
 impl PacketSink for UdpSender {
     fn send(&mut self, frame: &Frame) {
+        self.stop.sending.fetch_add(1, Ordering::SeqCst);
+        if !self.stop.stopped.load(Ordering::SeqCst) {
+            self.send_now(frame);
+        }
+        self.stop.sending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl UdpSender {
+    fn send_now(&mut self, frame: &Frame) {
         let routes = self.routes.load();
         if routes.is_empty() {
             return;

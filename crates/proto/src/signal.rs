@@ -162,6 +162,12 @@ pub struct JoinRequest {
     /// see [`PeerInfo::nat`]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nat: Option<NatKind>,
+    /// Coming back into a room we were let into before (our connection to it dropped, or
+    /// our join reached nobody): the `token` we had in it (see [`PeerInfo::token`]). The
+    /// host knows the entry we left behind by it, also from another network, where our
+    /// addresses are not the same. Older versions do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<u32>,
 }
 
 /// A [`JoinRequest`] sealed to the host's join key, as the server passes it on.

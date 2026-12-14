@@ -158,8 +158,18 @@ fn a_long_recording_goes_on_in_parts_that_line_up() {
         (7, "late".to_string()),
     ])));
     // parts of 1000 frames; blocks of 64 do not end where the parts do
-    let (mut tap, rec) =
-        Recorder::start_parts(dir.clone(), float(""), 48_000, names, 3, 1000).unwrap();
+    let (mut tap, rec) = Recorder::start_with(
+        dir.clone(),
+        float(""),
+        48_000,
+        names,
+        3,
+        Limits {
+            part_frames: 1000,
+            held_max: HELD_MAX,
+        },
+    )
+    .unwrap();
     let block = [0.5f32; 128];
     for i in 0..40 {
         tap.write(0, SELF_TRACK, &block, 2);
@@ -376,4 +386,292 @@ fn a_late_track_loses_nobody_blocks_while_its_silence_is_written() {
         r.dropped_blocks, 0,
         "blocks lost while the silence was written"
     );
+}
+
+/// A block of `track` at `pos`, all `v`.
+fn rec_block(track: PeerId, pos: u64, v: f32, channels: u8) -> RecBlock {
+    RecBlock {
+        track,
+        pos,
+        frames: BLOCK as u16,
+        channels,
+        data: [v; BLOCK * 2],
+    }
+}
+
+/// Puts `b` on the ring, waiting while it is full (no block lost: a recording's past).
+fn push_waiting(tap: &mut RecTap, mut b: RecBlock) {
+    loop {
+        match tap.tx.push(b) {
+            Ok(()) => return,
+            Err(rtrb::PushError::Full(back)) => {
+                b = back;
+                thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+}
+
+/// Tracks that join ten minutes in wait alone for their silence: the others' blocks go
+/// on to the disk meanwhile (they waited too, and a room's worth of them piled up), and
+/// every file starts where it should.
+#[test]
+fn late_tracks_wait_alone_for_their_silence() {
+    let dir = std::env::temp_dir().join(format!("gachi-rec-wait-alone-{}", std::process::id()));
+    let joining = [101, 102, 103];
+    let names = Arc::new(Mutex::new(HashMap::new()));
+    let opts = RecOptions {
+        prefix: String::new(),
+        format: RecFormat::Wav { bits: 16 },
+        mix: false,
+    };
+    let rate = 8000;
+    let (mut tap, rec) = Recorder::start(dir.clone(), opts, rate, names, 4).unwrap();
+    // ten minutes of our own sound
+    let late = rate as u64 * 600;
+    while tap.pos < late {
+        let b = rec_block(SELF_TRACK, tap.pos, 0.25, 1);
+        push_waiting(&mut tap, b);
+        tap.pos += BLOCK as u64;
+    }
+    // (written by now: what follows fits in the ring, however slow the disk)
+    while tap.tx.slots() < RING_BLOCKS {
+        thread::sleep(Duration::from_millis(1));
+    }
+    // three join at once (ten minutes of silence each), then ours goes on alone
+    for i in 0..311 {
+        let ours = [0.25f32; BLOCK * 2];
+        tap.write(0, SELF_TRACK, &ours, 1);
+        if i < 11 {
+            for (slot, &track) in joining.iter().enumerate() {
+                tap.write(slot + 1, track, &[0.5; BLOCK * 2], 1);
+            }
+        }
+        tap.pos += BLOCK as u64;
+    }
+    tap.flush_all();
+    drop(tap);
+    let r = rec.finish().unwrap();
+    let read = |f: &PathBuf, at: u32| {
+        let mut w = hound::WavReader::open(f).unwrap();
+        w.seek(at).unwrap();
+        w.samples::<i32>().next().unwrap().unwrap()
+    };
+    let lengths: Vec<u32> = r
+        .files
+        .iter()
+        .map(|f| hound::WavReader::open(f).unwrap().duration())
+        .collect();
+    let sounds: Vec<[i32; 2]> = r
+        .files
+        .iter()
+        .map(|f| [read(f, late as u32 - 1), read(f, late as u32)])
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        r.held_most <= joining.len() * 11,
+        "{} blocks waited: ours did too",
+        r.held_most
+    );
+    assert_eq!(r.dropped_blocks, 0);
+    assert_eq!(r.files.len(), 4);
+    let end = (late + 311 * BLOCK as u64) as u32;
+    assert!(lengths.iter().all(|&n| n == end), "{lengths:?}");
+    // (16 bit, with its dither: up to a step either way, then rounded)
+    let near = |s: i32, v: f32| (s as f32 - v * 32767.0).abs() < 1.5;
+    assert!(
+        near(sounds[0][0], 0.25) && near(sounds[0][1], 0.25),
+        "ours: {:?}",
+        sounds[0]
+    );
+    for s in &sounds[1..] {
+        assert!(s[0] == 0 && near(s[1], 0.5), "a late one: {s:?}");
+    }
+}
+
+/// Past the most blocks that may wait, those that come are lost, and counted as the ones
+/// the disk did not take (said with the recording); the rest is written in its place.
+#[test]
+fn blocks_past_the_most_that_wait_are_lost_and_counted() {
+    let dir = std::env::temp_dir().join(format!("gachi-rec-held-max-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = Files {
+        dir: &dir,
+        prefix: "",
+        format: RecFormat::Wav { bits: 16 },
+        sample_rate: 8000,
+        part_frames: 1 << 40,
+    };
+    let (names, dropped, said) = (
+        Mutex::new(HashMap::new()),
+        AtomicU64::new(0),
+        Mutex::new(None),
+    );
+    let mut w = Writer::new(&f, 10, &names, &dropped, &said);
+    // a minute in: one track's first 51 blocks, while its silence is not written yet
+    let late = 8000 * 60;
+    for i in 0..51 {
+        w.take(rec_block(7, late + i * BLOCK as u64, 0.5, 1));
+    }
+    assert_eq!((w.held, dropped.load(Relaxed)), (10, 41));
+    while w.fill_step() {}
+    assert_eq!((w.held, w.end), (0, late + 10 * BLOCK as u64));
+    let (files, err) = finish_tracks(&f, w.tracks, w.order, w.end, w.err);
+    assert!(err.is_none());
+    let n = hound::WavReader::open(&files[0]).unwrap().duration();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(n as u64, late + 10 * BLOCK as u64);
+}
+
+/// What [`late_join`] saw.
+struct LateJoin {
+    /// writing out the hour before (not measured)
+    before: Duration,
+    held_most: usize,
+    dropped: u64,
+    /// from the stop to the files written
+    finish: Duration,
+    lengths: Vec<u64>,
+}
+
+/// A recording `late_s` seconds long so far, of `existing` tracks, that `joining` more join
+/// at once; then `after_s` seconds as the audio thread hands them over, in real time.
+fn late_join(
+    format: RecFormat,
+    existing: usize,
+    joining: usize,
+    late_s: u64,
+    after_s: u64,
+) -> LateJoin {
+    let dir = std::env::var_os("GACHI_REC_BENCH_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("gachi-rec-late-join-{}", std::process::id()));
+    let tracks: Vec<PeerId> = (0..existing as PeerId)
+        .chain((0..joining as PeerId).map(|i| 100 + i))
+        .collect();
+    let names = Arc::new(Mutex::new(
+        tracks.iter().map(|&t| (t, format!("t{t}"))).collect(),
+    ));
+    let opts = RecOptions {
+        prefix: String::new(),
+        format,
+        mix: false,
+    };
+    let (mut tap, rec) = Recorder::start(dir.clone(), opts, 48_000, names, tracks.len()).unwrap();
+    // sound that does not pack small: a tone under a little noise
+    let mut seed = 1u32;
+    let mut block = [0f32; BLOCK * 2];
+    let mut sound = |at: u64| {
+        for (i, s) in block.chunks_mut(2).enumerate() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let v = ((at + i as u64) as f32 * 0.05).sin() * 0.3 + (seed >> 9) as f32 * 1e-9;
+            s.fill(v);
+        }
+        block
+    };
+    // the hour before, as fast as it is written
+    let t = Instant::now();
+    let late = 48_000 * late_s;
+    while tap.pos < late {
+        let data = sound(tap.pos);
+        for &track in &tracks[..existing] {
+            let b = RecBlock {
+                track,
+                pos: tap.pos,
+                frames: BLOCK as u16,
+                channels: 2,
+                data,
+            };
+            push_waiting(&mut tap, b);
+        }
+        tap.pos += BLOCK as u64;
+    }
+    while tap.tx.slots() < RING_BLOCKS {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let before = t.elapsed();
+    // then everyone, in real time
+    let t = Instant::now();
+    let blocks = after_s * 48_000 / BLOCK as u64;
+    for i in 0..blocks {
+        let due = Duration::from_secs_f64(i as f64 * BLOCK as f64 / 48_000.0);
+        if let Some(wait) = due.checked_sub(t.elapsed()) {
+            thread::sleep(wait);
+        }
+        let data = sound(tap.pos);
+        for (slot, &track) in tracks.iter().enumerate() {
+            tap.write(slot, track, &data, 2);
+        }
+        tap.pos += BLOCK as u64;
+    }
+    tap.flush_all();
+    drop(tap);
+    let t = Instant::now();
+    let r = rec.finish().unwrap();
+    let finish = t.elapsed();
+    let lengths = r
+        .files
+        .iter()
+        .map(|f| match format {
+            RecFormat::Wav { .. } => hound::WavReader::open(f).unwrap().duration() as u64,
+            RecFormat::Flac { .. } => {
+                // STREAMINFO: 36 bits of length, after the rate, channels and bits
+                let mut head = [0u8; 26];
+                std::io::Read::read_exact(&mut std::fs::File::open(f).unwrap(), &mut head).unwrap();
+                ((head[21] as u64 & 0x0f) << 32)
+                    | u32::from_be_bytes([head[22], head[23], head[24], head[25]]) as u64
+            }
+        })
+        .collect();
+    // a joining track: silence up to where it joined, its sound from there
+    if let RecFormat::Wav { .. } = format {
+        let late_file = r
+            .files
+            .iter()
+            .find(|f| f.to_string_lossy().contains("t100"))
+            .unwrap();
+        let mut w = hound::WavReader::open(late_file).unwrap();
+        w.seek(late as u32 - 1).unwrap();
+        let s: Vec<i32> = w.samples::<i32>().take(4).map(|s| s.unwrap()).collect();
+        assert_eq!(&s[..2], &[0, 0], "silence before it joined");
+        assert_ne!(s[2], 0, "its sound from where it joined");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    LateJoin {
+        before,
+        held_most: r.held_most,
+        dropped: r.dropped_blocks,
+        finish,
+        lengths,
+    }
+}
+
+/// Tracks that join an hour into a recording, several at once:
+/// `cargo test -p gachi-engine --release --no-default-features late_joiners_an_hour_in -- --ignored --nocapture`
+/// (`GACHI_REC_BENCH_DIR`: where the files go for the while; some GB)
+#[test]
+#[ignore = "a measurement: writes gigabytes"]
+fn late_joiners_an_hour_in() {
+    let runs = [
+        ("WAV 16", RecFormat::Wav { bits: 16 }, 2, 4),
+        ("FLAC 16", RecFormat::Flac { bits: 16 }, 2, 4),
+        ("FLAC 16", RecFormat::Flac { bits: 16 }, 2, 14),
+    ];
+    for (what, format, existing, joining) in runs {
+        let m = late_join(format, existing, joining, 3600, 40);
+        let block = std::mem::size_of::<RecBlock>();
+        println!(
+            "{what}: {existing} tracks for an hour ({:.1} s to write), then {joining} join: \
+             at most {} blocks held ({:.1} MB), {} lost, {:.2} s from the stop to the files",
+            m.before.as_secs_f64(),
+            m.held_most,
+            (m.held_most * block) as f64 / 1e6,
+            m.dropped,
+            m.finish.as_secs_f64(),
+        );
+        let want = 48_000 * 3640;
+        assert!(m.lengths.iter().all(|&n| n == want), "{:?}", m.lengths);
+        assert_eq!(m.dropped, 0);
+    }
 }

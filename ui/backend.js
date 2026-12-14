@@ -207,14 +207,24 @@
     /** rooms open on this network: [{code, name, host, locked, members, max_peers}] */
     nearbyRooms() { return this.call('nearby_rooms'); }
     /** open a connection to the server ahead of time (fast "방 만들기") */
-    createRoom(opts) { return this.call('create_room', { opts }); }
-    async joinRoom(code, onStep, password) {
-      const un = await this._listen('connect-step', (e) => onStep?.(e.payload.id, e.payload.state, e.payload.detail));
-      try { return await this.call('join_room', { code, password: password || null }); } finally { un(); }
+    /** `req`: the page's number for the request (see `joinRoom`) */
+    createRoom(opts, req) { return this.call('create_room', { opts, req: req ?? null }); }
+    /** `req`: the page's number for the request: the steps of another one, still under way
+     *  in the app, are not shown for this one */
+    async joinRoom(code, onStep, password, req) {
+      const un = await this._listen('connect-step', (e) => {
+        if (req != null && e.payload.req != null && e.payload.req !== req) return;
+        onStep?.(e.payload.id, e.payload.state, e.payload.detail);
+      });
+      try { return await this.call('join_room', { code, password: password || null, req: req ?? null }); } finally { un(); }
     }
     cancelJoin() { this.call('cancel_join'); }
-    /** → what came of a recording under way (as `setRecording(false)`), or null */
-    leaveRoom() { this._localMs = null; return this.call('leave_room'); }
+    /** leaving: → true once nothing more of our sound goes to the room. `session`: only
+     *  that room (`room.session`), not one entered since */
+    stopSending(session) { return this.call('stop_sending', { session: session ?? null }); }
+    /** → what came of a recording under way (as `setRecording(false)`), or null.
+     *  `session`: only that room (`room.session`) */
+    leaveRoom(session) { this._localMs = null; return this.call('leave_room', { session: session ?? null }); }
     localMs() { return this._localMs ?? super.localMs(); }
     // host: code on/off, size, new code → the app answers with a 'room' event
     setRoom({ open, maxPeers, newCode } = {}) {
@@ -232,6 +242,11 @@
     setPreview(on) { return this.call('set_preview', { on }); }
     probeDevice() { return this.call('probe_device'); }
     restartApp() { return this.call('restart_app'); }
+    /** the window was closed with a recording to write out ('close-wait'): → true once
+     *  every one is, false if one could not be */
+    waitSaving() { return this.call('wait_saving'); }
+    closeApp() { return this.call('close_app'); }
+    stayOpen() { return this.call('stay_open'); }
     /** the ASIO driver's own settings window */
     openControlPanel() { return this.call('open_control_panel'); }
     setRecording(on) { return this.call('set_recording', { on }); }
@@ -393,7 +408,9 @@
     }
     cancelJoin() { this._joinToken++; }
 
-    leaveRoom() {
+    stopSending() { return Promise.resolve(true); }
+    leaveRoom(session) {
+      if (session != null && this.room?.session !== session) return Promise.resolve(null);
       this._timers.forEach(clearTimeout);
       this._timers = [];
       const rec = this.recording ? { recording: false, files: this.peers.size + 1, seconds: (Date.now() - this._recStart) / 1000, dir: WORDS.recDir } : null;
@@ -405,13 +422,14 @@
 
     _openRoom(r) {
       this.leaveRoom();
-      this.room = { open: true, ...r, startedAt: Date.now(), safetyCode: '4829 1305 7716 0042', safetyBehind: [] };
+      this._sessions = (this._sessions || 0) + 1;
+      this.room = { open: true, ...r, session: this._sessions, startedAt: Date.now(), safetyCode: '4829 1305 7716 0042', safetyBehind: [] };
     }
     _later(ms, fn) { this._timers.push(setTimeout(fn, ms)); }
     _addPeer(def, { isHost = false, silent = false } = {}) {
       if (!this.room || this.peers.size + 1 >= this.room.maxPeers) return;
       const p = {
-        ...def, isHost, volume: 0, pan: 0, mute: false, solo: false, rec: true,
+        ...def, isHost, volume: 0, pan: 0, mute: false, solo: false, rec: true, copies: !!def.copies,
         jitterAuto: true, jitterPackets: 3, netNow: def.netMs,
         speed: 1.2 + Math.random() * 2, base: 0.5 + Math.random() * 0.3,
       };
@@ -441,7 +459,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.5'; }
+    async appVersion() { return '0.12.6'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {
@@ -465,6 +483,9 @@
     async setPreview() {}
     async probeDevice() {}
     async restartApp() { location.reload(); }
+    waitSaving() { return Promise.resolve(true); }
+    closeApp() { return Promise.resolve(); }
+    stayOpen() { return Promise.resolve(); }
     async setRoom({ open, maxPeers, newCode } = {}) {
       if (!this.room) return;
       const count = this.peers.size + 1;

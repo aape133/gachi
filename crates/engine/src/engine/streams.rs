@@ -44,13 +44,14 @@ pub(super) fn open(
     cmd_rx: rtrb::Consumer<Cmd>,
     garbage_tx: rtrb::Producer<Garbage>,
     shared: Shared,
+    limit: std::time::Duration,
 ) -> Result<(Owner, StreamInfo), EngineError> {
     if cfg.host == HostChoice::Daw {
         return start_bridge(&cfg, sink, cmd_rx, garbage_tx, shared);
     }
     // (a build without ASIO has the thread too, and finds no device on it)
     let opened = crate::host_thread::run_or_undo(
-        crate::host_thread::SLOW,
+        limit,
         move |kept| {
             // (whoever opens one closes the other first; this is for the case that
             // slipped through: an error to show, where it was a crash)
@@ -248,6 +249,7 @@ pub(super) fn processors(
         metro: Metronome::new(sample_rate, origin),
         metro_params: metronome,
         rec: None,
+        rec_clock: Default::default(),
         limiter: crate::limiter::Limiter::new(sample_rate),
         local_room: crate::limiter::Limiter::new(sample_rate),
         rec_mix: vec![0.0; CHUNK * 2],

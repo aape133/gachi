@@ -113,15 +113,16 @@ pub async fn reopen(
     // one at a time (a driver opened twice at once took the program down), and none under
     // way when a new room opens the device (see `AppState::device_gate`)
     let _gate = state.device_gate.lock().await;
-    let (id, taken, own) = {
+    let (id, taken, own, saving) = {
         let mut guard = state.session.lock().await;
         let Some(s) = guard.as_mut() else {
             return (None, Err(gachi_lang::tr!("room.audio_device_not")));
         };
-        (s.id, s.reopen_begin(&settings), s.own.clone())
+        // (a recording taken out is being written out from here, before the lock is let go)
+        let saving = crate::commands::Saving::begin();
+        (s.id, s.reopen_begin(&settings), s.own.clone(), saving)
     };
     let opening = settings.clone();
-    let saving = crate::commands::Saving::begin();
     let (rec, opened) = tauri::async_runtime::spawn_blocking(move || {
         let _saving = saving;
         let Reopen { old, rec, sender } = taken;
@@ -139,6 +140,9 @@ pub async fn reopen(
     })
     .await
     .unwrap_or_else(|e| (None, Err(e.to_string())));
+    if let Some(r) = &rec {
+        crate::commands::saved_as(r);
+    }
     let mut guard = state.session.lock().await;
     match guard.as_mut() {
         Some(s) if s.id == id => {

@@ -13,6 +13,14 @@ pub(super) const STALE_BACKLOG: usize = 4096;
 #[cfg(windows)]
 const STALL: Duration = Duration::from_millis(100);
 
+/// How long without a block of `frames` is a stop of the DAW (see [`STALL`]).
+#[cfg(windows)]
+fn stall_after(frames: u32, rate: u32) -> Duration {
+    STALL.max(Duration::from_secs_f64(
+        3.0 * frames as f64 / rate.max(1) as f64,
+    ))
+}
+
 #[cfg(not(windows))]
 pub(super) fn start_bridge(
     _: &EngineConfig,
@@ -133,8 +141,14 @@ pub(super) fn run_bridge(
         if !end.wait(50) && end.up_available() == 0 {
             // no block (no plugin, or the DAW stopped processing it): what the app asks for
             // still happens. A recording stopped here waited for a block that never came,
-            // failed, and kept the next one from starting
-            output.apply_commands();
+            // failed, and kept the next one from starting. (One started or ended in a stop
+            // of the DAW keeps time with the clock: see `RecClock`)
+            let (_, block) = end.format();
+            output.apply_commands_between(last_block.map(|last| output::Between {
+                last,
+                stall: stall_after(block, sample_rate),
+                rate: sample_rate,
+            }));
             continue;
         }
         let (rate, _) = end.format();
@@ -174,11 +188,9 @@ pub(super) fn run_bridge(
             let now = Instant::now();
             if let Some(gap) = last_block.replace(now).map(|t| now - t) {
                 // (in the engine's frames, which the recording counts in)
-                let rate = sample_rate as f64;
-                if gap > STALL.max(Duration::from_secs_f64(3.0 * frames as f64 / rate)) {
-                    let missed = (gap.as_secs_f64() * rate) as u64;
+                if gap > stall_after(frames, sample_rate) {
                     tracing::info!(?gap, "the DAW processes again");
-                    output.after_stall(missed.saturating_sub(frames as u64));
+                    output.after_stall(now, frames as u64, sample_rate);
                 }
             }
             let t = input.cb.load.begin();
@@ -188,6 +200,7 @@ pub(super) fn run_bridge(
             let t = output.cb.load.begin();
             output.cb.record(frames);
             output.process(&mut down[..n * 2]);
+            output.rec_clock.block(now);
             output.cb.load.end(t);
             end.write_down(&down[..n * 2]);
             // the mix is on its way: now the block's packets (their time counts as input)

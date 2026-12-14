@@ -12,8 +12,11 @@
 //!
 //! --matrix: rooms of 2, 4, 8 and 16, blocks of 16, 64 and 128 (packets as the app picks
 //! them for the block), each link once and doubled (copies), sends timed as real ones: the
-//! processing times, the upload that room needs at PCM16 and PCM24, the packets the others'
-//! queues had no room for, and the times a buffer ran dry.
+//! processing times, the upload that room needs at PCM16 and PCM24, and, each on its own,
+//! what went wrong: the mix back later than the plugin waits for it (it plays the block
+//! without it), short of a block when read (the mix a block late), the packets the others'
+//! queues had no room for, and the times one of their buffers ran dry. Each over the time
+//! measured and the blocks in it (the warm-up, the first tenth, is left out of all of them).
 //!
 //! --stress: 7 others, with the CPU kept busy (normal or audio priority threads), and how
 //! often the mix comes back later than the plugin waits for it.
@@ -84,13 +87,21 @@ mod imp {
         ((*seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 0.4
     }
 
-    /// What a case measured beyond the times it prints.
+    /// What a case measured beyond the times it prints, after the warm-up.
     struct Outcome {
+        /// how long was measured (s), and the blocks in it
+        secs: f64,
+        blocks: u64,
         /// packets we sent a second (to each other member)
         sent_per_s: f64,
+        /// blocks whose mix came back later than the plugin waits for it (it plays them
+        /// without: see `wait` in `case_with`)
+        over_wait: u64,
+        /// blocks the plugin read short of a whole block (not there within the block's time)
+        short: u64,
         /// the others' packets their queues had no room for
         dropped: u64,
-        /// times one of the others' buffers ran dry, after the warm-up
+        /// times one of the others' buffers ran dry
         dry: u64,
         /// the processing times (in, out, round trip)
         times: [LoadWindow; 3],
@@ -146,12 +157,15 @@ mod imp {
         let round = CallbackLoad::default();
         let period = Duration::from_secs_f64(block as f64 / RATE as f64);
         let blocks = (secs / period.as_secs_f64()) as u64;
-        let (mut seq, mut acc, mut late) = (0u32, 0usize, 0u32);
+        // the first tenth warms up: left out of every figure
+        let warm = blocks / 10;
+        let (mut seq, mut acc, mut short) = (0u32, 0usize, 0u64);
         // what the plugin waits for the mix before playing the block without it (crates/plugin-core:
         // a quarter of the block, at most 300 µs): longer and the mix comes a block late
         let wait = (period / 4).min(Duration::from_micros(300));
-        let mut over_wait = 0u32;
+        let mut over_wait = 0u64;
         let start = Instant::now();
+        let mut warmed = start;
         for b in 0..blocks {
             // the network thread: packets arrive at the rate they are played
             acc += block;
@@ -185,18 +199,18 @@ mod imp {
                 std::hint::spin_loop();
             }
             round.end(t);
-            if b > blocks / 10 && t0.elapsed() > wait {
+            if b > warm && t0.elapsed() > wait {
                 over_wait += 1;
             }
-            if plugin.read_down(&mut down) < block {
-                late += 1;
+            if plugin.read_down(&mut down) < block && b > warm {
+                short += 1;
             }
             // the next block at the DAW's pace
             let next = start + period * (b as u32 + 1);
             while Instant::now() < next {
                 std::hint::spin_loop();
             }
-            if b == blocks / 10 {
+            if b == warm {
                 // drop the warm-up from every window
                 round.take();
                 engine.input_cb.load.take();
@@ -204,19 +218,24 @@ mod imp {
                 dry_before = dry();
                 sent_before = sent.load(Relaxed);
                 dropped = 0;
+                warmed = Instant::now();
             }
         }
+        // the blocks after the warm-up, and their time (the wait below is not in it: no
+        // block is handed over then, and the sends counted meanwhile are of the last ones)
+        let measured = warmed.elapsed().as_secs_f64();
+        let measured_blocks = blocks - warm - 1;
         // (the buffers publish their figures a moment after)
         std::thread::sleep(Duration::from_millis(50));
-        let measured = start.elapsed().as_secs_f64() * 0.9;
         let (r, i, o) = (
             round.take(),
             engine.input_cb.load.take(),
             engine.output_cb.load.take(),
         );
         let budget = period.as_secs_f64() * 1e6;
+        let ran_dry = dry() - dry_before;
         println!(
-            "{peers:>2} others  block {block:>3} ({budget:>4.0} µs) | in {} | out {} | round trip {} | past the plugin's wait ({:.0} µs) {over_wait} | late {late}/{blocks}",
+            "{peers:>2} others  block {block:>3} ({budget:>4.0} µs) | in {} | out {} | round trip {} | {measured:.2} s, {measured_blocks} blocks: past the plugin's wait ({:.0} µs) {over_wait}, read short {short}, queue full {dropped}, ran dry {ran_dry}",
             show(&i),
             show(&o),
             show(&r),
@@ -224,9 +243,13 @@ mod imp {
         );
         assert!(sent.load(Relaxed) > 0);
         let out = Outcome {
+            secs: measured,
+            blocks: measured_blocks,
             sent_per_s: (sent.load(Relaxed) - sent_before) as f64 / measured,
+            over_wait,
+            short,
             dropped,
-            dry: dry() - dry_before,
+            dry: ran_dry,
             times: [i, o, r],
         };
         drop(engine);
@@ -257,7 +280,7 @@ mod imp {
             }
         }
         println!();
-        println!("people block packet copies | upload Mbps PCM16 PCM24 | in p99.9/max µs | out p99.9/max µs | round trip p99.9/max µs | dropped | ran dry");
+        println!("people block packet copies | upload Mbps PCM16 PCM24 | in p99.9/max µs | out p99.9/max µs | round trip p99.9/max µs | measured s  blocks | wait µs past it | read short | queue full | ran dry");
         for (people, block, packet, copies, o) in rows {
             // what goes on the wire for each of our packets, to each other member: the
             // audio (stereo) + its header (12) + encryption (28) + IP/UDP (28)
@@ -266,8 +289,9 @@ mod imp {
                 o.sent_per_s * wire * (people - 1) as f64 * if copies { 2.0 } else { 1.0 } / 1e6
             };
             let [i, out, r] = &o.times;
+            let wait = (block as f64 / RATE as f64 / 4.0 * 1e6).min(300.0);
             println!(
-                "{people:>6} {block:>5} {packet:>6} {:>6} | {:>17.1} {:>5.1} | {:>6.0} / {:>5.0} | {:>7.0} / {:>5.0} | {:>13.0} / {:>5.0} | {:>7} | {:>7}",
+                "{people:>6} {block:>5} {packet:>6} {:>6} | {:>17.1} {:>5.1} | {:>6.0} / {:>5.0} | {:>7.0} / {:>5.0} | {:>13.0} / {:>5.0} | {:>10.2} {:>7} | {:>7.0} {:>7} | {:>10} | {:>10} | {:>7}",
                 if copies { "yes" } else { "no" },
                 mbps(2),
                 mbps(3),
@@ -277,6 +301,11 @@ mod imp {
                 out.max_us,
                 r.p999_us,
                 r.max_us,
+                o.secs,
+                o.blocks,
+                wait,
+                o.over_wait,
+                o.short,
                 o.dropped,
                 o.dry,
             );

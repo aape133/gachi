@@ -166,15 +166,20 @@ pub(super) fn seated(peers: &BTreeMap<PeerId, PeerEntry>) -> usize {
 }
 
 /// Of `peers`, the entries the PC at `candidates` left behind: never got through to us, or
-/// gone silent. Coming back in, it takes their place (and seat).
+/// gone silent. Coming back in, it takes their place (and seat). Known by its addresses
+/// (see [`same_pc`]), or by the token it had in the room (`back`, see `JoinRequest::back`):
+/// a PC whose line changed (Wi-Fi to cable, another router) comes back from other
+/// addresses, and its old entry, kept for a while, filled its own seat.
 pub(super) fn ghosts_of(
     peers: &BTreeMap<PeerId, PeerEntry>,
     candidates: &[SocketAddr],
+    back: Option<u32>,
 ) -> Vec<PeerId> {
     peers
         .iter()
         .filter(|(_, p)| {
-            (p.route.is_none() || p.lost_since.is_some()) && same_pc(&p.info.candidates, candidates)
+            (p.route.is_none() || p.lost_since.is_some())
+                && (same_pc(&p.info.candidates, candidates) || back == Some(p.info.token))
         })
         .map(|(&id, _)| id)
         .collect()
@@ -440,7 +445,7 @@ impl Session {
             notice(app, text);
             // keep the code reachable: the new host takes it over with the room's key
             if self.is_host && self.room_state.open && self.gate.is_none() {
-                tauri::async_runtime::spawn(gate::take_over(app.clone()));
+                tauri::async_runtime::spawn(gate::take_over(app.clone(), self.id, None));
             }
             // a new host keeps the metronome going on its own clock
             if self.is_host {
@@ -572,6 +577,8 @@ impl Session {
             if waited && !self.rejoin_asked {
                 self.rejoin_asked = true;
                 tracing::warn!("still cut off: asking the UI to join the room again");
+                // (its code now, which may not be the one we came in by)
+                super::start::remember_seat(app, &self.room_state.code, self.net.token);
                 let _ = app.emit(
                     "room-lost",
                     json!({ "code": self.room_state.code, "password": self.room_state.password }),
@@ -791,7 +798,7 @@ impl Session {
         // everyone here counts, but what this same PC left behind: its seat is its own again
         // (a join that reached nobody and gave up, a connection that dropped). Anyone else
         // waits for that seat to be let go
-        let left_behind = ghosts_of(&self.peers, &join.candidates).len();
+        let left_behind = ghosts_of(&self.peers, &join.candidates, join.back).len();
         if self.member_count() as usize - left_behind >= self.room_state.max_peers as usize {
             return reject(ErrorKind::Full, "방이 가득 찼어요.");
         }
@@ -811,7 +818,7 @@ impl Session {
         // (it could not tell us it left; or its app came back in after losing the room):
         // that entry is a ghost. It goes first, for everyone, so that the newcomer is not
         // told of itself as someone already here, nor shown twice
-        for id in ghosts_of(&self.peers, &join.candidates) {
+        for id in ghosts_of(&self.peers, &join.candidates, join.back) {
             tracing::info!(
                 id,
                 "the same PC came back in: its old entry (never connected, or silent) goes"

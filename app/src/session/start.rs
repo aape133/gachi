@@ -19,15 +19,21 @@ pub(super) fn stun_servers() -> Vec<String> {
 
 /// Gets us into a room: gathers our addresses, then either opens a new code (create) or
 /// asks the host through the connection server (join), then opens UDP + audio and starts
-/// punching to everyone. Emits `connect-step` events for the UI.
-pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView, String> {
+/// punching to everyone. Emits `connect-step` events for the UI, with the page's number
+/// for the request (`req`): the steps of an older one, still under way, are not this one's.
+pub async fn start(
+    app: AppHandle,
+    intent: Intent,
+    gen: u64,
+    req: Option<u64>,
+) -> Result<RoomView, String> {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().clone();
     let self_ui = state.self_ui.lock().unwrap().clone();
     let step = |id: &str, st: &str, detail: String| {
         let _ = app.emit(
             "connect-step",
-            json!({ "id": id, "state": st, "detail": detail }),
+            json!({ "id": id, "state": st, "detail": detail, "req": req }),
         );
     };
     let cancelled = || state.join_gen.load(Ordering::SeqCst) != gen;
@@ -92,8 +98,23 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
         }
         Intent::Join { code, password } => {
             let gathered = gathered.as_ref().expect("not taken on join");
-            let (me, room_state, peers) =
-                join_room(&endpoint, code, password, gathered, &profile, &cancelled).await?;
+            let back = state
+                .seat
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(c, _)| c == code)
+                .map(|(_, t)| *t);
+            let (me, room_state, peers) = join_room(
+                &endpoint,
+                (code, password, back),
+                gathered,
+                &profile,
+                &cancelled,
+            )
+            .await?;
+            // let in: should we not get through, or drop out later, this is who comes back
+            remember_seat(&app, code, gathered.token);
             (me, room_state, peers, None, None)
         }
     };
@@ -160,9 +181,21 @@ pub async fn start(app: AppHandle, intent: Intent, gen: u64) -> Result<RoomView,
     // ends when it finds no room, and started first it could look before the room was there
     // and leave a room that never hears of anybody)
     let mut place = state.session.lock().await;
+    // (cancelled, or another room asked for, while that lock was waited for: the room is
+    // let go here, not put in place for a page that no longer waits for it)
+    if cancelled() {
+        drop(place);
+        let _ = tauri::async_runtime::spawn_blocking(move || drop(session)).await;
+        return Err(cancel_err());
+    }
     session
         .tasks
         .push(tauri::async_runtime::spawn(ticker(app.clone())));
+    // the code's connection is this room's from here (see `Gate::serve_for`)
+    let id = session.id;
+    if let Some(g) = session.gate.as_mut() {
+        g.serve_for(id);
+    }
     *place = Some(session);
     drop(place);
     Ok(view)
@@ -257,13 +290,20 @@ async fn create_room(
     Ok((room_state, o.gate, media))
 }
 
+/// The room we were let into (`code`) and our `token` in it, for when we come back in
+/// (see `JoinRequest::back`).
+pub(super) fn remember_seat(app: &AppHandle, code: &str, token: u32) {
+    let code = gachi_proto::code::normalize(code).unwrap_or_else(|| code.to_string());
+    *app.state::<AppState>().seat.lock().unwrap() = Some((code, token));
+}
+
 /// Joining: asks the host, through the connection server, to let us in (the request sealed
 /// to the host's key, the password inside the key). Gives our id, the room as the host
-/// describes it, and everyone in it.
+/// describes it, and everyone in it. `back`: the token we had in this room, coming back in
+/// (see `JoinRequest::back`).
 async fn join_room(
     endpoint: &signal::Endpoint,
-    code: &str,
-    password: &Option<String>,
+    (code, password, back): (&str, &Option<String>, Option<u32>),
     gathered: &Gathered,
     profile: &Profile,
     cancelled: &impl Fn() -> bool,
@@ -284,6 +324,10 @@ async fn join_room(
         ErrorKind::RateLimited | ErrorKind::Timeout => {
             for_now(crate::refusal::localize(kind, &message))
         }
+        // coming back: the seat that fills the room may be the one we left, which the host
+        // lets go of within seconds (one on an older version does not know us by `back`,
+        // nor does the connection server's count until the host has seen us go silent)
+        ErrorKind::Full if back.is_some() => for_now(crate::refusal::localize(kind, &message)),
         _ => crate::refusal::localize(kind, &message),
     };
     // first the host's join key (and whether the room has a password)
@@ -327,6 +371,7 @@ async fn join_room(
         aes: gachi_net::crypto::aes_offered(),
         seats: gachi_proto::signal::ROOM_MAX,
         nat: Some(crate::diagnose::nat_kind(gathered.mapping, gathered.public)),
+        back,
     };
     let sealed_with_kem = host_kem.is_some();
     let (sealed, answer_key) =

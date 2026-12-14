@@ -824,6 +824,75 @@ fn sending_does_not_allocate() {
     }
 }
 
+/// Leaving: from the moment `stop_audio` returns, nothing of our sound reaches the room,
+/// from the engine's sender or one a device reopen made, copies on a lossy link included,
+/// while both keep being called as an audio callback would.
+#[test]
+fn leaving_stops_every_sender_at_once() {
+    let (a, _b, mut b_rx) = connected_pair(&spawn_stun());
+    a.set_redundancy(2, true);
+    thread::sleep(Duration::from_millis(300));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    // two callbacks, as the room's engine and a reopened one: +0.25 until the stop has
+    // returned, −0.25 after (what must never arrive)
+    let callbacks: Vec<_> = [a.sender(), a.sender()]
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut sender)| {
+            let (stopped, done) = (stopped.clone(), done.clone());
+            thread::spawn(move || {
+                let mut f = Frame {
+                    channels: 2,
+                    frames: 32,
+                    ..Frame::EMPTY
+                };
+                let mut seq = i as u32 * 1_000_000;
+                while !done.load(Ordering::SeqCst) {
+                    let after = stopped.load(Ordering::SeqCst);
+                    f.data[..64].fill(if after { -0.25 } else { 0.25 });
+                    f.seq = seq;
+                    seq += 1;
+                    sender.send(&f);
+                    thread::sleep(Duration::from_micros(300));
+                }
+            })
+        })
+        .collect();
+    // sound arrives while the room goes on
+    let t = Instant::now();
+    let mut before = 0;
+    while t.elapsed() < Duration::from_millis(300) {
+        if b_rx.pop().is_ok() {
+            before += 1;
+        }
+    }
+    assert!(before > 100, "only {before} packets came before leaving");
+    assert!(a.stop_audio(), "a send under way was not waited out");
+    stopped.store(true, Ordering::SeqCst);
+    assert!(a.audio_stopped());
+    // what was on its way before the stop comes in; after that, nothing
+    thread::sleep(Duration::from_millis(100));
+    let mut late = Vec::new();
+    while let Ok(f) = b_rx.pop() {
+        late.push(f.data[0]);
+    }
+    assert!(
+        late.iter().all(|&s| s > 0.0),
+        "sound from after the stop arrived: {late:?}"
+    );
+    let t = Instant::now();
+    let mut after = 0;
+    while t.elapsed() < Duration::from_millis(400) {
+        if b_rx.pop().is_ok() {
+            after += 1;
+        }
+    }
+    done.store(true, Ordering::SeqCst);
+    callbacks.into_iter().for_each(|c| c.join().unwrap());
+    assert_eq!(after, 0, "{after} packets came after leaving");
+}
+
 /// From the sender's call to the packet in the receiver's mixer ring: the receive thread
 /// must pick each one up at once (it waits on the socket, not on a timer). Prints the
 /// figures (`cargo test -p gachi-net arrival -- --nocapture`).

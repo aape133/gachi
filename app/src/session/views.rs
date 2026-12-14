@@ -170,6 +170,7 @@ impl Session {
                 packet_frames: st.packet_frames,
                 daw: p.info.audio.is_some_and(|a| a.daw),
             },
+            copies: p.copies_since.is_some(),
             loss: st.loss_pct,
             outage_ms: st
                 .last_outage
@@ -207,8 +208,14 @@ impl Session {
             .collect()
     }
 
+    /// Which session this is (see [`RoomView::session`]).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn room_view(&self) -> RoomView {
         RoomView {
+            session: self.id,
             code: self.room_state.code.clone(),
             name: self.room_state.name.clone(),
             max_peers: self.room_state.max_peers,

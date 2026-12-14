@@ -205,6 +205,12 @@ const BLOCK: usize = 256;
 /// ~2.5 s of 18 tracks (a full room and the mix) at 48 kHz between the audio thread and the
 /// writer: a disk that stops for a moment (an antivirus scan, a drive waking up) loses nothing
 const RING_BLOCKS: usize = 8192;
+/// The most blocks that wait for the silence before them (see `write_loop`): ~256 MB, 11
+/// minutes of one track's sound or 46 seconds of 15 tracks'. Measured, 14 tracks that join
+/// a FLAC recording an hour in kept 21,000 (44 MB) waiting at most, 4 tracks 2,300 (5 MB),
+/// and as WAV 200. Past this, the blocks that come are lost (and said with the recording,
+/// as those the disk did not take).
+const HELD_MAX: usize = (256 << 20) / std::mem::size_of::<RecBlock>();
 
 /// How a recording is made.
 #[derive(Clone, Debug, Default)]
@@ -247,6 +253,8 @@ pub(crate) struct RecTap {
     /// the mix is wanted too
     pub mix: bool,
     dropped: Arc<AtomicU64>,
+    /// when it was asked for (see `RecClock`)
+    pub started: Instant,
 }
 
 impl RecTap {
@@ -295,6 +303,16 @@ impl RecTap {
         a.frames = 0;
     }
 
+    /// The recording reaches `pos` though no track has sound there: its end is silence
+    /// (it stopped while the DAW processed nothing). Every file is made that long.
+    pub fn end_at(&mut self, pos: u64) {
+        let mut end = RecBlock {
+            pos,
+            ..RecBlock::EMPTY
+        };
+        Self::flush(&mut self.tx, &self.dropped, &mut end);
+    }
+
     /// Pushes partial blocks (called once when recording stops).
     pub fn flush_all(&mut self) {
         let Self {
@@ -314,6 +332,9 @@ pub struct RecordingResult {
     pub seconds: f32,
     /// blocks lost because the disk could not keep up (should be 0)
     pub dropped_blocks: u64,
+    /// the most blocks that waited at once for the silence before them (see `write_loop`)
+    #[cfg_attr(not(test), expect(dead_code, reason = "measured by the tests; logged"))]
+    pub(crate) held_most: usize,
 }
 
 /// The writer side: a thread that drains the ring into one file per track.
@@ -335,18 +356,21 @@ impl Recorder {
         names: Arc<Mutex<HashMap<PeerId, String>>>,
         slots: usize,
     ) -> Result<(RecTap, Recorder), String> {
-        let part_frames = opts.format.part_frames();
-        Self::start_parts(dir, opts, sample_rate, names, slots, part_frames)
+        let limits = Limits {
+            part_frames: opts.format.part_frames(),
+            held_max: HELD_MAX,
+        };
+        Self::start_with(dir, opts, sample_rate, names, slots, limits)
     }
 
-    /// (`part_frames`: see [`RecFormat::part_frames`]; tests use small parts)
-    fn start_parts(
+    /// (tests use small parts, and hold few blocks)
+    fn start_with(
         dir: PathBuf,
         opts: RecOptions,
         sample_rate: u32,
         names: Arc<Mutex<HashMap<PeerId, String>>>,
         slots: usize,
-        part_frames: u64,
+        limits: Limits,
     ) -> Result<(RecTap, Recorder), String> {
         std::fs::create_dir_all(&dir)
             .map_err(|e| gachi_lang::tr!("rec.cant_create_recording", e))?;
@@ -359,22 +383,12 @@ impl Recorder {
             pos: 0,
             mix: opts.mix,
             dropped: dropped.clone(),
+            started: Instant::now(),
         };
         let said = error.clone();
         let thread = thread::Builder::new()
             .name("gachi-rec-writer".into())
-            .spawn(move || {
-                write_loop(
-                    rx,
-                    dir,
-                    opts,
-                    sample_rate,
-                    names,
-                    dropped,
-                    said,
-                    part_frames,
-                )
-            })
+            .spawn(move || write_loop(rx, dir, opts, sample_rate, names, dropped, said, limits))
             .map_err(|e| e.to_string())?;
         Ok((tap, Recorder { thread, error }))
     }
@@ -413,6 +427,15 @@ pub fn safe_name(s: &str) -> String {
     }
 }
 
+/// How much of a recording one file holds, and how many blocks may wait.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// frames to a file (see [`RecFormat::part_frames`])
+    part_frames: u64,
+    /// see [`HELD_MAX`]
+    held_max: usize,
+}
+
 /// What every track of one recording is written with.
 struct Files<'a> {
     dir: &'a Path,
@@ -440,6 +463,8 @@ struct Track {
     widened: bool,
     files: Vec<PathBuf>,
     mono: Vec<f32>,
+    /// its blocks that wait for the silence before them to be written (see `write_loop`)
+    held: VecDeque<RecBlock>,
 }
 
 impl Track {
@@ -456,7 +481,17 @@ impl Track {
             widened: false,
             files: Vec::new(),
             mono: Vec::new(),
+            held: VecDeque::new(),
         }
+    }
+
+    /// Silence up to where `b` starts, then its sound.
+    fn block(&mut self, f: &Files, b: &RecBlock) -> Result<(), String> {
+        let gap = b.pos.saturating_sub(self.written);
+        let frames = b.frames as usize;
+        self.put(f, None, gap)?;
+        self.widen(if b.channels == 1 { 1 } else { 2 })?;
+        self.put(f, Some(&b.data[..frames * 2]), frames as u64)
     }
 
     /// The track is `channels` wide from here. A file cannot change its width: a mono
@@ -544,6 +579,13 @@ impl Track {
     }
 }
 
+/// Drains the ring into the files. A track that joins late (or comes back after a long
+/// while) gets silence before its sound, so that every file lines up: an hour of it for one
+/// that joins an hour in, seconds of writing. Its blocks wait meanwhile (in `Track::held`),
+/// and the silence is written a second at a time, one track after the other, with the
+/// ring drained in between: the others' sound goes on to the disk as it comes. (Written in
+/// one go, with every block that came meanwhile waiting, 14 tracks that joined a FLAC
+/// recording an hour in kept 107,000 blocks, 220 MB, waiting: see [`HELD_MAX`].)
 #[allow(clippy::too_many_arguments)]
 fn write_loop(
     mut rx: rtrb::Consumer<RecBlock>,
@@ -553,7 +595,7 @@ fn write_loop(
     names: Arc<Mutex<HashMap<PeerId, String>>>,
     dropped: Arc<AtomicU64>,
     said: Arc<Mutex<Option<String>>>,
-    part_frames: u64,
+    limits: Limits,
 ) -> Result<RecordingResult, String> {
     let prefix = safe_prefix(&opts.prefix);
     let f = Files {
@@ -561,41 +603,18 @@ fn write_loop(
         prefix: &prefix,
         format: opts.format,
         sample_rate,
-        part_frames,
+        part_frames: limits.part_frames,
     };
-    let mut tracks: HashMap<PeerId, Track> = HashMap::new();
-    let mut order: Vec<PeerId> = Vec::new();
-    let mut end: u64 = 0;
-    let mut err: Option<String> = None;
-    // blocks taken off the ring while a long gap was being filled (see `fill`): first
-    let mut waiting: VecDeque<RecBlock> = VecDeque::new();
+    let mut w = Writer::new(&f, limits.held_max, &names, &dropped, &said);
     loop {
         let mut got = false;
-        while let Some(b) = waiting.pop_front().or_else(|| rx.pop().ok()) {
+        while let Ok(b) = rx.pop() {
             got = true;
-            if err.is_some() {
-                continue;
-            }
-            let channels = if b.channels == 1 { 1 } else { 2 };
-            let t = tracks
-                .entry(b.track)
-                .or_insert_with(|| new_track(&b, &mut order, &names, part_frames));
-            // a track that joins late (or had a gap) gets silence there, so all files line up
-            let gap = b.pos.saturating_sub(t.written);
-            let frames = b.frames as usize;
-            let wrote = fill(t, &f, gap, &mut rx, &mut waiting)
-                .and_then(|_| t.widen(channels))
-                .and_then(|_| t.put(&f, Some(&b.data[..frames * 2]), frames as u64));
-            match wrote {
-                Ok(()) => end = end.max(t.written),
-                Err(e) => {
-                    tracing::error!("recording: {e}");
-                    if let Ok(mut s) = said.lock() {
-                        *s = Some(e.clone());
-                    }
-                    err = Some(e);
-                }
-            }
+            w.take(b);
+        }
+        // a second of a late track's silence, then the ring again
+        if w.fill_step() {
+            continue;
         }
         if !got {
             if rx.is_abandoned() && rx.is_empty() {
@@ -603,6 +622,20 @@ fn write_loop(
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+    let Writer {
+        tracks,
+        order,
+        end,
+        err,
+        held_most,
+        ..
+    } = w;
+    if held_most > 0 {
+        tracing::info!(
+            held_most,
+            "recording: blocks waited for the silence before them"
+        );
     }
     let (files, err) = finish_tracks(&f, tracks, order, end, err);
     if let Some(e) = err {
@@ -617,33 +650,152 @@ fn write_loop(
         files,
         seconds: end as f32 / sample_rate as f32,
         dropped_blocks: dropped.load(Relaxed),
+        held_most,
     })
 }
 
-/// Writes `frames` frames of silence at the track's end, a second at a time, taking what
-/// the audio thread hands over meanwhile off the ring into `waiting`. A track that joins an
-/// hour into a recording gets an hour of it (it lines up with the others): seconds of
-/// writing (measured: 1 s for WAV, 3 s for FLAC), in which the ring (2.5 s of a full
-/// room) filled, and every track lost blocks.
-fn fill(
-    t: &mut Track,
-    f: &Files,
-    mut frames: u64,
-    rx: &mut rtrb::Consumer<RecBlock>,
-    waiting: &mut VecDeque<RecBlock>,
-) -> Result<(), String> {
-    let step = (f.sample_rate as u64).max(1);
-    while frames > 0 {
-        let n = frames.min(step);
-        t.put(f, None, n)?;
-        frames -= n;
-        if frames > 0 {
-            while let Ok(b) = rx.pop() {
-                waiting.push_back(b);
+/// The writer's side of a recording, between blocks (see `write_loop`).
+struct Writer<'a> {
+    f: &'a Files<'a>,
+    /// the silence written at once, between two drains of the ring: a second
+    step: u64,
+    tracks: HashMap<PeerId, Track>,
+    order: Vec<PeerId>,
+    /// tracks whose blocks wait for the silence before them, first come first
+    filling: VecDeque<PeerId>,
+    /// the recording's end so far
+    end: u64,
+    err: Option<String>,
+    /// blocks waiting, and the most that did at once (see [`HELD_MAX`])
+    held: usize,
+    held_most: usize,
+    held_max: usize,
+    names: &'a Mutex<HashMap<PeerId, String>>,
+    dropped: &'a AtomicU64,
+    said: &'a Mutex<Option<String>>,
+}
+
+impl<'a> Writer<'a> {
+    fn new(
+        f: &'a Files<'a>,
+        held_max: usize,
+        names: &'a Mutex<HashMap<PeerId, String>>,
+        dropped: &'a AtomicU64,
+        said: &'a Mutex<Option<String>>,
+    ) -> Self {
+        Self {
+            f,
+            step: (f.sample_rate as u64).max(1),
+            tracks: HashMap::new(),
+            order: Vec::new(),
+            filling: VecDeque::new(),
+            end: 0,
+            err: None,
+            held: 0,
+            held_most: 0,
+            held_max,
+            names,
+            dropped,
+            said,
+        }
+    }
+
+    /// A block from the ring: written, or waiting behind its track's silence.
+    fn take(&mut self, b: RecBlock) {
+        if self.err.is_some() {
+            return;
+        }
+        // (the recording's end, in silence: see `RecTap::end_at`)
+        if b.frames == 0 {
+            self.end = self.end.max(b.pos);
+            return;
+        }
+        let t = self
+            .tracks
+            .entry(b.track)
+            .or_insert_with(|| new_track(&b, &mut self.order, self.names, self.f.part_frames));
+        let waits = !t.held.is_empty() || b.pos.saturating_sub(t.written) > self.step;
+        if !waits {
+            let wrote = t.block(self.f, &b);
+            let written = t.written;
+            self.wrote(wrote, written);
+            return;
+        }
+        if self.held >= self.held_max {
+            if self.dropped.fetch_add(1, Relaxed) == 0 {
+                tracing::warn!("recording: too many blocks wait for the silence before them");
+            }
+            return;
+        }
+        if t.held.is_empty() {
+            self.filling.push_back(b.track);
+        }
+        t.held.push_back(b);
+        self.held += 1;
+        self.held_most = self.held_most.max(self.held);
+    }
+
+    /// A second of the first waiting track's silence, or its blocks once the silence is
+    /// written. `false`: none waits.
+    fn fill_step(&mut self) -> bool {
+        let Some(&id) = self.filling.front() else {
+            return false;
+        };
+        let Some(t) = self.tracks.get_mut(&id) else {
+            self.filling.pop_front();
+            return true;
+        };
+        if let Some(b) = t.held.front() {
+            let gap = b.pos.saturating_sub(t.written);
+            if gap > 0 {
+                let wrote = t.put(self.f, None, gap.min(self.step));
+                let written = t.written;
+                self.wrote(wrote, written);
+                return true;
+            }
+        }
+        // its silence is written: its blocks follow, up to one with a long gap again
+        let (mut wrote, mut more) = (Ok(()), false);
+        while let Some(b) = t.held.front() {
+            if b.pos.saturating_sub(t.written) > self.step {
+                more = true;
+                break;
+            }
+            let Some(b) = t.held.pop_front() else { break };
+            self.held -= 1;
+            wrote = t.block(self.f, &b);
+            if wrote.is_err() {
+                break;
+            }
+            self.end = self.end.max(t.written);
+        }
+        let written = t.written;
+        if !more {
+            self.filling.pop_front();
+        }
+        self.wrote(wrote, written);
+        true
+    }
+
+    /// After a write: the end so far, or what went wrong (said at once; nothing more is
+    /// written, and what waited is let go).
+    fn wrote(&mut self, wrote: Result<(), String>, written: u64) {
+        match wrote {
+            Ok(()) => self.end = self.end.max(written),
+            Err(e) => {
+                tracing::error!("recording: {e}");
+                if let Ok(mut s) = self.said.lock() {
+                    *s = Some(e.clone());
+                }
+                self.err = Some(e);
+                self.filling.clear();
+                for t in self.tracks.values_mut() {
+                    t.held.clear();
+                }
+                self.held = 0;
             }
         }
     }
-    Ok(())
 }
 
 /// The start of every file's name as it is given, less what a file name cannot have (it
