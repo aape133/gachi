@@ -639,6 +639,98 @@ fn flac_reads_back_exactly() {
 
 /// Silence is written as zeros are, in every format (only without each sample going
 /// through the conversion).
+/// Where the file system can (NTFS here), a WAV file's long silence is a hole: the file
+/// reads byte for byte as one with the zeros written, headers updated within it (every
+/// 10 s) and one that ends in it included, and takes a fraction of the disk.
+#[test]
+fn long_silence_in_a_wav_is_a_hole_that_reads_as_zeros() {
+    let channels = 2;
+    let sound = sine(4800, 48_000, 440.0, channels);
+    // 25 s: two header updates within it; then sound, then silence to the end
+    let quiet = 25 * 48_000;
+    let make = |name: &str, how: u8| {
+        let path = temp(name);
+        let mut s = Sink::create(&path, RecFormat::Wav { bits: 16 }, channels, 48_000).unwrap();
+        let Sink::Wav(w) = &mut s else { unreachable!() };
+        w.dither = Dither(7);
+        let sparse = w.sparse;
+        if how == 1 {
+            w.sparse = false;
+        }
+        for _ in 0..2 {
+            s.write(&sound).unwrap();
+            match how {
+                // zeros written as samples
+                2 => s.write(&vec![0.0; quiet as usize * channels]).unwrap(),
+                // silence: a hole (0), or zeros as bytes (1)
+                _ => s.silence(quiet, channels).unwrap(),
+            }
+        }
+        s.finish().unwrap();
+        (path, sparse)
+    };
+    let (holes, sparse) = make("holes", 0);
+    let (zeros, _) = make("zeros", 1);
+    let (written, _) = make("written", 2);
+    let read = |p: &std::path::Path| std::fs::read(p).unwrap();
+    let (h, z, w) = (read(&holes), read(&zeros), read(&written));
+    #[cfg(windows)]
+    let on_disk = {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+        let wide: Vec<u16> = holes.as_os_str().encode_wide().chain([0]).collect();
+        let mut high = 0u32;
+        // SAFETY: a path ending in 0, and a place for the high half that is ours
+        let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+        ((high as u64) << 32) | low as u64
+    };
+    for p in [&holes, &zeros, &written] {
+        let _ = std::fs::remove_file(p);
+    }
+    assert_eq!(h.len(), w.len(), "as long");
+    assert!(h == w, "the holes read as the zeros written");
+    assert!(z == w, "zeros written as bytes: the same file");
+    // the header says the whole of it (and is a WAV file's)
+    let r = hound::WavReader::new(std::io::Cursor::new(&h)).unwrap();
+    assert_eq!(r.duration(), 2 * (4800 + quiet as u32));
+    #[cfg(windows)]
+    if sparse {
+        assert!(
+            on_disk < h.len() as u64 / 4,
+            "{on_disk} bytes on the disk of {}",
+            h.len()
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = sparse;
+}
+
+/// A WAV file cut off right after a hole (the app going down, the file never finished):
+/// as long as its header says, as one with the zeros written would be.
+#[test]
+fn a_wav_cut_off_after_a_hole_is_as_long_as_its_header_says() {
+    let path = temp("cut-off");
+    let mut s = Sink::create(&path, RecFormat::Wav { bits: 16 }, 2, 48_000).unwrap();
+    s.write(&sine(48_000, 48_000, 440.0, 2)).unwrap();
+    // 12 s: the header gets the length within it
+    s.silence(12 * 48_000, 2).unwrap();
+    // gone without finishing (no drop: that finishes the file)
+    std::mem::forget(s);
+    let f = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let said = u32::from_le_bytes(f[40..44].try_into().unwrap()) as usize;
+    assert_eq!(
+        said,
+        13 * 48_000 * 4,
+        "the header has the length with the silence"
+    );
+    assert_eq!(f.len(), 44 + said, "the file is as long");
+    assert!(
+        f[44 + 48_000 * 4..].iter().all(|&b| b == 0),
+        "the silence reads as zeros"
+    );
+}
+
 #[test]
 fn silence_makes_the_file_zeros_make() {
     let formats = [

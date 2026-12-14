@@ -532,6 +532,30 @@ struct LateJoin {
     /// from the stop to the files written
     finish: Duration,
     lengths: Vec<u64>,
+    /// the process's own memory (see [`process_memory`]): when they join, the most while
+    /// their blocks wait, and once the files are written
+    memory: [Option<usize>; 3],
+}
+
+/// This process's memory of its own (private bytes), for the measurements.
+#[cfg(windows)]
+fn process_memory() -> Option<usize> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the counters are this function's own, of the size said
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    (ok != 0).then_some(c.PagefileUsage)
+}
+
+#[cfg(not(windows))]
+fn process_memory() -> Option<usize> {
+    None
 }
 
 /// A recording `late_s` seconds long so far, of `existing` tracks, that `joining` more join
@@ -591,6 +615,8 @@ fn late_join(
         thread::sleep(Duration::from_millis(1));
     }
     let before = t.elapsed();
+    let joined = process_memory();
+    let mut most = joined;
     // then everyone, in real time
     let t = Instant::now();
     let blocks = after_s * 48_000 / BLOCK as u64;
@@ -598,6 +624,10 @@ fn late_join(
         let due = Duration::from_secs_f64(i as f64 * BLOCK as f64 / 48_000.0);
         if let Some(wait) = due.checked_sub(t.elapsed()) {
             thread::sleep(wait);
+        }
+        // (a quarter of a second apart)
+        if i % 47 == 0 {
+            most = most.max(process_memory());
         }
         let data = sound(tap.pos);
         for (slot, &track) in tracks.iter().enumerate() {
@@ -610,6 +640,7 @@ fn late_join(
     let t = Instant::now();
     let r = rec.finish().unwrap();
     let finish = t.elapsed();
+    let memory = [joined, most, process_memory()];
     let lengths = r
         .files
         .iter()
@@ -644,7 +675,95 @@ fn late_join(
         dropped: r.dropped_blocks,
         finish,
         lengths,
+        memory,
     }
+}
+
+/// Past the most blocks that may wait (see [`HELD_MAX`]), the blocks that come are lost:
+/// as many as are counted (the number the user is told with the recording), silence in
+/// their place, and every file still as long as the others.
+#[test]
+fn blocks_past_the_waiting_cap_are_lost_and_counted() {
+    let dir = std::env::temp_dir().join(format!("gachi-rec-held-cap-{}", std::process::id()));
+    let names = Arc::new(Mutex::new(HashMap::from([
+        (SELF_TRACK, "me".to_string()),
+        (7, "late".to_string()),
+    ])));
+    // a track that joins 5 s in sends 300 blocks; 100 may wait for its silence
+    const LATE: u64 = 1000 * BLOCK as u64;
+    const SENT: usize = 300;
+    const HELD: usize = 100;
+    let block = |track, pos| RecBlock {
+        track,
+        pos,
+        frames: BLOCK as u16,
+        channels: 2,
+        data: [0.5; BLOCK * 2],
+    };
+    // all of it in the ring before the writer looks: the late track's blocks all come
+    // while its silence is still to be written
+    let (mut tx, rx) = rtrb::RingBuffer::new(4096);
+    let (mut pos, mut sent) = (0, 0);
+    while sent < SENT {
+        tx.push(block(SELF_TRACK, pos)).unwrap();
+        if pos >= LATE {
+            tx.push(block(7, pos)).unwrap();
+            sent += 1;
+        }
+        pos += BLOCK as u64;
+    }
+    drop(tx);
+    let format = RecFormat::Wav { bits: 32 };
+    let limits = Limits {
+        part_frames: format.part_frames(),
+        held_max: HELD,
+    };
+    let said = Arc::new(Mutex::new(None));
+    // (made by `Recorder::start`, which this goes past)
+    std::fs::create_dir_all(&dir).unwrap();
+    let r = write_loop(
+        rx,
+        dir.clone(),
+        float(""),
+        48_000,
+        names,
+        Arc::new(AtomicU64::new(0)),
+        said.clone(),
+        limits,
+    )
+    .unwrap();
+    assert_eq!(r.held_most, HELD);
+    assert_eq!(
+        r.dropped_blocks,
+        (SENT - HELD) as u64,
+        "every block lost is counted"
+    );
+    assert!(said.lock().unwrap().is_none(), "not a failed recording");
+    // which blocks of each file sound
+    let sounding = |name: &str| -> Vec<usize> {
+        let s: Vec<f32> = hound::WavReader::open(dir.join(name))
+            .unwrap()
+            .samples::<f32>()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(s.len() as u64, pos * 2, "{name}: as long as the recording");
+        s.chunks(BLOCK * 2)
+            .enumerate()
+            .filter(|(_, b)| b.iter().all(|&v| v == 0.5))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let (me, late) = (sounding("00 me.wav"), sounding("01 late.wav"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(me, (0..(pos / BLOCK as u64) as usize).collect::<Vec<_>>());
+    let joined = (LATE / BLOCK as u64) as usize;
+    assert_eq!(
+        late,
+        (joined..joined + HELD).collect::<Vec<_>>(),
+        "silent before it joined, its sound for the blocks that waited, silence where the \
+         lost ones were"
+    );
+    assert_eq!(SENT - late.len(), r.dropped_blocks as usize);
 }
 
 /// Tracks that join an hour into a recording, several at once:
@@ -661,14 +780,19 @@ fn late_joiners_an_hour_in() {
     for (what, format, existing, joining) in runs {
         let m = late_join(format, existing, joining, 3600, 40);
         let block = std::mem::size_of::<RecBlock>();
+        let mb = |m: Option<usize>| m.map_or("?".into(), |b| format!("{:.0}", b as f64 / 1e6));
         println!(
             "{what}: {existing} tracks for an hour ({:.1} s to write), then {joining} join: \
-             at most {} blocks held ({:.1} MB), {} lost, {:.2} s from the stop to the files",
+             at most {} blocks held ({:.1} MB), {} lost, {:.2} s from the stop to the files; \
+             the process {} MB when they join, at most {} MB while they wait, {} MB after",
             m.before.as_secs_f64(),
             m.held_most,
             (m.held_most * block) as f64 / 1e6,
             m.dropped,
             m.finish.as_secs_f64(),
+            mb(m.memory[0]),
+            mb(m.memory[1]),
+            mb(m.memory[2]),
         );
         let want = 48_000 * 3640;
         assert!(m.lengths.iter().all(|&n| n == want), "{:?}", m.lengths);

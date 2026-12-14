@@ -47,6 +47,18 @@ fn holes_are_filled_by_name() {
         "3 of 3, {other} {"
     );
     assert_eq!(fill("no holes", &[]), "no holes");
+    let one: &dyn Display = &1;
+    assert_eq!(
+        fill("{n} {n|file|files}", &[("n", n)]),
+        "3 files",
+        "a word that follows its number"
+    );
+    assert_eq!(fill("{n} {n|file|files}", &[("n", one)]), "1 file");
+    assert_eq!(
+        fill("{m|a|b}", &[("n", one)]),
+        "{m|a|b}",
+        "no value: as written"
+    );
 }
 
 #[test]
@@ -72,7 +84,8 @@ fn holes(s: &str) -> BTreeSet<String> {
     while let Some(i) = rest.find('{') {
         rest = &rest[i + 1..];
         if let Some(j) = rest.find('}') {
-            let name = &rest[..j];
+            // ({n|file|files}: the hole is n)
+            let name = rest[..j].split('|').next().unwrap_or_default();
             if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 out.insert(name.to_string());
             }

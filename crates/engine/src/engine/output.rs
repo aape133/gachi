@@ -190,6 +190,30 @@ impl OutputProcessor {
         }
     }
 
+    /// DAW mode: a block of `frames` came at `now`, the one before it at `last` (see
+    /// `run_bridge`). After a stop of the DAW (none for longer than `stall`), what was asked
+    /// for in the stop happens first, as of when it was asked for, and then the stop is made
+    /// up for ([`Self::after_stall`]): a recording ended in the stop keeps the silence up to
+    /// its end, one started in it takes none of the stop before it, as when the DAW goes on
+    /// later. Done in the block, as before, they were taken for a running DAW's whenever the
+    /// DAW went on within the bridge's wait for a block (50 ms): a recording ended 315 ms
+    /// into a stop kept 704 frames of its 15,824. `true` after a stop.
+    pub(super) fn block_after(
+        &mut self,
+        last: Instant,
+        now: Instant,
+        frames: u64,
+        rate: u32,
+        stall: Duration,
+    ) -> bool {
+        if now.saturating_duration_since(last) <= stall {
+            return false;
+        }
+        self.apply_commands_between(Some(Between { last, stall, rate }));
+        self.after_stall(now, frames, rate);
+        true
+    }
+
     pub(super) fn apply_commands(&mut self) {
         self.apply_commands_between(None);
     }

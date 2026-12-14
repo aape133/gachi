@@ -85,6 +85,10 @@ pub struct Settings {
     /// also one file of everyone together, as heard here
     #[serde(default = "yes")]
     pub rec_mix: bool,
+    /// the folder recordings go to, as picked in Windows' own picker (see
+    /// `pick_recordings_folder`); "" = the default, Documents\gachi\<the language's name>
+    #[serde(default)]
+    pub rec_dir: String,
     /// how the sound is encrypted: "hardware" (AES-256-GCM with whoever has AES in the
     /// processor too, else ChaCha20-Poly1305) or "software" (ChaCha20-Poly1305 with
     /// everybody). As strong either way; from the next room on
@@ -179,6 +183,7 @@ impl Default for Settings {
             rec_format: default_rec_format(),
             rec_bits: default_rec_bits(),
             rec_mix: true,
+            rec_dir: String::new(),
             cipher: default_cipher(),
             language: default_language(),
         }
@@ -203,7 +208,8 @@ impl Settings {
                             obj.remove(*k);
                         });
                     }
-                    if let Err(e) = s.apply_patch(&v) {
+                    // (the file's own: a folder picked is read back, see `merge`)
+                    if let Err(e) = s.merge(&v, false) {
                         tracing::warn!("settings file ignored: {e}");
                     }
                 }
@@ -278,11 +284,23 @@ impl Settings {
 
     /// Merges known keys from a partial JSON object (what the UI sends).
     pub fn apply_patch(&mut self, patch: &serde_json::Value) -> Result<(), String> {
+        self.merge(patch, true)
+    }
+
+    /// Merges known keys from a partial JSON object: the page's (`from_page`), or the
+    /// settings file's.
+    fn merge(&mut self, patch: &serde_json::Value, from_page: bool) -> Result<(), String> {
         let mut v = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
         if let (Some(obj), Some(p)) = (v.as_object_mut(), patch.as_object()) {
             for (k, val) in p {
                 // the connection server comes from the build only: the UI cannot point the
                 // app at another one (nor could a script that got into the page)
+                // the recordings' folder is one picked in Windows' own picker, or none (the
+                // default): not a path the page names. (The file's is the one picked: read
+                // back, or the app forgot it at each start.)
+                if from_page && k == "recDir" && val.as_str() != Some("") {
+                    continue;
+                }
                 if obj.contains_key(k) && !NOT_SAVED.contains(&k.as_str()) {
                     obj.insert(k.clone(), val.clone());
                 }
@@ -371,6 +389,22 @@ pub fn parse_output(s: &str) -> (usize, usize) {
 mod tests {
     use super::*;
 
+    /// The recordings' folder: picked in Windows' picker only. The page can put it back to
+    /// the default, not name another (a script that got into it would choose where files
+    /// are written).
+    #[test]
+    fn the_recordings_folder_is_not_named_by_the_page() {
+        let mut s = Settings::default();
+        assert_eq!(s.rec_dir, "", "the default folder at first");
+        s.apply_patch(&serde_json::json!({ "recDir": "C:\\Windows", "recMix": false }))
+            .unwrap();
+        assert_eq!(s.rec_dir, "", "not named by the page");
+        assert!(!s.rec_mix, "the rest of the change still holds");
+        s.rec_dir = "D:\\Jam".into();
+        s.apply_patch(&serde_json::json!({ "recDir": "" })).unwrap();
+        assert_eq!(s.rec_dir, "", "back to the default");
+    }
+
     #[test]
     fn saves_and_loads_without_the_server() {
         let dir = std::env::temp_dir().join(format!("gachi-settings-{}", std::process::id()));
@@ -379,6 +413,7 @@ mod tests {
             name: "민지".into(),
             theme: "light".into(),
             server: "somewhere.else:1".into(),
+            rec_dir: "D:\\녹음".into(),
             ..Settings::default()
         };
         s.save(&path).unwrap();
@@ -386,6 +421,10 @@ mod tests {
         assert!(!text.contains("somewhere.else"), "server is not saved");
         let back = Settings::load(&path);
         assert_eq!((back.name.as_str(), back.theme.as_str()), ("민지", "light"));
+        assert_eq!(
+            back.rec_dir, "D:\\녹음",
+            "the folder picked, at the next start too"
+        );
         assert_eq!(back.server, Settings::default().server);
         std::fs::write(&path, "{ broken").unwrap();
         assert_eq!(

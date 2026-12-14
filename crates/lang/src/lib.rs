@@ -143,7 +143,9 @@ pub fn text(key: &'static str) -> &'static str {
         .map_or(key, String::as_str)
 }
 
-/// `{name}` holes filled in; one without a value stays as written.
+/// `{name}` holes filled in; one without a value stays as written. `{n|file|files}`: the
+/// first word when `n` is 1, else the second (for a language that has such words:
+/// "{n} {n|file|files}").
 pub fn fill(s: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(s.len() + 16);
     let mut rest = s;
@@ -151,12 +153,26 @@ pub fn fill(s: &str, args: &[(&str, &dyn Display)]) -> String {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
         match after.find('}').and_then(|close| {
+            let (name, forms) = match after[..close].split_once('|') {
+                Some((name, forms)) => (name, forms.split_once('|')),
+                None => (&after[..close], None),
+            };
             args.iter()
-                .find(|(k, _)| *k == &after[..close])
-                .map(|(_, v)| (close, v))
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| (close, v, forms))
         }) {
-            Some((close, v)) => {
-                out.push_str(&v.to_string());
+            Some((close, v, forms)) => {
+                let v = v.to_string();
+                out.push_str(match forms {
+                    Some((one, other)) => {
+                        if v == "1" {
+                            one
+                        } else {
+                            other
+                        }
+                    }
+                    None => &v,
+                });
                 rest = &after[close + 1..];
             }
             None => {

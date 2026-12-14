@@ -961,5 +961,8 @@ mod daw_tests;
 #[cfg(test)]
 mod monitor_tests;
 
+#[cfg(test)]
+mod rec_stop_tests;
+
 #[cfg(all(test, windows, feature = "asio"))]
 mod asio_tests;

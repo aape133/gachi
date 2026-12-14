@@ -208,8 +208,10 @@ const RING_BLOCKS: usize = 8192;
 /// The most blocks that wait for the silence before them (see `write_loop`): ~256 MB, 11
 /// minutes of one track's sound or 46 seconds of 15 tracks'. Measured, 14 tracks that join
 /// a FLAC recording an hour in kept 21,000 (44 MB) waiting at most, 4 tracks 2,300 (5 MB),
-/// and as WAV 200. Past this, the blocks that come are lost (and said with the recording,
-/// as those the disk did not take).
+/// and as WAV 20 (its silence a hole: see `recfile::make_sparse`; written as zeros, 10,500
+/// on a slower drive). Past this, the blocks that come are lost (and said with the
+/// recording, as those the disk did not take: see
+/// `blocks_past_the_waiting_cap_are_lost_and_counted`).
 const HELD_MAX: usize = (256 << 20) / std::mem::size_of::<RecBlock>();
 
 /// How a recording is made.

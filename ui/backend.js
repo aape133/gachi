@@ -102,6 +102,12 @@
   }
 
   /* ═══════════════════ Native (Tauri) ═══════════════════ */
+  /** The app's events the page hears for as long as it is open (the others: `listen` of
+   *  their own). Every event the app sends must be heard: a test in the app (page_events)
+   *  reads this list. 'close-wait' was missing from it: the window closed in a recording
+   *  stayed open, and the recording and our sound to the room went on */
+  const APP_EVENTS = ['stats', 'peer-joined', 'peer-left', 'chat', 'settings', 'notice', 'room', 'room-lost', 'kicked', 'metronome', 'recording', 'close-wait'];
+
   class TauriBackend extends BaseBackend {
     constructor() {
       super();
@@ -112,14 +118,14 @@
       this.settings = {
         device: '', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2', outputChannel: '1-2',
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3, name: '나', instrument: '기타',
-        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, cipher: 'hardware',
+        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware',
         // (the saved language: the app hands it to the page before it runs)
         language: window.GACHI_LANG || 'auto',
       };
       this.self = { gain: 0, level: 0, muted: false, monitor: false, monitorDb: 0, own: true, rec: true };
       this._devices = { devices: [], hasAsio: true };
       this.devicesLoaded = false;
-      ['stats', 'peer-joined', 'peer-left', 'chat', 'settings', 'notice', 'room', 'room-lost', 'kicked', 'metronome', 'recording'].forEach((ev) =>
+      APP_EVENTS.forEach((ev) =>
         listen(ev, (e) => {
           if (ev === 'settings') this.settings = e.payload;
           // in a room: our real input+output buffer (the driver may differ from the setting)
@@ -138,6 +144,18 @@
           if (ev === 'stats' && 'feedback' in e.payload) this._feedback = !!e.payload.feedback;
           this.emit(ev, e.payload);
         }));
+      // the steps of the joins under way, to the one each is for (see `joinRoom`). One ear
+      // for as long as the page is open: one per join, made before the join was asked for,
+      // let a cancel reach the app before the join it cancelled (which then went ahead),
+      // and a join asked for later reach it first (and be taken over by the earlier one)
+      this._joins = new Set();
+      listen('connect-step', (e) => {
+        const { id, state, detail, req } = e.payload;
+        for (const j of this._joins) {
+          if (j.req != null && req != null && j.req !== req) continue;
+          j.onStep?.(id, state, detail);
+        }
+      });
       // settings first (instant): the home screen shows the saved name right away;
       // the device list (slower: ASIO drivers load) follows
       this.ready = false;
@@ -198,10 +216,11 @@
       this.emit('settings', this.getSettings());
       return this._devices.hasAsio;
     }
+    /** → once the app has it (callers that need it applied first wait for it) */
     updateSettings(patch) {
       Object.assign(this.settings, patch);
       this.emit('settings', this.getSettings());
-      this.call('update_settings', { patch }).catch((e) => console.error(e));
+      return this.call('update_settings', { patch }).catch((e) => console.error(e));
     }
     checkNetwork() { return this.call('check_network'); }
     /** rooms open on this network: [{code, name, host, locked, members, max_peers}] */
@@ -212,11 +231,10 @@
     /** `req`: the page's number for the request: the steps of another one, still under way
      *  in the app, are not shown for this one */
     async joinRoom(code, onStep, password, req) {
-      const un = await this._listen('connect-step', (e) => {
-        if (req != null && e.payload.req != null && e.payload.req !== req) return;
-        onStep?.(e.payload.id, e.payload.state, e.payload.detail);
-      });
-      try { return await this.call('join_room', { code, password: password || null, req: req ?? null }); } finally { un(); }
+      // (asked for at once, in the order the page asks: nothing waited for before it)
+      const j = { req: req ?? null, onStep };
+      this._joins.add(j);
+      try { return await this.call('join_room', { code, password: password || null, req: req ?? null }); } finally { this._joins.delete(j); }
     }
     cancelJoin() { this.call('cancel_join'); }
     /** leaving: → true once nothing more of our sound goes to the room. `session`: only
@@ -252,6 +270,10 @@
     setRecording(on) { return this.call('set_recording', { on }); }
     playTestTone() { return this.call('play_test_tone'); }
     openRecordings() { return this.call('open_recordings'); }
+    /** the recordings' folder: { path, picked, missing, defaultPath } */
+    recordingsFolder() { return this.call('recordings_folder'); }
+    /** Windows' folder picker: → the folder picked (kept already), or null (cancelled) */
+    pickRecordingsFolder() { return this.call('pick_recordings_folder'); }
     openLogs() { this.call('open_logs').catch(() => {}); }
     openRepo() { this.call('open_repo').catch(() => {}); }
     appVersion() { return this.call('app_version'); }
@@ -277,7 +299,7 @@
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3,
         name: WORDS.me, instrument: WORDS.inst, metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620,
         // ?theme=dark|light: the preview (and the website's demo) in that look
-        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, cipher: 'hardware',
+        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware',
         // ?lang=en / ?lang=ja: the preview in another language
         language: new URLSearchParams(location.search).get('lang') || 'auto',
       };
@@ -457,9 +479,20 @@
     }
     async playTestTone() { /* native: plays a 1 kHz sine on the output */ }
     async openRecordings() {}
+    async recordingsFolder() {
+      const def = 'C:\\Users\\me\\Documents\\gachi\\Recordings';
+      const picked = this.settings.recDir || '';
+      return { path: picked || def, picked: !!picked, missing: /missing|nodrive/i.test(picked), driveMissing: /nodrive/i.test(picked), defaultPath: def };
+    }
+    async pickRecordingsFolder() {
+      await wait(300);
+      this.settings.recDir = 'D:\\Jam\\Recordings';
+      this.emit('settings', this.getSettings());
+      return this.settings.recDir;
+    }
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.6'; }
+    async appVersion() { return '0.12.7'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

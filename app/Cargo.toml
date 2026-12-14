@@ -47,6 +47,9 @@ aws-lc-rs.workspace = true
 # the local date and time (log and recording names): the system's own clock, see clock.rs
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+# Windows' own folder picker (the recordings' folder, see folder_pick.rs): the version Tauri
+# brings already (nothing new in the tree)
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

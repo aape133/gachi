@@ -31,13 +31,15 @@ asio-sys = { version = "0.4", optional = true }
 [target.'cfg(windows)'.dependencies]
 # DAW mode: the plugin's blocks drive the engine instead of an audio device
 gachi-bridge.workspace = true
-# (a driver's channel names, read in the system's code page)
-windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
+# (a driver's channel names, read in the system's code page; a WAV file's long silence
+# left as a hole, see recfile.rs)
+windows-sys = { version = "0.101", features = ["Win32_Globalization", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]
 # reads our WAV files back in the tests (FLAC: libFLAC's own decoder)
 hound = "3.5.1"
 
 [target.'cfg(windows)'.dev-dependencies]
-# (this process's threads, counted in the tests on this PC's own ASIO driver)
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+# (this process's threads, counted in the tests on this PC's own ASIO driver; its memory,
+# measured with an hour of recording)
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

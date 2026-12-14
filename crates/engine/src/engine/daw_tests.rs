@@ -757,6 +757,70 @@ fn a_recording_keeps_time_through_a_stop_of_the_daw() {
     );
 }
 
+/// `n` blocks of the plugin, every sample `value`, about as a DAW at 64 frames hands them.
+fn daw_blocks(plugin: &mut gachi_bridge::PluginEnd, n: usize, value: f32) {
+    let mut down = [0f32; 64 * 2];
+    for _ in 0..n {
+        plugin.write_up(&[value; 64 * 2]);
+        thread::sleep(Duration::from_micros(1300));
+        plugin.read_down(&mut down);
+    }
+}
+
+/// The DAW goes on 6 ms after a recording was ended in its stop (within the bridge's wait
+/// for a block): the recording keeps its silence up to its end all the same, in our track
+/// and the mix, and none of the sound after it. It lost the silence (704 frames of
+/// 15,914), five times in five.
+#[test]
+fn a_recording_ended_in_a_stop_keeps_its_end_when_the_daw_goes_on_at_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-recgo-{}", std::process::id()),
+    );
+    let mut engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let dir = std::env::temp_dir().join(format!("gachi-engine-test-recgo-{}", std::process::id()));
+    daw_blocks(&mut plugin, 10, 0.1);
+    let opts = RecOptions {
+        prefix: "test".into(),
+        format: crate::RecFormat::Wav { bits: 16 },
+        mix: true,
+    };
+    engine
+        .start_recording(dir.clone(), opts, Arc::new(Mutex::new(HashMap::new())))
+        .expect("the plugin is there");
+    daw_blocks(&mut plugin, 11, 0.1);
+    // (the last block came about 1.3 ms before this)
+    let t = Instant::now();
+    thread::sleep(Duration::from_millis(315));
+    let go_on = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(6));
+        daw_blocks(&mut plugin, 50, 0.5);
+        plugin
+    });
+    let ran = t.elapsed().as_secs_f64() + 0.0013;
+    let r = engine.stop_recording().expect("recording").expect("saved");
+    drop(go_on.join().unwrap());
+    let want = 704.0 + ran * 48_000.0;
+    assert_eq!(r.files.len(), 2, "our track and the mix");
+    for f in &r.files {
+        let mut w = hound::WavReader::open(f).unwrap();
+        let frames = w.duration() as f64;
+        assert!(
+            (frames - want).abs() < 0.01 * 48_000.0,
+            "{frames} frames, {want:.0} expected"
+        );
+        // (0.5 is the sound after the end)
+        assert!(w
+            .samples::<i16>()
+            .all(|s| s.unwrap().unsigned_abs() < 9_000));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A recording started or ended while the DAW processes nothing takes the part of the stop
 /// it ran for: none of the stop before it began (it had 0.4 s of it), all of it up to its
 /// end (it lost the last 0.4 s). Its track and the mix alike.

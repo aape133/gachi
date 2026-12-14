@@ -132,6 +132,8 @@ const WAVE_FLOAT: u16 = 3;
 
 pub(crate) struct WavSink {
     out: BufWriter<File>,
+    /// the file is sparse (see [`make_sparse`]): long silence is left as a hole
+    sparse: bool,
     bits: u8,
     channels: usize,
     sample_rate: u32,
@@ -152,13 +154,53 @@ pub(crate) struct WavSink {
 /// it is empty, and players open it as such).
 const WAV_HEADER_EVERY_S: usize = 10;
 
+/// Silence at least this long (bytes) is a hole in a sparse file, not zeros written: the
+/// file system's own unit (64 KB on NTFS), below which a hole saves nothing.
+const HOLE_MIN: u64 = 1 << 16;
+
+/// Makes `file` sparse where its file system can (NTFS, ReFS): silence skipped over is a
+/// hole then, read as zeros and never written. A track that joins an hour into a WAV
+/// recording gets an hour of silence before its sound: 0.7 GB of zeros, and four at once
+/// 2.8 GB, which held up a slower drive long enough (seconds) for the sound that came
+/// meanwhile to be lost, everyone's. `false`: it cannot (FAT, exFAT…), and zeros are
+/// written as before.
+#[cfg(windows)]
+fn make_sparse(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    let mut got = 0u32;
+    // SAFETY: the handle is `file`'s own, open for writing; nothing goes in or out but the
+    // count of bytes returned, which is ours
+    unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut got,
+            std::ptr::null_mut(),
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn make_sparse(_: &File) -> bool {
+    false
+}
+
 impl WavSink {
     fn create(path: &Path, bits: u8, channels: usize, sample_rate: u32) -> Result<Self, String> {
-        let mut out = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
+        let file = File::create(path).map_err(|e| e.to_string())?;
+        let sparse = make_sparse(&file);
+        let mut out = BufWriter::new(file);
         out.write_all(&wav_header(bits, channels, sample_rate, 0, false))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             out,
+            sparse,
             bits,
             channels,
             sample_rate,
@@ -208,11 +250,28 @@ impl WavSink {
     }
 
     /// `samples` samples of silence: zero bytes, whatever the depth (and no dither: there
-    /// is none on silence).
+    /// is none on silence). In a sparse file, a long one is a hole: skipped over, not
+    /// written (the file reads the same).
     fn silence(&mut self, mut samples: u64) -> Result<(), String> {
         static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
         let width = self.bits as u64 / 8;
         let frame = self.channels as u64 * width;
+        if self.sparse && samples * width >= HOLE_MIN {
+            self.out
+                .seek(SeekFrom::Current((samples * width) as i64))
+                .map_err(io)?;
+            // the file as long as that at once (a hole still: nothing written), so that one
+            // cut off here (the app going down) is as long as its header says
+            let at = self.out.stream_position().map_err(io)?;
+            self.out.get_ref().set_len(at).map_err(io)?;
+            self.data += samples * width;
+            self.since_header += samples as usize;
+            if self.since_header >= self.header_every && self.data.is_multiple_of(frame) {
+                self.since_header = 0;
+                self.header_now(false).map_err(io)?;
+            }
+            return Ok(());
+        }
         while samples > 0 {
             let n = samples.min(ZEROS.len() as u64 / width);
             self.out
@@ -229,23 +288,33 @@ impl WavSink {
         Ok(())
     }
 
-    /// The header again, with the length so far; `last`: the file ends here.
+    /// The header again, with the length so far; `last`: the file ends here. (Back to
+    /// where the samples go on after: not the file's end, which is before a hole not yet
+    /// followed by anything.)
     fn header_now(&mut self, last: bool) -> std::io::Result<()> {
         let head = wav_header(self.bits, self.channels, self.sample_rate, self.data, last);
+        let at = self.out.stream_position()?;
         self.out.seek(SeekFrom::Start(0))?;
         self.out.write_all(&head)?;
-        self.out.seek(SeekFrom::End(0))?;
+        self.out.seek(SeekFrom::Start(at))?;
         self.out.flush()
     }
 
     /// The file's end: a byte to make the samples an even length (each part of a WAV
-    /// file is), and the header with the lengths.
+    /// file is), and the header with the lengths. A file that ends in a hole gets its
+    /// length (nothing written for it: the hole stays one).
     fn close(&mut self) -> std::io::Result<()> {
         self.done = true;
         if self.data % 2 == 1 {
             self.out.write_all(&[0])?;
         }
-        self.header_now(true)
+        self.header_now(true)?;
+        let end = self.out.stream_position()?;
+        let file = self.out.get_ref();
+        if file.metadata()?.len() < end {
+            file.set_len(end)?;
+        }
+        Ok(())
     }
 
     fn finish(mut self) -> Result<(), String> {

@@ -46,7 +46,13 @@
   function tr(key, vars) {
     let s = words[key] ?? FILES[BASE][key];
     if (s == null) { console.warn('[i18n] no such key:', key); s = key; }
-    return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
+    // {n}: the value; {n|file|files}: the first word when n is 1, else the second (a
+    // language that has such words writes them so: "{n} {n|file|files}")
+    return vars ? s.replace(/\{(\w+)(?:\|([^|{}]*)\|([^{}]*))?\}/g, (m, k, one, other) => {
+      if (!(k in vars)) return m;
+      const v = String(vars[k]);
+      return one === undefined ? v : v === '1' ? one : other;
+    }) : s;
   }
 
   const ATTRS = [['i18nTitle', 'title'], ['i18nPlaceholder', 'placeholder'], ['i18nAria', 'aria-label']];

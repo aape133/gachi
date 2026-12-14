@@ -183,14 +183,15 @@ pub(super) fn run_bridge(
             } else {
                 n
             } as u32;
-            // the first block after a stop of the DAW: what came from the others meanwhile
-            // is old, and the recording has a gap to fill
+            // the first block after a stop of the DAW: what was asked for in the stop
+            // happens as of then, what came from the others meanwhile is old, and the
+            // recording has a gap to fill (see `block_after`)
             let now = Instant::now();
-            if let Some(gap) = last_block.replace(now).map(|t| now - t) {
+            if let Some(last) = last_block.replace(now) {
                 // (in the engine's frames, which the recording counts in)
-                if gap > stall_after(frames, sample_rate) {
-                    tracing::info!(?gap, "the DAW processes again");
-                    output.after_stall(now, frames as u64, sample_rate);
+                let stall = stall_after(frames, sample_rate);
+                if output.block_after(last, now, frames as u64, sample_rate, stall) {
+                    tracing::info!(gap = ?(now - last), "the DAW processes again");
                 }
             }
             let t = input.cb.load.begin();

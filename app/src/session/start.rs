@@ -55,6 +55,12 @@ pub async fn start(
     // (a reopen of the old room's device under way: wait it out, so that it is not still
     // opening the driver when we do)
     let _device = state.device_gate.lock().await;
+    // (cancelled, or taken over by a newer request, meanwhile: the room there is now, which
+    // may be that newer one's, is not ours to let go. Two asked for at once reach the gate
+    // in either order: the older one, coming second, let go of the newer one's room)
+    if cancelled() {
+        return Err(cancel_err());
+    }
     // one session at a time, and the settings screen's preview must release the device
     let old = state.session.lock().await.take();
     drop(old);

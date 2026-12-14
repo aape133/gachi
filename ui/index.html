@@ -424,6 +424,13 @@
             <div class="v"><div class="seg" id="set-theme"><button data-v="dark" data-i18n="settings.dark">Dark</button><button data-v="light" data-i18n="settings.light">Light</button></div></div>
           </div>
           <div class="form">
+            <h4 data-i18n="settings.g_recording">Recording</h4>
+            <span class="k" data-i18n="settings.rec_folder">Save to</span>
+            <div class="v"><input class="input grow rec-dir" id="set-rec-dir" readonly aria-label="Save to" data-i18n-aria="settings.rec_folder"><button class="btn sm" id="rec-dir-pick" data-i18n="settings.rec_folder_change">Change…</button><button class="btn sm" id="rec-dir-open" data-i18n="settings.rec_folder_open">Open</button></div>
+            <p class="note"><span data-i18n="settings.rec_folder_note">Each recording gets its own date-and-time folder inside this one.</span> <button class="link-btn" type="button" id="rec-dir-reset" hidden data-i18n="settings.rec_folder_default">Use the default folder</button></p>
+            <p class="note" id="rec-dir-missing" hidden data-i18n="settings.rec_folder_missing_note">This folder isn't there right now. It'll be made when you start recording.</p>
+          </div>
+          <div class="form">
             <h4 data-i18n="settings.g_performance">Performance</h4>
             <span class="k" data-i18n="settings.hardware_acceleration">Hardware acceleration</span>
             <div class="v"><input type="checkbox" class="switch" id="set-gpu" aria-label="Hardware acceleration (GPU)" data-i18n-aria="settings.hardware_acceleration_gpu"></div>

@@ -147,17 +147,17 @@ pub async fn leave_room(app: AppHandle, session: Option<u64>) -> Result<Value, S
     // written out. Off the async runtime: letting go of the device waits on its driver
     // (seconds, if it hangs), and writing out a long recording takes seconds
     let rec = tauri::async_runtime::spawn_blocking(move || {
-        let _saving = saving;
         let mut old = old;
         let rec = old.as_mut().and_then(|s| s.stop_recording_begin());
         drop(old);
-        rec.map(|files| files.and_then(|f| f.finish()))
+        let rec = rec.map(|files| files.and_then(|f| f.finish()));
+        if let Some(r) = &rec {
+            saving.ended(r);
+        }
+        rec
     })
     .await
     .unwrap_or_else(|e| Some(Err(e.to_string())));
-    if let Some(r) = &rec {
-        super::saved_as(r);
-    }
     Ok(rec.map_or(Value::Null, super::recording::recording_json))
 }
 

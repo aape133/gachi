@@ -443,6 +443,9 @@
    *  `recent`) */
   function enterRoom(r, password = '') {
     room = r;
+    // (the last room's leaving may still be under way: its button is this room's)
+    $('#btn-leave').disabled = false;
+    $('.leave-label', $('#btn-leave')).textContent = tr('room.leave');
     clearInterval(recentTimer);
     room.pw = password || '';
     peers.clear(); strips.clear(); slots.clear(); nextSlot = 1;
@@ -471,10 +474,22 @@
    *  the room goes on without us (our connection dropped, or we left with others still in
    *  it), not when we were the last one out or were put out */
   function leaveRoom({ keepRecent = false } = {}) {
-    // our sound stops first: the room screen goes once the app says nothing more of it goes
-    // out (at most a second: the room is let go all the same)
-    const quiet = Promise.resolve(backend.stopSending(room?.session)).catch(() => {});
-    const left = Promise.resolve(backend.leaveRoom(room?.session));
+    // (once per room: pressed again while it went, it let go of whichever room there was)
+    if (!room) return Promise.resolve(null);
+    const session = room.session;
+    // our sound stops first (true: nothing more of it goes out); the room let go stops it
+    // too. The room is said to be left once one of the two is so: said at once, it was said
+    // while our sound could still be going out (the app could not stop it, or had not
+    // answered yet)
+    const quiet = Promise.resolve(backend.stopSending(session)).then((ok) => ok === true, () => false);
+    const left = Promise.resolve(backend.leaveRoom(session));
+    const gone = new Promise((res) => {
+      quiet.then((ok) => { if (ok) res(true); });
+      left.then(() => res(true), () => quiet.then((ok) => { if (!ok) res(false); }));
+    });
+    const btn = $('#btn-leave');
+    btn.disabled = true;
+    $('.leave-label', btn).textContent = tr('room.leaving');
     // (a room with its code turned off cannot be joined)
     recent = keepRecent && room && room.open !== false ? { code: room.code, name: room.name, pw: room.pw || '', at: Date.now() } : null;
     renderRecent();
@@ -494,14 +509,30 @@
     closeMenus();
     $('#screen-room').classList.remove('chat-open');
     unread = 0; updateBadge();
-    toast(tr('app.left_room'));
-    Promise.race([quiet, new Promise((res) => setTimeout(res, 1000))]).then(() => {
+    // the room screen goes once our sound has stopped, or after a second all the same (said
+    // to be still under way, and said once it is done)
+    let home = false;
+    const goHome = () => {
+      if (home) return;
+      home = true;
       // (not over a room entered since, or the screen of getting back into this one)
       if (!room && $('#screen-room').classList.contains('active')) show('home');
+      btn.disabled = false;
+      $('.leave-label', btn).textContent = tr('room.leave');
       syncIdleEngine();
       // the room's device closes in the background: read it once it has
       setTimeout(probeDevice, 1500);
       refreshNearby();
+    };
+    const slow = setTimeout(() => {
+      goHome();
+      if (!room) toast(tr('app.still_leaving'), { kind: 'warn' });
+    }, 1000);
+    gone.then((ok) => {
+      clearTimeout(slow);
+      // (not said over a room entered since)
+      if (!room) toast(ok ? tr('app.left_room') : tr('app.leave_unsure'), { kind: ok ? 'info' : 'warn' });
+      goHome();
     });
     return left;
   }
@@ -1510,6 +1541,14 @@
   function recSaved(r, left = false) {
     if (r?.error) { toast(r.error); if (room && !left) sysMsg(tr('rec.recording_stopped_e', { e: r.error })); return; }
     if (!r || r.files == null) return;
+    // nothing written: no sound came the whole time (in DAW mode, the DAW processed none of
+    // it: stopped). Said as saved, "0 files", it read as a recording somewhere
+    if (r.files === 0) {
+      const why = tr(backend.getSettings().connection === 'daw' ? 'rec.no_files_daw' : 'rec.no_files');
+      toast(why, { kind: 'warn' });
+      if (room && !left) sysMsg(why);
+      return;
+    }
     toast(tr('rec.recording_saved_n', { n: r.files }) + ` · ${recFormatText()} · ${mmss(r.seconds * 1000)}`);
     if (!room || left) {
       if (r.dropped) toast(tr('rec.disk_too_slow', { n: r.dropped }), { kind: 'warn' });
@@ -1816,7 +1855,8 @@
   function fillInputSelect(sel, s) {
     const n = inputCount(s);
     const names = inputNames(s);
-    const key = `${s.device}|${n}|${names.join(',')}`;
+    // (and the language: "(stereo)", "Input 3" are words of it)
+    const key = `${i18n.lang}|${s.device}|${n}|${names.join(',')}`;
     if (sel.dataset.key !== key) {
       sel.dataset.key = key;
       sel.innerHTML = inputOptions(n, names).filter(([, list]) => list.length)
@@ -1841,7 +1881,7 @@
     const n = outputCount(s);
     const names = backend.getDevices().find((d) => d.id === s.device)?.outputNames || [];
     const now = s.outputChannel || '1-2';
-    const key = `${s.device}|${n}|${short}|${names.join(',')}`;
+    const key = `${i18n.lang}|${s.device}|${n}|${short}|${names.join(',')}`;
     if (sel.dataset.key !== key) {
       sel.dataset.key = key;
       let html = '';
@@ -2098,6 +2138,7 @@
     if (!advByHand) $('#net-advanced').open = advChanged(backend.getSettings());
     selectTab(tab);
     syncSettings();
+    syncRecDir(true);
     openModal('modal-settings');
     // outside a room, open the audio device so the input meter and test tone work
     if (!room) { idleAsked = true; Promise.resolve(backend.setPreview?.(true)).catch((e) => { idleAsked = null; toast(e.message); }); }
@@ -2114,6 +2155,7 @@
     $$('#settings-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     $$('.tab-panel').forEach((p) => p.classList.toggle('on', p.dataset.panel === tab));
     if (tab === 'network' && !netInfo && !netChecking) runNetCheck();
+    if (tab === 'display') showRecDirEnd();
   }
   $('#settings-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) selectTab(b.dataset.tab); });
 
@@ -2302,7 +2344,49 @@
     $('#set-verbose').checked = s.verboseLog === true;
     $('#set-updates').checked = s.checkUpdates !== false;
     syncGpuRestart();
+    syncRecDir();
   }
+
+  // the recordings' folder: where it is comes from the app (the default one is the system's
+  // documents folder). Asked again when it changed, and each time the settings open (a
+  // picked one may have gone: its drive taken out)
+  let recDirShown = null;
+  async function syncRecDir(force = false) {
+    const now = backend.getSettings().recDir || '';
+    if (!force && recDirShown === now) return;
+    recDirShown = now;
+    const f = await Promise.resolve(backend.recordingsFolder?.()).catch(() => null);
+    if (!f) return;
+    const field = $('#set-rec-dir');
+    field.value = f.path || '';
+    field.title = f.path || '';
+    showRecDirEnd();
+    // a folder not there is made when recording starts (a note); its drive not there, it
+    // cannot be (a warning)
+    field.classList.toggle('warn', !!f.driveMissing);
+    const note = $('#rec-dir-missing');
+    note.dataset.i18n = f.driveMissing ? 'settings.rec_folder_no_drive_note' : 'settings.rec_folder_missing_note';
+    note.textContent = tr(note.dataset.i18n);
+    note.classList.toggle('warn', !!f.driveMissing);
+    note.hidden = !f.missing;
+    $('#rec-dir-reset').hidden = !f.picked;
+    $('#rec-dir-reset').title = f.defaultPath || '';
+  }
+  // (a long path, in a narrow window: its end shows, the folder's own name; the whole of it
+  // on hover)
+  function showRecDirEnd() {
+    const field = $('#set-rec-dir');
+    requestAnimationFrame(() => { field.scrollLeft = field.scrollWidth; });
+  }
+  addEventListener('resize', showRecDirEnd);
+  $('#rec-dir-pick').addEventListener('click', async () => {
+    try { if (await backend.pickRecordingsFolder()) syncRecDir(true); } catch (e) { toast(e.message); }
+  });
+  $('#rec-dir-open').addEventListener('click', () => Promise.resolve(backend.openRecordings?.()).catch((e) => toast(e.message)));
+  $('#rec-dir-reset').addEventListener('click', async () => {
+    await backend.updateSettings({ recDir: '' });
+    syncRecDir(true);
+  });
 
   /** Looks at the network again (a few requests to the connection server) and shows it. */
   async function runNetCheck() {

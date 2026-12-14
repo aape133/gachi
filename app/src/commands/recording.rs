@@ -2,7 +2,50 @@
 
 use super::*;
 
+/// Where recordings go: the folder picked in the settings, or the default one (there or
+/// not: see [`made_recordings_dir`]).
 pub(super) fn recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let picked = picked_dir(app);
+    if picked.is_empty() {
+        return default_recordings_dir(app);
+    }
+    Ok(std::path::PathBuf::from(&picked))
+}
+
+/// The recordings folder, made if it is not there (a picked one renamed or deleted is made
+/// anew where it was, never put back to the default: the files would be where nobody looks
+/// for them). Its drive not there (taken out): said, with the folder.
+fn made_recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = recordings_dir(app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        tracing::warn!("recordings: the folder could not be made: {e}");
+        gachi_lang::tr!("rec.folder_cant_make", path = dir.display())
+    })?;
+    Ok(dir)
+}
+
+/// Whether the drive `path` is on is there (a folder that is not can be made then).
+fn drive_there(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    let root: std::path::PathBuf = path
+        .components()
+        .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+        .collect();
+    root.as_os_str().is_empty() || root.is_dir()
+}
+
+/// The folder picked in the settings ("": none, the default).
+fn picked_dir(app: &AppHandle) -> String {
+    app.state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .rec_dir
+        .clone()
+}
+
+/// Documents\gachi\<the language's name>.
+fn default_recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let docs = app
         .path()
         .document_dir()
@@ -42,17 +85,30 @@ impl Saving {
         SAVING.fetch_add(1, Ordering::SeqCst);
         Self(())
     }
+
+    /// What came of it, told by the task writing it out while this is still kept: one
+    /// that could not be written is remembered for a closing window (see
+    /// [`close_after_saving`]). Told by whoever waited for that task, after this was let
+    /// go, a window waiting in between found nothing being written and nothing gone
+    /// wrong, and closed as if the files were written.
+    pub fn ended<T>(&self, r: &Result<T, String>) {
+        saved_as(r);
+    }
 }
 
 impl Drop for Saving {
     fn drop(&mut self) {
+        // (the task writing it out came apart: not written, as far as anyone can tell)
+        if std::thread::panicking() {
+            SAVE_FAILED.store(true, Ordering::SeqCst);
+        }
         SAVING.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 /// What came of writing a recording out: one that could not be is remembered for a
 /// closing window (see [`close_after_saving`]).
-pub fn saved_as<T>(r: &Result<T, String>) {
+fn saved_as<T>(r: &Result<T, String>) {
     if r.is_err() {
         SAVE_FAILED.store(true, Ordering::SeqCst);
     }
@@ -142,10 +198,10 @@ pub fn recording_json(r: Result<gachi_engine::RecordingResult, String>) -> Value
     }
 }
 
-/// Starts/stops recording one WAV per person into Documents/gachi/녹음/<date time>/.
+/// Starts/stops recording one file per person into the recordings folder
+/// ([`recordings_dir`]), in a folder of its own: <date time> <room>.
 #[tauri::command]
 pub async fn set_recording(app: AppHandle, on: bool) -> Result<Value, String> {
-    let base = recordings_dir(&app)?;
     let state = app.state::<AppState>();
     let (format, mix) = {
         let g = state.settings.lock().unwrap();
@@ -156,6 +212,9 @@ pub async fn set_recording(app: AppHandle, on: bool) -> Result<Value, String> {
         .as_mut()
         .ok_or_else(|| gachi_lang::tr!("app.join_room_record"))?;
     if on {
+        // (looked up here only: a folder gone meanwhile keeps a recording from starting, not
+        // one under way from being stopped)
+        let base = made_recordings_dir(&app)?;
         let dir = s.start_recording(base, format, mix)?;
         Ok(json!({ "recording": true, "dir": dir.display().to_string() }))
     } else {
@@ -164,17 +223,19 @@ pub async fn set_recording(app: AppHandle, on: bool) -> Result<Value, String> {
         let stopped = s
             .stop_recording_begin()
             .unwrap_or_else(|| Err(gachi_lang::tr!("app.not_recording")));
-        let saving = stopped.is_ok().then(Saving::begin);
+        let stopped = stopped.map(|files| (files, Saving::begin()));
         drop(guard);
         let r = match stopped {
-            Ok(files) => tauri::async_runtime::spawn_blocking(move || {
-                let _saving = saving;
-                files.finish()
+            Ok((files, saving)) => tauri::async_runtime::spawn_blocking(move || {
+                let r = files.finish();
+                saving.ended(&r);
+                r
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string())),
             Err(e) => Err(e),
         };
+        // (one that could not be stopped)
         saved_as(&r);
         let v = recording_json(r);
         if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
@@ -184,11 +245,65 @@ pub async fn set_recording(app: AppHandle, on: bool) -> Result<Value, String> {
     }
 }
 
+/// The settings' recordings folder: where they go now (`path`), whether it was picked
+/// (`picked`; else it is the default, `defaultPath`), whether a picked one is not there
+/// (`missing`: made when recording starts) and whether its drive is not either
+/// (`driveMissing`: it cannot be).
+#[tauri::command]
+pub fn recordings_folder(app: AppHandle) -> Value {
+    let picked = picked_dir(&app);
+    let default = default_recordings_dir(&app).ok();
+    let shown = |p: &std::path::Path| p.display().to_string();
+    let at = std::path::Path::new(&picked);
+    let missing = !picked.is_empty() && !at.is_dir();
+    json!({
+        "path": if picked.is_empty() { default.as_deref().map(shown) } else { Some(picked.clone()) },
+        "picked": !picked.is_empty(),
+        "missing": missing,
+        "driveMissing": missing && !drive_there(at),
+        "defaultPath": default.as_deref().map(shown),
+    })
+}
+
+/// The settings' "Change…": Windows' own folder picker, over the app's window. The folder
+/// picked is kept (and the settings sent to the page); cancelled: `null`.
+#[tauri::command]
+pub async fn pick_recordings_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let start = recordings_dir(&app).ok();
+    let title = gachi_lang::tr!("settings.rec_folder_pick");
+    // (the window's handle as a number: the picker runs on a thread of its own)
+    #[cfg(windows)]
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    #[cfg(not(windows))]
+    let owner = None;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::folder_pick::pick(owner, start.as_deref(), &title)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let Some(dir) = picked else {
+        return Ok(None);
+    };
+    let dir = dir.display().to_string();
+    let state = app.state::<AppState>();
+    let s = {
+        let mut g = state.settings.lock().unwrap();
+        g.rec_dir = dir.clone();
+        g.clone()
+    };
+    state.save_settings();
+    let _ = app.emit("settings", &s);
+    tracing::info!("recordings: a folder of the user's own");
+    Ok(Some(dir))
+}
+
 /// Opens the recordings folder in Explorer/Finder.
 #[tauri::command]
 pub fn open_recordings(app: AppHandle) -> Result<(), String> {
-    let dir = recordings_dir(&app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = made_recordings_dir(&app)?;
     let opener = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -207,6 +322,26 @@ pub fn open_recordings(app: AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// A folder's drive: there (made then, if the folder is not), or not (taken out).
+    #[test]
+    fn a_folder_s_drive_is_told() {
+        let here = std::env::temp_dir().join(format!("gachi-no-such-{}", std::process::id()));
+        assert!(!here.exists());
+        assert!(drive_there(&here), "a folder not there, on a drive that is");
+        // (a drive letter nobody has, if one is free)
+        let gone = (b'B'..=b'Z')
+            .rev()
+            .map(|d| std::path::PathBuf::from(format!("{}:\\", d as char)))
+            .find(|p| !p.exists());
+        if let Some(gone) = gone {
+            assert!(
+                !drive_there(&gone.join("녹음")),
+                "{} is not there",
+                gone.display()
+            );
+        }
+    }
 
     /// Waiting tells the files written from a wait that ran out: a restart or an update
     /// went ahead after it either way. (One test: the count is the process's.)
@@ -234,5 +369,42 @@ mod tests {
         assert!(!SAVE_FAILED.load(Ordering::SeqCst));
         saved_as(&Err::<(), String>("the disk is full".into()));
         assert!(SAVE_FAILED.load(Ordering::SeqCst));
+
+        // the last file not written, a while on: a closing window waiting for it is told
+        // (`wait_saving`, which the page asks before it closes the app)
+        SAVE_FAILED.store(false, Ordering::SeqCst);
+        let saving = Saving::begin();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            saving.ended(&Err::<(), String>("the disk is full".into()));
+            drop(saving);
+            // (whoever waited for this task hears of it later still)
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        assert!(
+            !tauri::async_runtime::block_on(wait_saving()),
+            "not written"
+        );
+        writer.join().unwrap();
+        // ...and written, it closes
+        SAVE_FAILED.store(false, Ordering::SeqCst);
+        let saving = Saving::begin();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            saving.ended(&Ok::<(), String>(()));
+        });
+        assert!(tauri::async_runtime::block_on(wait_saving()), "written");
+        writer.join().unwrap();
+
+        // the task writing it out came apart: not written
+        SAVE_FAILED.store(false, Ordering::SeqCst);
+        let saving = Saving::begin();
+        let writer = std::thread::spawn(move || {
+            let _saving = saving;
+            panic!("(a test: the task writing a recording out comes apart)");
+        });
+        assert!(writer.join().is_err());
+        assert!(!tauri::async_runtime::block_on(wait_saving()), "came apart");
+        SAVE_FAILED.store(false, Ordering::SeqCst);
     }
 }

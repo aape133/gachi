@@ -6,6 +6,7 @@ mod commands;
 mod crashlog;
 mod deeplink;
 mod diagnose;
+mod folder_pick;
 mod gate;
 mod link;
 mod refusal;
@@ -18,6 +19,9 @@ mod view;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
+
+#[cfg(test)]
+mod page_events;
 
 #[derive(Default)]
 pub struct AppState {
@@ -352,6 +356,8 @@ fn main() {
             commands::play_test_tone,
             commands::set_recording,
             commands::open_recordings,
+            commands::recordings_folder,
+            commands::pick_recordings_folder,
             commands::take_levels,
             commands::open_logs,
             commands::open_repo,

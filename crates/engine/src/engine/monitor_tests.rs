@@ -5,7 +5,7 @@ impl PacketSink for Nowhere {
     fn send(&mut self, _: &Frame) {}
 }
 
-fn shared() -> Shared {
+pub(super) fn shared() -> Shared {
     Shared {
         self_params: Arc::new(SelfParams::default()),
         self_meter: Arc::new(Meter::default()),

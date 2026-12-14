@@ -574,11 +574,17 @@ impl UdpSender {
         // the packet from REDUNDANT_LAG packets ago (the slot about to be reused next-but-…)
         let old = (slot + self.history.len() - REDUNDANT_LAG) % self.history.len();
         let mut failed = 0;
+        // (left the room meanwhile: not one more, to the next one or as a copy. Each was
+        // sent all the same, and leaving waited for the whole round)
+        let stop = &self.stop.stopped;
         for (_, addr, keys, redundant) in routes.iter() {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
             let sealed = keys.seal(self.my_id, &self.history[slot].0[..n], &mut self.wire[..]);
             failed += self.socket.send_to(&self.wire[..sealed], *addr).is_err() as u64;
             let (copy, copy_len) = &self.history[old];
-            if *redundant && *copy_len > 0 {
+            if *redundant && *copy_len > 0 && !stop.load(Ordering::SeqCst) {
                 let sealed = keys.seal(self.my_id, &copy[..*copy_len], &mut self.wire[..]);
                 failed += self.socket.send_to(&self.wire[..sealed], *addr).is_err() as u64;
             }

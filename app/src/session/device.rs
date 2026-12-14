@@ -124,12 +124,15 @@ pub async fn reopen(
     };
     let opening = settings.clone();
     let (rec, opened) = tauri::async_runtime::spawn_blocking(move || {
-        let _saving = saving;
+        let saving = saving;
         let Reopen { old, rec, sender } = taken;
         // close first: ASIO drivers can only be opened once (and nothing of ours goes out
         // while the files are written out)
         drop(old);
         let rec = rec.map(|files| files.and_then(|f| f.finish()));
+        if let Some(r) = &rec {
+            saving.ended(r);
+        }
         // (the room's mute and faders, on the new engine from its first block: also what is
         // set while it opens. The room hears it at once)
         let opened = Engine::start_shared(opening.engine_config(), Box::new(sender), own).map_err(|e| {
@@ -140,9 +143,6 @@ pub async fn reopen(
     })
     .await
     .unwrap_or_else(|e| (None, Err(e.to_string())));
-    if let Some(r) = &rec {
-        crate::commands::saved_as(r);
-    }
     let mut guard = state.session.lock().await;
     match guard.as_mut() {
         Some(s) if s.id == id => {
