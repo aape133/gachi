@@ -38,12 +38,12 @@ fn the_x25519_secret_alone_opens_neither_request_nor_answer() {
     let host = JoinKey::generate();
     let (eph, sealed, answer_key) =
         seal_to(&host.public, Some(host.kem_public()), None, b"hello").unwrap();
-    let shared = host.secret.diffie_hellman(&PublicKey::from(eph));
+    let shared = x25519(&host.secret, &eph).unwrap();
     let (ct, rest) = sealed.split_at(KEM_CT_LEN);
-    let (req, answer) = keys(shared.as_bytes(), None, &eph, &host.public, None);
+    let (req, answer) = keys(&shared, None, &eph, &host.public, None);
     assert!(req.open(rest).is_none() && req.open(&sealed).is_none());
     let (req2, answer2) = keys(
-        shared.as_bytes(),
+        &shared,
         None,
         &eph,
         &host.public,
@@ -180,17 +180,49 @@ fn a_join_request_is_what_it_was_in_0_9_0() {
     );
 }
 
+/// The same with the host's ML-KEM key (0.11 on; ML-KEM's part as given bytes, see
+/// `crypto::tests::ml_kem_768_is_what_it_was_in_0_11`).
+#[test]
+fn a_join_request_with_ml_kem_is_what_it_was_in_0_11() {
+    let pw = password_key("K7MQ2X", "secret");
+    let (shared, eph, host) = ([0x41u8; 32], [0x42u8; 32], [0x43u8; 32]);
+    let (key, ct) = ([0x66u8; KEM_KEY_LEN], [0x77u8; KEM_CT_LEN]);
+    let kem = || {
+        Some(Kem {
+            shared: &[0x55; 32],
+            key: &key,
+            ct: &ct,
+        })
+    };
+    let (request, answer) = keys(&shared, Some(&pw), &eph, &host, kem());
+    let (open_request, _) = keys(&shared, None, &eph, &host, kem());
+    let got = [
+        gachi_proto::to_hex(&request.seal(b"let me in")),
+        gachi_proto::to_hex(&answer.seal(b"welcome")),
+        gachi_proto::to_hex(&open_request.seal(b"let me in")),
+    ];
+    assert_eq!(
+        got,
+        [
+            "12da4de6ff02f0fa3eab52ab928266aac2459fc1200764c753",
+            "d7a60930978e863de9a0139bfb7b13a1108ec4feafbb4c",
+            "213a6128dde4b43c80508bc0400b2aea777bacd05b6aca6ad9"
+        ]
+    );
+}
+
 #[test]
 fn pbkdf2_matches_the_standard() {
-    // RFC 7914 §11 test vector for PBKDF2-HMAC-SHA256 ("passwd", "salt", 1 round),
-    // with our salt prefix taken out of the picture
-    let mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"passwd").unwrap();
-    let t = mac
-        .chain_update(b"salt")
-        .chain_update(1u32.to_be_bytes())
-        .finalize()
-        .into_bytes();
-    assert_eq!(gachi_proto::to_hex(&t[..8]), "55ac046e56e3089f");
+    // RFC 7914 §11's PBKDF2-HMAC-SHA256 vectors (their first 32 bytes): the label and the
+    // salt go in one after the other
+    assert_eq!(
+        gachi_proto::to_hex(&stretch(b"sa", b"lt", b"passwd", 1)),
+        "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+    );
+    assert_eq!(
+        gachi_proto::to_hex(&stretch(b"NaCl", b"", b"Password", 80_000)),
+        "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
+    );
     // and the salt (room code) matters
     assert_ne!(
         password_key_rounds("AAAAAA", "pw", 3),

@@ -111,7 +111,7 @@ mod imp {
         let period = Duration::from_secs_f64(block as f64 / RATE as f64);
         let blocks = (secs / period.as_secs_f64()) as u64;
         let (mut seq, mut acc, mut late) = (0u32, 0usize, 0u32);
-        // what the plugin waits for the mix before playing the block without it (crates/plugin:
+        // what the plugin waits for the mix before playing the block without it (crates/plugin-core:
         // a quarter of the block, at most 300 µs): longer and the mix comes a block late
         let wait = (period / 4).min(Duration::from_micros(300));
         let mut over_wait = 0u32;

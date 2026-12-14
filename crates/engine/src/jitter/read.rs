@@ -13,6 +13,7 @@ impl JitterBuffer {
                 continue;
             }
             if self.advance() {
+                self.note_phase(o / 2);
                 continue;
             }
             // ran dry: keep the sound going (for up to 60 ms) while the buffer refills
@@ -42,7 +43,9 @@ impl JitterBuffer {
                     let b = k * ch;
                     (self.cur.data[b], self.cur.data[b + (ch - 1).min(1)])
                 };
-                if frac == 0.0 {
+                // (on a sample, that sample: unless the highs must come out, as from a sender
+                // at twice our rate, read on every other sample)
+                if frac == 0.0 && self.sinc_level == LEVELS {
                     at(i)
                 } else {
                     // the frames around the read position, weighted by a windowed sinc

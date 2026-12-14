@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use crate::os::now_ms;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A name no other test (or a running gachi) uses.
 fn unique() -> String {

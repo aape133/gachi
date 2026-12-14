@@ -67,16 +67,22 @@ pub(super) const HOLD_DOWN: Duration = Duration::from_secs(5);
 pub(super) const STEP_DOWN: Duration = Duration::from_secs(1);
 
 /// Room on top of the measured spread: `MARGIN_PACKETS` of the sender's packets, plus
-/// `MARGIN_OUT` of our output buffer, plus `MARGIN_MS`. Fitted with the jitter simulation
-/// (`crates/engine/examples/jitter_sim.rs`) over packets of 16/32/64 frames and ASIO
-/// buffers of 32/64/128: every wired case then played 3 × 60 s with no dropout and
-/// nothing concealed, network spikes included. A whole packet must arrive before it can
-/// play, so bigger packets need more room; a bigger output buffer takes more at once.
-pub(super) const MARGIN_PACKETS: f32 = 1.6;
+/// `MARGIN_OUT` of our output buffer, plus `MARGIN_MS`. A whole packet must arrive before
+/// it can play, so bigger packets need more room; a bigger output buffer takes more at
+/// once.
+///
+/// Fitted with `crates/engine/examples/margin_fit.rs`, the jitter buffer fed as here (with
+/// arrival times): over ASIO buffers of 32 to 256 frames, alike or not on the two ends,
+/// USB and PCIe-like interfaces, the automatic packet size and chosen ones, the rule with
+/// the least delay that stays 0.25 ms above the smallest target playing 6 × 60 s without
+/// a gap in every case. Played 24 × 60 s more per case, wired and on a busier network: no
+/// gap. Before: 1.6 packets + 0.25 output + 0.15 ms, fitted when the buffer was fed
+/// without arrival times; 0.6 ms more delay on average, 1 ms at 64/64.
+pub(super) const MARGIN_PACKETS: f32 = 0.6;
 
-pub(super) const MARGIN_OUT: f32 = 0.25;
+pub(super) const MARGIN_OUT: f32 = 0.4;
 
-pub(super) const MARGIN_MS: f32 = 0.15;
+pub(super) const MARGIN_MS: f32 = 0.25;
 
 /// Over Wi-Fi: keep Windows from scanning for other networks while we play (see
 /// `gachi_net::wifi`).
@@ -95,6 +101,62 @@ pub(super) fn quiet_wifi(link: Link) -> Option<gachi_net::wifi::QuietWifi> {
     q
 }
 
+impl Session {
+    /// Our link again (a cable pulled, Wi-Fi joined, a dongle plugged in): a change seen on
+    /// two looks in a row (not a moment's blink while a card roams) is told to the room, and
+    /// Wi-Fi quieted or let go with it. Over Wi-Fi, cards connected since are quieted too.
+    pub(super) fn recheck_link(&mut self) {
+        let now = crate::link::detect();
+        if now == self.link {
+            self.link_seen = None;
+            match self.quiet_wifi.as_mut() {
+                Some(q) => {
+                    let n = q.refresh();
+                    if n > 0 {
+                        tracing::info!(
+                            cards = n,
+                            "Wi-Fi: quieted again (a card came back or joined)"
+                        );
+                    }
+                }
+                // (none could be quieted before: a card may be there now. Said once it is)
+                None if now == Link::Wifi => {
+                    self.quiet_wifi = gachi_net::wifi::QuietWifi::start();
+                    if let Some(q) = &self.quiet_wifi {
+                        tracing::info!(
+                            cards = q.cards,
+                            "Wi-Fi: background scan off, streaming mode on"
+                        );
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
+        if !link_changes(&mut self.link_seen, now) {
+            return;
+        }
+        tracing::info!(
+            was = crate::link::label(self.link),
+            now = crate::link::label(now),
+            "our link changed"
+        );
+        self.link = now;
+        // (Windows' settings back before any are made anew)
+        self.quiet_wifi = None;
+        self.quiet_wifi = quiet_wifi(now);
+        self.announce_status();
+    }
+}
+
+/// Whether a link other than ours, `now`, is taken: when the look before saw it too
+/// (`seen` keeps what a look saw that differed from ours).
+pub(super) fn link_changes(seen: &mut Option<Link>, now: Link) -> bool {
+    let twice = *seen == Some(now);
+    *seen = (!twice).then_some(now);
+    twice
+}
+
 /// The arrival spread a wired link showed in our tests (ms): what the Wi-Fi tip compares with.
 pub(super) const WIRED_SPREAD_MS: f32 = 1.5;
 
@@ -102,7 +164,7 @@ pub(super) const WIRED_SPREAD_MS: f32 = 1.5;
 pub(super) const MAX_AUTO_MS: f32 = 40.0;
 
 /// Most the jitter buffer holds as a target (packets; half its slots).
-pub(super) const MAX_TARGET_PACKETS: f32 = 128.0;
+pub(crate) const MAX_TARGET_PACKETS: f32 = 128.0;
 
 /// The settings' leaning as what a bad moment per 30 s is worth in delay (ms).
 pub(super) fn jitter_worth(settings: &Settings) -> f32 {
@@ -161,8 +223,7 @@ impl Session {
         self.net.set_peer_rate(id, audio.sample_rate);
         if let Some(h) = &p.handle {
             h.params
-                .rate_ratio
-                .store(audio.sample_rate as f32 / self.sample_rate as f32);
+                .set_rate_ratio(audio.sample_rate as f32 / self.sample_rate as f32);
         }
     }
 
@@ -271,7 +332,7 @@ impl Session {
                 self.send_to(
                     id,
                     &PeerMsg::LinkReport {
-                        raw_loss: st.raw_loss_pct,
+                        raw_loss: st.raw_loss_recent_pct,
                     },
                 );
             }

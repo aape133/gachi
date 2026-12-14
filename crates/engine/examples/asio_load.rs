@@ -39,8 +39,7 @@ fn main() {
     let (inb, outb) = engine.real_buffers();
     {
         unsafe extern "C" {
-            // asio.cpp (ASIO SDK, compiled into asio-sys)
-            #[link_name = "\u{1}?ASIOGetBufferSize@@YAJPEAJ000@Z"]
+            // asio.cpp (ASIO SDK 2.3.5, compiled into asio-sys: C names, see device.rs)
             fn ASIOGetBufferSize(
                 min: *mut i32,
                 max: *mut i32,

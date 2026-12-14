@@ -11,9 +11,10 @@ const LIMIT = 90;
 let dev;
 
 before(async () => {
+  // (one command line: through a shell, which `npx` needs on Windows, Node no longer takes
+  // a list of arguments)
   dev = spawn(
-    "npx",
-    ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `ATTEMPTS_PER_MIN:${LIMIT}`, "--var", "HOST_CHECK_MS:8000", "--var", "HOST_STALE_MS:4000"],
+    `npx wrangler dev --port ${PORT} --ip 127.0.0.1 --var ATTEMPTS_PER_MIN:${LIMIT} --var HOST_CHECK_MS:8000 --var HOST_STALE_MS:4000`,
     { cwd: new URL("..", import.meta.url), shell: true, env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
   );
   // wait until it answers

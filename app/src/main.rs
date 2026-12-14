@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clock;
 mod commands;
 #[cfg(windows)]
 mod crashlog;
@@ -112,7 +113,7 @@ fn log_file() -> Option<Capped> {
     for p in old.iter().rev().skip(4) {
         let _ = std::fs::remove_file(p);
     }
-    let name = format!("gachi-{}.log", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let name = format!("gachi-{}.log", clock::LocalTime::now().stamp());
     Some(Capped {
         file: std::fs::File::create(dir.join(name)).ok()?,
         left: LOG_MAX,
@@ -270,13 +271,11 @@ fn main() {
     // (forced on, it slowed sending and receiving by ~40% on a desktop PC; laptops with
     // efficiency cores lose more). Only this process; the plugin never does this to a DAW.
     gachi_net::prio::power_throttling(Some(false));
-    // TLS for the signaling connection (wss://); `ring` needs no extra build tools
-    // (rustls marks ring as having no post-quantum key exchange, from 0.23.47 on. True, and
-    // known: what must outlast a quantum computer is sealed on top of TLS, see
-    // `gachi_net::joinseal`; the other provider needs a C toolchain to build)
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    signal::warm_tls();
+    // TLS for the signaling connection (wss://) and the update check: aws-lc-rs, with the
+    // post-quantum key exchange first (see signal::tls_config)
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    // an installer an update left in the temp folder has done its work
+    std::thread::spawn(update::tidy);
 
     // (named here for debug builds too, which do not load it: cargo would call it unused)
     #[cfg(debug_assertions)]
@@ -339,6 +338,7 @@ fn main() {
             commands::window_ready,
             commands::app_version,
             commands::check_update,
+            commands::install_update,
             commands::open_release,
             commands::set_preview,
             commands::probe_device,

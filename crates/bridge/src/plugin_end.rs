@@ -1,14 +1,17 @@
 //! The plugin's end of the bridge: opens what the app made and trades blocks of sound on
 //! the host's audio thread.
 
-use super::*;
+use crate::os::{now_ms, Event, Mapping};
+use crate::shared::{consume, produce};
+use crate::{ring, Error, CHANNELS, STALE_MS};
+use std::sync::atomic::Ordering;
 
 /// The plugin's end: hands each block to the app and takes the mix back. Every method is
 /// safe on the DAW's audio thread (no blocking, no allocation, one SetEvent per block).
 pub struct PluginEnd {
-    pub(super) map: Mapping,
-    pub(super) event: Event,
-    pub(super) id: u64,
+    pub(crate) map: Mapping,
+    pub(crate) event: Event,
+    pub(crate) id: u64,
     /// frames dropped because the app was not reading (it stalled or quit)
     pub overruns: u64,
 }
@@ -18,18 +21,7 @@ impl PluginEnd {
     /// instance). Not for the audio thread: it makes system calls that may take a while.
     pub fn open(name: &str, id: u64) -> Result<Self, Error> {
         assert_ne!(id, 0, "0 means no owner");
-        let (region, event_name) = names(name);
-        // SAFETY: NUL-terminated name; we ask for read/write access.
-        let handle = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, region.as_ptr()) };
-        if handle.is_null() {
-            let e = last_error();
-            return Err(if e == ERROR_FILE_NOT_FOUND {
-                Error::NotRunning
-            } else {
-                Error::Os(e)
-            });
-        }
-        let map = Mapping::map(handle)?;
+        let map = Mapping::open(name)?;
         map.check()?;
         let s = map.shared();
         // claim it: free, ours already, or the owner went quiet
@@ -53,22 +45,16 @@ impl PluginEnd {
         // what the app mixed for an earlier owner is stale
         let w = s.down_write.0.load(Ordering::Acquire);
         s.down_read.0.store(w, Ordering::Release);
-        // SAFETY: NUL-terminated name; rights to signal it.
-        let ev = unsafe {
-            OpenEventW(
-                EVENT_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE,
-                0,
-                event_name.as_ptr(),
-            )
+        let event = match Event::open(name) {
+            Ok(e) => e,
+            Err(e) => {
+                s.owner.store(0, Ordering::Release);
+                return Err(e);
+            }
         };
-        if ev.is_null() {
-            let e = last_error();
-            s.owner.store(0, Ordering::Release);
-            return Err(Error::Os(e));
-        }
         Ok(Self {
             map,
-            event: Event(ev),
+            event,
             id,
             overruns: 0,
         })

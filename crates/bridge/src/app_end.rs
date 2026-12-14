@@ -1,34 +1,21 @@
 //! The app's end of the bridge: makes the shared memory, waits for a plugin, and trades
 //! blocks of sound with it.
 
-use super::*;
+use crate::os::{now_ms, process_id, Event, Mapping};
+use crate::shared::{consume, produce};
+use crate::{ring, Error, MAGIC, RING_FRAMES, STALE_MS, VERSION};
+use std::sync::atomic::Ordering;
 
 /// The app's end: creates the bridge, waits for blocks from the plugin, sends the mix back.
 pub struct AppEnd {
-    pub(super) map: Mapping,
-    pub(super) event: Event,
+    pub(crate) map: Mapping,
+    pub(crate) event: Event,
 }
 
 impl AppEnd {
     /// Creates (or, after an app restart, takes back) the bridge called `name`.
     pub fn create(name: &str) -> Result<Self, Error> {
-        let (region, event_name) = names(name);
-        // SAFETY: a pagefile-backed mapping of SIZE bytes with a NUL-terminated name.
-        let handle = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                std::ptr::null(),
-                PAGE_READWRITE,
-                0,
-                SIZE as u32,
-                region.as_ptr(),
-            )
-        };
-        if handle.is_null() {
-            return Err(Error::Os(last_error()));
-        }
-        let existed = last_error() == ERROR_ALREADY_EXISTS;
-        let map = Mapping::map(handle)?;
+        let (map, existed) = Mapping::create(name)?;
         let s = map.shared();
         if existed && s.magic.load(Ordering::Acquire) != 0 {
             // a plugin kept the region of our previous run open: same layout, or refuse
@@ -37,23 +24,14 @@ impl AppEnd {
             s.version.store(VERSION, Ordering::Relaxed);
             s.magic.store(MAGIC, Ordering::Release);
         }
-        // SAFETY: GetCurrentProcessId takes no arguments.
-        s.app_pid
-            .store(unsafe { GetCurrentProcessId() }, Ordering::Relaxed);
+        s.app_pid.store(process_id(), Ordering::Relaxed);
         // whatever the plugin sent while we were away is stale
         let w = s.up_write.0.load(Ordering::Acquire);
         s.up_read.0.store(w, Ordering::Release);
         s.app_beat_ms.store(now_ms(), Ordering::Release);
         s.own_gain.store(1.0f32.to_bits(), Ordering::Release);
-        // SAFETY: an unnamed-security auto-reset event, initially unset, NUL-terminated name.
-        let ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr()) };
-        if ev.is_null() {
-            return Err(Error::Os(last_error()));
-        }
-        Ok(Self {
-            map,
-            event: Event(ev),
-        })
+        let event = Event::create(name)?;
+        Ok(Self { map, event })
     }
 
     /// Waits up to `timeout_ms` for the plugin to hand over a block. Also counts as our

@@ -127,7 +127,7 @@
       <!-- two buttons in two parts each: the main part switches the thing on and off, the
            small arrow opens its menu -->
       <div class="split" id="metro">
-        <button class="split-main" id="metro-toggle" title="Metronome on/off (whole room)" data-i18n-title="room.metronome_off_whole"><span data-icon="metronome"></span><i class="beat" id="metro-beat"></i></button>
+        <button class="split-main" id="metro-toggle" title="Metronome on/off (whole room)" data-i18n-title="room.metronome_off_whole"><span data-icon="metronome"></span><span class="metro-bpm" id="metro-bpm" hidden></span><i class="beat" id="metro-beat"></i></button>
         <button class="split-more" id="metro-more" title="Metronome settings" aria-haspopup="true" aria-expanded="false" data-icon="chevron-down" data-i18n-title="room.metronome_settings" data-i18n-aria="room.metronome_settings"></button>
         <div class="menu" id="metro-menu" hidden>
           <div class="menu-row"><span class="label" data-i18n="room.metronome">Metronome</span><input type="checkbox" class="switch" id="metro-on" aria-label="Turn on the metronome" data-i18n-aria="room.turn_metronome"></div>
@@ -162,7 +162,7 @@
           <div class="menu-title" data-i18n="room.format">Format</div>
           <div id="rec-formats"></div>
           <div class="menu-sep"></div>
-          <label class="menu-switch"><span data-i18n="room.also_save_full">Also save the full mix</span><input type="checkbox" class="switch" id="rec-mix"></label>
+          <label class="menu-switch"><span data-i18n="room.also_save_full">Also save the mix as you hear it</span><input type="checkbox" class="switch" id="rec-mix"></label>
           <p class="note" id="rec-note"></p>
           <p class="note" id="rec-locked" hidden data-i18n="room.format_cant_change">The format can't change while recording.</p>
           <button class="btn" id="rec-open" data-i18n="room.open_recordings_folder">Open recordings folder</button>
@@ -230,17 +230,17 @@
 
 <!-- ───────────────────────── WINDOWS ───────────────────────── -->
 <div class="modal-backdrop" id="modal-pw">
-  <div class="modal sm" role="dialog" aria-labelledby="pw-title">
+  <div class="modal sm" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="pw-title">
     <div class="modal-head"><h3 id="pw-title" data-i18n="home.password">Password</h3><button class="ibtn sm" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <form class="modal-body" id="pw-form">
       <p class="note" id="pw-note" data-i18n="dialog.room_has_password">This room has a password. Enter the one the host gave you.</p>
-      <input class="input" id="pw-input" type="password" autocomplete="new-password" maxlength="64" placeholder="Password" data-i18n-placeholder="home.password">
+      <input class="input" id="pw-input" data-first type="password" autocomplete="new-password" maxlength="64" placeholder="Password" data-i18n-placeholder="home.password">
       <button class="btn primary lg" type="submit" data-i18n="home.join_2">Join</button>
     </form>
   </div>
 </div>
 <div class="modal-backdrop" id="modal-link">
-  <div class="modal sm" role="dialog" aria-labelledby="link-title">
+  <div class="modal sm" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="link-title">
     <div class="modal-head"><h3 id="link-title" data-i18n="dialog.invite_link">Invite link</h3><button class="ibtn sm" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <div class="modal-body">
       <p class="note"><span data-i18n="dialog.join_room">Join room</span> <b class="mono" id="link-code"></b> <span data-i18n="dialog.invite_link_once">from this invite link? Once you join, the people in the room hear you. If you don't know this link, close this.</span></p>
@@ -249,19 +249,22 @@
   </div>
 </div>
 <div class="modal-backdrop" id="modal-update">
-  <div class="modal sm" role="dialog" aria-labelledby="update-title">
+  <div class="modal sm" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="update-title">
     <div class="modal-head"><h3 id="update-title" data-i18n="dialog.new_version_out">A new version is out</h3><button class="ibtn sm" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <div class="modal-body">
       <p class="update-versions"><span id="update-from"></span> → <b id="update-to"></b></p>
-      <p class="note" data-i18n="dialog.get_installer_download">Get the installer from the download page and run it: you'll have the new version with your settings as they are.</p>
-      <button class="btn primary lg" id="update-open" data-i18n="dialog.open_download_page">Open download page</button>
+      <p class="note" data-i18n="dialog.update_explain">The new version is downloaded and installed, and gachi starts again. Your settings stay as they are.</p>
+      <div class="update-progress" id="update-progress" hidden><i id="update-bar"></i></div>
+      <p class="note update-msg" id="update-msg" role="status" hidden></p>
+      <button class="btn primary lg" id="update-now" type="button" data-i18n="dialog.update_now">Update now</button>
+      <button class="link-btn update-page" id="update-open" type="button" data-i18n="dialog.or_download_page">Get it from the download page instead</button>
     </div>
   </div>
 </div>
 
 <!-- the room: invite + code + size -->
 <div class="modal-backdrop" id="modal-invite">
-  <div class="modal sm" role="dialog" aria-labelledby="invite-title">
+  <div class="modal sm" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="invite-title">
     <div class="modal-head"><h3 id="invite-title" data-i18n="dialog.room">Room</h3><button class="ibtn sm" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <div class="modal-body">
       <div class="invite" id="invite-open">
@@ -306,7 +309,7 @@
 
 <!-- ───────────────────────── SETTINGS ───────────────────────── -->
 <div class="modal-backdrop" id="modal-settings">
-  <div class="modal settings" role="dialog" aria-labelledby="settings-title">
+  <div class="modal settings" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="settings-title">
     <div class="modal-head"><h3 id="settings-title" data-i18n="home.settings">Settings</h3><button class="ibtn sm bare" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <nav class="tabs" id="settings-tabs" role="tablist">
       <button data-tab="audio" class="on" role="tab"><span data-icon="wave"></span><span data-i18n="home.audio">Audio</span></button>
@@ -378,8 +381,9 @@
             <div class="v"><input type="checkbox" class="switch" id="set-nearby" aria-label="Show my room on the same network" data-i18n-aria="settings.show_my_room"></div>
             <p class="note" data-i18n="settings.when_host_room">When you host, your room appears on the home screen of people on the same router.</p>
           </div>
+          <details class="fold" id="net-advanced">
+            <summary><span class="fold-title" data-i18n="settings.advanced">Advanced</span><span class="fold-hint"><span data-i18n="settings.jitter_buffer">Jitter buffer</span> · <span data-i18n="settings.packet_size">Packet size</span> · <span data-i18n="settings.encryption">Encryption</span> · <span data-i18n="settings.fixed_port">Fixed port</span></span><span class="fold-chev" data-icon="chevron-down"></span></summary>
           <div class="form">
-            <h4 data-i18n="settings.advanced">Advanced</h4>
             <span class="k" data-i18n="settings.jitter_buffer">Jitter buffer</span>
             <div class="v">
               <div class="seg" data-key="jitterMode"><button data-v="auto" data-i18n="settings.auto_recommended">Auto (recommended)</button><button data-v="manual" data-i18n="settings.manual">Manual</button></div>
@@ -400,6 +404,7 @@
             </div>
             <p class="note" data-i18n-html="settings.turn_when_router">Turn this on when your router has no UPnP or it's off.</p>
           </div>
+          </details>
         </div>
         <aside class="tab-aside">
           <div class="stat"><span class="aside-title" data-i18n="settings.connection_status">Connection status</span><button class="btn sm" id="net-recheck" data-i18n="settings.check_again">Check again</button></div>
@@ -420,49 +425,58 @@
           <div class="form">
             <h4 data-i18n="settings.g_performance">Performance</h4>
             <span class="k" data-i18n="settings.hardware_acceleration">Hardware acceleration</span>
-            <div class="v"><input type="checkbox" class="switch" id="set-gpu" aria-label="Hardware acceleration (GPU)" data-i18n-aria="settings.hardware_acceleration_gpu"><span class="note" data-i18n="settings.hardware_acceleration_gpu">Hardware acceleration (GPU)</span></div>
+            <div class="v"><input type="checkbox" class="switch" id="set-gpu" aria-label="Hardware acceleration (GPU)" data-i18n-aria="settings.hardware_acceleration_gpu"></div>
             <p class="note" data-i18n="settings.draws_window_graphics">Draws the window with the graphics card.</p>
             <div class="restart-box" id="gpu-restart" hidden><span data-i18n="settings.applies_after_restart">Applies after a restart.</span><button class="btn primary sm" id="gpu-restart-btn" data-i18n="settings.restart_now">Restart now</button></div>
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_updates">Updates and troubleshooting</h4>
             <span class="k" data-i18n="settings.check_updates">Check for updates</span>
-            <div class="v"><input type="checkbox" class="switch" id="set-updates" aria-label="Check for a new version at start" data-i18n-aria="settings.check_new_version"><span class="note" data-i18n="settings.check_new_version">Check for a new version at start</span></div>
+            <div class="v"><input type="checkbox" class="switch" id="set-updates" aria-label="Check for a new version at start" data-i18n-aria="settings.check_new_version"></div>
             <p class="note" data-i18n="settings.start_app_asks">At start, the app asks GitHub once whether a new version is out.</p>
             <span class="k" data-i18n="settings.diag_log">Diagnostic log</span>
-            <div class="v"><input type="checkbox" class="switch" id="set-verbose" aria-label="Detailed diagnostic log" data-i18n-aria="settings.detailed_diagnostic_log"><span class="note" data-i18n="settings.detailed_diagnostic_log">Detailed diagnostic log</span><span class="spacer"></span><button class="btn sm" id="open-logs" data-i18n="settings.open_log_folder">Open log folder</button></div>
+            <div class="v"><input type="checkbox" class="switch" id="set-verbose" aria-label="Detailed diagnostic log" data-i18n-aria="settings.detailed_diagnostic_log"><span class="spacer"></span><button class="btn sm" id="open-logs" data-i18n="settings.open_log_folder">Open log folder</button></div>
             <p class="note" data-i18n="settings.turn_only_when">Turn on only when looking into a problem.</p>
           </div>
         </div>
       </div>
 
       <!-- ABOUT -->
-      <div class="tab-panel" data-panel="about">
-        <div class="tab-main" style="max-width:660px;margin:0 auto">
+      <div class="tab-panel about" data-panel="about">
+        <div class="tab-main">
           <div class="form">
-            <span class="k about-logo"><span class="logo"><svg viewBox="0 0 48 48" aria-hidden="true"><path class="t" d="M12.5 11.5V36.5M35.5 11.5V36.5"/><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></svg></span></span>
-            <div class="v about-head">
-              <div><div class="about-name">gachi</div><div class="about-ver"><span data-i18n="settings.version">Version</span> <span id="about-version"></span></div></div>
-              <div class="right"><span class="note" id="update-result" hidden></span><button class="btn" id="update-check" type="button" data-i18n="settings.check_updates">Check for updates</button></div>
-            </div>
-            <p class="note about-tag" data-i18n="settings.tagline">Play together with friends over the internet, peer to peer.</p>
-            <span class="k" data-i18n="settings.license">License</span>
-            <p class="note" style="grid-column:2;margin:0" data-i18n="settings.gachi_free_software">gachi is free software.</p>
+            <h4 data-i18n="settings.g_license_privacy">License and privacy</h4>
+            <span class="k top" data-i18n="settings.license">License</span>
+            <p class="note v-text" data-i18n="settings.gachi_free_software">gachi is free software.</p>
             <span class="k" data-i18n="settings.source_code">Source code</span>
             <div class="v"><span class="num note">github.com/aape133/gachi</span><span class="spacer"></span><button class="btn sm" id="open-repo" data-i18n="settings.open_repository">Open repository</button></div>
-            <span class="k" data-i18n="settings.privacy">Privacy</span>
-            <p class="note" style="grid-column:2;margin:0" data-i18n="settings.sound_chat_go">Sound and chat go encrypted directly (P2P) between the people in a room.</p>
-            <span class="k top" data-i18n="settings.notices">Notices</span>
-            <div class="v" style="flex-direction:column;align-items:flex-start;gap:8px">
+            <span class="k top" data-i18n="settings.privacy">Privacy</span>
+            <p class="note v-text" data-i18n="settings.sound_chat_go">Sound and chat go encrypted directly (P2P) between the people in a room.</p>
+          </div>
+          <div class="form">
+            <h4 data-i18n="settings.notices">Notices</h4>
+            <span class="k top" data-i18n="settings.trademarks">Trademarks</span>
+            <div class="v col">
               <div class="compat-logos">
-                <img src="steinberg/asio-compatible-bw.svg" alt="ASIO Compatible. ASIO is a registered trademark of Steinberg Media Technologies GmbH" width="110">
-                <img src="steinberg/vst-compatible.svg" alt="VST Compatible. VST is a registered trademark of Steinberg Media Technologies GmbH" width="110">
+                <img src="steinberg/asio-compatible-white.svg" alt="ASIO Compatible. ASIO is a registered trademark of Steinberg Media Technologies GmbH" width="58" height="37">
+                <img src="steinberg/vst-compatible-negative.svg" alt="VST Compatible. VST is a registered trademark of Steinberg Media Technologies GmbH" width="58" height="37">
               </div>
               <p class="note">ASIO® is a registered trademark of Steinberg Media Technologies GmbH.<br>VST® is a registered trademark of Steinberg Media Technologies GmbH.</p>
-              <p class="note" data-i18n="settings.font_pretendard_sil">Font: Pretendard (SIL Open Font License 1.1).</p>
             </div>
+            <span class="k top" data-i18n="settings.built_with">Built with</span>
+            <p class="note v-text" data-i18n="settings.font_pretendard_sil">Fonts: Pretendard (SIL Open Font License 1.1).</p>
           </div>
         </div>
+        <aside class="tab-aside about-card">
+          <div class="about-id">
+            <span class="logo"><svg viewBox="0 0 48 48" aria-hidden="true"><path class="t" d="M12.5 11.5V36.5M35.5 11.5V36.5"/><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></svg></span>
+            <div><div class="about-name">gachi</div><div class="about-ver"><span data-i18n="settings.version">Version</span> <span id="about-version"></span></div></div>
+          </div>
+          <p class="note" data-i18n="settings.tagline">Play together with friends over the internet, peer to peer.</p>
+          <div class="hr"></div>
+          <button class="btn" id="update-check" type="button" data-i18n="settings.check_updates">Check for updates</button>
+          <p class="note" id="update-result" role="status" hidden></p>
+        </aside>
       </div>
     </div>
     <div class="modal-foot" data-i18n="settings.changes_apply_right">Changes apply right away</div>

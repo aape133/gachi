@@ -2,6 +2,8 @@
 //! the app comes or goes.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::time::Instant;
 
 /* ───────────────────────── the bridge, kept connected in the background ───────────────────────── */
 
@@ -10,24 +12,20 @@ use super::*;
 /// passes the sound through when that fails, so the background thread keeps off the lock
 /// while the audio thread reports all is well (else it would cost a block of the others'
 /// sound now and then).
-pub(super) struct Link {
-    pub(super) end: Mutex<Option<Bridge>>,
-    pub(super) stop: AtomicBool,
+pub(crate) struct Link {
+    pub(crate) end: Mutex<Option<Bridge>>,
+    pub(crate) stop: AtomicBool,
     /// blocks the audio thread exchanged with the app (it counts, the background thread
     /// looks whether the count moved)
-    pub(super) blocks: AtomicU32,
+    pub(crate) blocks: AtomicU32,
     /// at the last block: still the owner, and the app alive
-    pub(super) well: AtomicBool,
+    pub(crate) well: AtomicBool,
 }
 
-#[cfg(windows)]
-pub(super) type Bridge = gachi_bridge::PluginEnd;
-
-#[cfg(not(windows))]
-pub(super) struct Bridge;
+pub(crate) type Bridge = gachi_bridge::PluginEnd;
 
 impl Link {
-    pub(super) fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             end: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -38,8 +36,7 @@ impl Link {
 
     /// Keeps trying to open the app's bridge (twice a second) and lets go of it once the app
     /// is gone, until `stop` (and an unpark: no waiting out the pause).
-    #[cfg(windows)]
-    pub(super) fn run(self: Arc<Self>, id: u64) {
+    pub(crate) fn run(self: Arc<Self>, id: u64) {
         let name = gachi_bridge::name();
         let mut gone_since: Option<Instant> = None;
         let mut seen_blocks = self.blocks.load(Relaxed);
@@ -84,13 +81,10 @@ impl Link {
         }
         *self.end.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
-
-    #[cfg(not(windows))]
-    pub(super) fn run(self: Arc<Self>, _id: u64) {}
 }
 
 /// A number no other plugin instance in this or another DAW picks.
-pub(super) fn instance_id() -> u64 {
+pub(crate) fn instance_id() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u64(std::process::id() as u64);

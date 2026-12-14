@@ -241,6 +241,11 @@
     appVersion() { return this.call('app_version'); }
     /** a newer version, if one is out: { version } or null */
     checkUpdate() { return this.call('check_update'); }
+    /** downloads, checks and starts the installer; the app then closes. onProgress(done, total) */
+    async installUpdate(onProgress) {
+      const un = await this._listen('update-progress', (e) => onProgress?.(e.payload.done, e.payload.total));
+      try { return await this.call('install_update'); } finally { un(); }
+    }
     openRelease() { this.call('open_release').catch(() => {}); }
     qrSvg(text) { return this.call('qr_svg', { text }); }
   }
@@ -415,7 +420,7 @@
     setPeer(id, patch) {
       const p = this.peers.get(id);
       if (!p) return;
-      if ('jitterPackets' in patch) patch.jitterPackets = Math.min(12, Math.max(1, patch.jitterPackets));
+      if ('jitterPackets' in patch) patch.jitterPackets = Math.min(128, Math.max(1, patch.jitterPackets));
       Object.assign(p, patch);
       this._emitStats();
     }
@@ -432,12 +437,25 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.11.5'; }
-    // (preview: add ?update to the address to see a newer version announced)
+    async appVersion() { return '0.12.0'; }
+    // (preview: add ?update to the address to see a newer version announced; ?update=fail
+    // to see an update stop on a bad signature)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));
       if (!new URLSearchParams(location.search).has('update')) return null;
-      return { version: '0.5.2' };
+      return { version: '0.12.1' };
+    }
+    async installUpdate(onProgress) {
+      const total = 11_230_267;
+      for (let done = 0; done < total; done += 180_000) {
+        onProgress?.(done, total);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (new URLSearchParams(location.search).get('update') === 'fail') {
+        throw new Error(window.tr ? window.tr('update.bad_signature') : 'bad signature');
+      }
+      onProgress?.(total, total);
+      await new Promise(() => {}); // (the real app closes here)
     }
     openRelease() {}
     async setPreview() {}

@@ -2,8 +2,8 @@
 //! end of the bridge. Checks pass-through without the app, the round trip with it, and the
 //! own-sound level the app sets.
 //!
-//! cargo build -p gachi-plugin --release
-//! cargo run -p gachi-plugin --release --example host_check [path to gachi_plugin.dll]
+//! python plugin/build.py   (builds the plugin with Steinberg's SDK)
+//! cargo run -p gachi-plugin-core --release --example host_check [path to the plugin's binary]
 
 #[cfg(not(windows))]
 fn main() {
@@ -54,6 +54,18 @@ mod imp {
 
         /// The same with `ic` input and `oc` output channels, in a given process mode.
         fn run(&mut self, ic: i32, oc: i32, mode: i32) -> f32 {
+            self.run_flagged(ic, oc, mode, 0).0
+        }
+
+        /// The output's silence flags (one bit per channel) after a realtime block whose input
+        /// came flagged `flags`.
+        fn silence(&mut self, ic: i32, oc: i32, flags: u64) -> u64 {
+            self.run_flagged(ic, oc, ProcessModes_::kRealtime, flags).1
+        }
+
+        /// [`run`](Self::run), the input flagged silent as `in_flags` says; also returns the
+        /// output's flags (`u64::MAX` if the plugin left them unset).
+        fn run_flagged(&mut self, ic: i32, oc: i32, mode: i32, in_flags: u64) -> (f32, u64) {
             self.l_in.fill(INPUT);
             self.r_in.fill(INPUT);
             self.l_out.fill(-9.0);
@@ -62,14 +74,14 @@ mod imp {
             let mut outs = [self.l_out.as_mut_ptr(), self.r_out.as_mut_ptr()];
             let mut in_bus = AudioBusBuffers {
                 numChannels: ic,
-                silenceFlags: 0,
+                silenceFlags: in_flags,
                 __field0: AudioBusBuffers__type0 {
                     channelBuffers32: ins.as_mut_ptr(),
                 },
             };
             let mut out_bus = AudioBusBuffers {
                 numChannels: oc,
-                silenceFlags: 0,
+                silenceFlags: u64::MAX,
                 __field0: AudioBusBuffers__type0 {
                     channelBuffers32: outs.as_mut_ptr(),
                 },
@@ -98,14 +110,14 @@ mod imp {
                 self.l_out.iter().all(|&s| s != -9.0),
                 "the whole block written"
             );
-            self.l_out[0]
+            (self.l_out[0], out_bus.silenceFlags)
         }
     }
 
     pub fn main() {
-        let dll = std::env::args()
-            .nth(1)
-            .unwrap_or_else(|| "target/release/gachi_plugin.dll".into());
+        let dll = std::env::args().nth(1).unwrap_or_else(|| {
+            "target/release/vst3/gachi.vst3/Contents/x86_64-win/gachi.vst3".into()
+        });
         // our own bridge name: does not touch a gachi running on this PC
         std::env::set_var(
             "GACHI_BRIDGE_NAME",
@@ -229,6 +241,19 @@ mod imp {
         check(
             host.run(1, 2, ProcessModes_::kRealtime) == INPUT,
             "mono in, stereo out without the app: both sides",
+        );
+        // the output flagged silent channel by channel, as the input went through
+        check(
+            host.silence(2, 2, 0b01) == 0b01,
+            "silent on the left only: only the left flagged silent",
+        );
+        check(
+            host.silence(2, 2, 0b11) == 0b11 && host.silence(2, 2, 0) == 0,
+            "silent on both sides, or on neither: flagged so",
+        );
+        check(
+            host.silence(1, 2, 0b1) == 0b11 && host.silence(1, 2, 0) == 0,
+            "a silent mono input: both output sides flagged silent, else neither",
         );
         unsafe {
             let (mut mono, mut stereo) = (SpeakerArr::kMono, SpeakerArr::kStereo);

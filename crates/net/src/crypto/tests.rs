@@ -108,10 +108,12 @@ fn the_x25519_secret_alone_does_not_give_the_hybrid_keys() {
     // the attacker: X25519's secret (it has hi's X25519 key pair here), the offered
     // key and the ciphertext as they went by, but not hi's ML-KEM secret key
     let stranger = Identity::generate();
-    let guess = mlkem768::decapsulate(
-        stranger.kem.as_deref().unwrap().private_key(),
-        &mlkem768::MlKem768Ciphertext::try_from(&ct[..]).unwrap(),
-    );
+    let guess = stranger
+        .kem
+        .as_deref()
+        .unwrap()
+        .decapsulate(&ct[..])
+        .unwrap();
     let attacker = hi
         .derive(
             k_lo.cipher(),
@@ -119,7 +121,7 @@ fn the_x25519_secret_alone_does_not_give_the_hybrid_keys() {
             1,
             &lo.public,
             Some(Kem {
-                shared: guess.as_slice(),
+                shared: &guess,
                 key: hi.kem_key().unwrap(),
                 ct: &ct[..],
             }),
@@ -209,22 +211,20 @@ fn chacha_keys_match_older_builds() {
     // the ChaCha20 derivation is unchanged ("gachi v1 audio"): a packet sealed the old
     // way (same key bytes) still opens
     let (a, b) = (Identity::generate(), Identity::generate());
-    let shared = a.secret.diffie_hellman(&PublicKey::from(b.public));
+    let shared = x25519(&a.secret, &b.public).unwrap();
     let (lo, hi) = (&a.public, &b.public); // a has the lower id
     let mut info = b"gachi v1 audio".to_vec();
     info.extend_from_slice(lo);
     info.extend_from_slice(hi);
-    let mut okm = [0u8; 64];
-    Hkdf::<Sha256>::new(None, shared.as_bytes())
-        .expand(&info, &mut okm)
-        .unwrap();
-    let old = ChaCha20Poly1305::new(key32(&okm[..32]));
-    let mut plain = *b"older build says hi";
-    let tag = old
-        .encrypt_inout_detached(&nonce(0), b"hdr", plain.as_mut_slice().into())
-        .unwrap();
-    let mut body = plain.to_vec();
-    body.extend_from_slice(&tag);
+    let okm = hkdf64(&shared, &info);
+    let old = LessSafeKey::new(UnboundKey::new(&aead::CHACHA20_POLY1305, &okm[..32]).unwrap());
+    let mut body = b"older build says hi".to_vec();
+    old.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(nonce(0)),
+        Aad::from(b"hdr"),
+        &mut body,
+    )
+    .unwrap();
     let sb = b
         .session_using(Cipher::ChaCha20Poly1305, 2, 1, &a.public)
         .unwrap();
@@ -311,25 +311,22 @@ fn sealing_is_cheap_enough_for_the_audio_thread() {
 
 #[test]
 fn rejects_low_order_keys() {
-    assert!(Identity::generate()
-        .session_with(
-            1,
-            2,
-            &PeerKey {
-                public: [0u8; 32],
-                aes: true
-            }
-        )
-        .is_none());
+    // 0 and 1 (each gives the all-zero secret)
+    let mut one = [0u8; 32];
+    one[0] = 1;
+    for public in [[0u8; 32], one] {
+        assert!(Identity::generate()
+            .session_with(1, 2, &PeerKey { public, aes: true })
+            .is_none());
+    }
 }
 
 /// A key pair from a secret given (the tests' fixed ones).
 fn identity_of(secret: [u8; 32]) -> Identity {
-    let secret = StaticSecret::from(secret);
-    let public = PublicKey::from(&secret).to_bytes();
+    let secret = PrivateKey::from_private_key(&X25519, &secret).unwrap();
     Identity {
+        public: public_of(&secret),
         secret,
-        public,
         kem: None,
         born: std::time::Instant::now(),
     }
@@ -375,6 +372,76 @@ fn a_sealed_packet_is_what_it_was_in_0_9_0() {
 fn the_room_code_is_what_it_was_in_0_9_0() {
     let members = [(1, [0x11u8; 32]), (2, [0x22u8; 32]), (7, [0x33u8; 32])];
     assert_eq!(room_safety_code(&members), "9346 7256 0616 8844");
+}
+
+/// The keys made from X25519 and ML-KEM together, to the byte, for inputs given: what a
+/// peer on 0.11 opens. (ML-KEM's part is given bytes here: ML-KEM itself is held to
+/// `ml_kem_768_is_what_it_was_in_0_11`.)
+#[test]
+fn a_hybrid_sealed_packet_is_what_it_was_in_0_11() {
+    let (a, b) = (identity_of([0x11; 32]), identity_of([0x22; 32]));
+    let (key, ct) = ([0x66u8; KEM_KEY_LEN], [0x77u8; KEM_CT_LEN]);
+    let kem = || {
+        Some(Kem {
+            shared: &[0x55; 32],
+            key: &key,
+            ct: &ct,
+        })
+    };
+    for (cipher, golden) in [
+        (Cipher::Aes256Gcm, "a70a010007000000000000004b52e2d39a54aabf48c85985a206053a4e8e0248e64a987c89842acce6c5b9241fae0f222edc41b4"),
+        (Cipher::ChaCha20Poly1305, "a70a01000700000000000000823ec2e0aa2e82b1907c4cbb8f3224f6705ee101f5de22c3c4601749ffea9741ae66b762300abc3e"),
+    ] {
+        let ka = a.derive(cipher, 1, 2, &b.public, kem()).unwrap();
+        ka.counter.store(7, Ordering::Relaxed);
+        let plain = b"a packet of gachi 0.11.0";
+        let mut wire = [0u8; 64];
+        let n = ka.seal(1, plain, &mut wire);
+        assert_eq!(
+            gachi_proto::to_hex(&wire[..n]),
+            golden,
+            "{}",
+            cipher.label()
+        );
+        let kb = b.derive(cipher, 2, 1, &a.public, kem()).unwrap();
+        let mut out = [0u8; 64];
+        let (aad, body) = wire[..n].split_at(SEALED_HEADER);
+        assert_eq!(kb.open(7, aad, body, &mut out), Some(plain.len()));
+    }
+}
+
+/// A key pair, a ciphertext and the secret in it, made by the ML-KEM of 0.11
+/// (libcrux-ml-kem 0.0.13: the key pair from the seed 0x5a × 64, the encapsulation with
+/// the randomness 0xa5 × 32): what we decapsulate must come out as it did there.
+fn ml_kem_vector() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let text = include_str!("ml_kem_768.txt");
+    let field = |name: &str| {
+        let line = text
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .unwrap_or_else(|| panic!("{name}"));
+        gachi_proto::from_hex(line.trim()).expect("hex")
+    };
+    (field("dk "), field("ct "), field("ss "))
+}
+
+#[test]
+fn ml_kem_768_is_what_it_was_in_0_11() {
+    let (dk, ct, ss) = ml_kem_vector();
+    assert_eq!((dk.len(), ct.len(), ss.len()), (2400, KEM_CT_LEN, 32));
+    // (FIPS 203's private key: the inner one, 1152 bytes, then the public key)
+    let pair = KemPair {
+        dk: DecapsulationKey::new(&ML_KEM_768, &dk).unwrap(),
+        pk: dk[1152..1152 + KEM_KEY_LEN].try_into().unwrap(),
+    };
+    assert_eq!(pair.decapsulate(&ct).unwrap()[..], ss[..]);
+    // its public key is one we encapsulate to, and what we make for it opens with it
+    let (ct2, ss2) = encapsulate(&pair.pk).unwrap();
+    assert_eq!(pair.decapsulate(&ct2[..]), Some(ss2));
+    // a ciphertext changed on the way gives another secret (not an error)
+    let mut bad = ct.clone();
+    bad[0] ^= 1;
+    assert_ne!(pair.decapsulate(&bad).unwrap()[..], ss[..]);
 }
 
 #[test]

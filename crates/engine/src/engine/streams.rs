@@ -214,7 +214,7 @@ pub(super) fn processors(
         acc: Frame::EMPTY,
         acc_pos: 0,
         acc_ch: if cfg.input.is_mono() { 1 } else { 2 },
-        seq: 0,
+        seq: first_seq(),
         sink,
         monitor_tx,
         params: self_params.clone(),
@@ -223,6 +223,7 @@ pub(super) fn processors(
         scratch: vec![0.0; CHUNK * in_channels],
         cb: input_cb,
         fb: (crate::feedback::Decimator::new(sample_rate), fb_sent),
+        limiter: crate::limiter::Limiter::new(sample_rate),
     };
     let output = OutputProcessor {
         channels: out_channels,
@@ -238,6 +239,7 @@ pub(super) fn processors(
         metro_params: metronome,
         rec: None,
         limiter: crate::limiter::Limiter::new(sample_rate),
+        local_room: crate::limiter::Limiter::new(sample_rate),
         rec_mix: vec![0.0; CHUNK * 2],
         rec_limiter: crate::limiter::Limiter::new(sample_rate),
         master: f32::NAN,

@@ -588,3 +588,125 @@ fn the_software_monitor_survives_output_first() {
         assert_eq!(missing, block as u64, "only the very first block is empty");
     }
 }
+
+/// The loudest sample sent, and how many were sent.
+struct Loudest(Arc<std::sync::Mutex<(f32, usize)>>);
+impl PacketSink for Loudest {
+    fn send(&mut self, f: &Frame) {
+        let mut m = self.0.lock().unwrap();
+        for s in f.samples() {
+            m.0 = m.0.max(s.abs());
+        }
+        m.1 += f.samples().len();
+    }
+}
+
+/// A gain turned up past what the input can take, or a mic and a pair added up: what is
+/// sent stays under full scale (was cut off flat in the packet), and a sound at a sane
+/// level goes out exactly as it came.
+#[test]
+fn what_is_sent_never_passes_full_scale() {
+    let send = |input: InputChannels, gain: f32, amp: f32| -> f32 {
+        let cfg = EngineConfig {
+            host: HostChoice::Asio,
+            input_device: None,
+            output_device: None,
+            sample_rate: 48_000,
+            buffer_size: 64,
+            packet_frames: 0,
+            input,
+            output: (0, 1),
+        };
+        let sh = shared();
+        sh.self_params.input_gain.store(gain);
+        let got = Arc::new(std::sync::Mutex::new((0f32, 0usize)));
+        let (_cmd_tx, cmd_rx) = rtrb::RingBuffer::new(8);
+        let (garbage_tx, _garbage_rx) = rtrb::RingBuffer::new(8);
+        let (mut input, _output) = processors(
+            &cfg,
+            Box::new(Loudest(got.clone())),
+            cmd_rx,
+            garbage_tx,
+            sh,
+            (48_000, 3, 2, 64),
+            true,
+        );
+        let mut n = 0usize;
+        for _ in 0..750 {
+            let block: Vec<f32> = (0..64)
+                .flat_map(|_| {
+                    let s = amp * (std::f32::consts::TAU * 220.0 * n as f32 / 48_000.0).sin();
+                    n += 1;
+                    [s, s, s]
+                })
+                .collect();
+            input.process(&block);
+        }
+        let (peak, count) = *got.lock().unwrap();
+        assert!(count > 0, "something was sent");
+        peak
+    };
+    let ceiling = crate::limiter::CEILING;
+    // +12 dB on a sound at 0.8
+    let p = send(InputChannels::Stereo(0, 1), 4.0, 0.8);
+    assert!(p <= ceiling + 1e-6, "turned up: {p}");
+    // the mic in the middle and the pair on top, all three near the top
+    let p = send(
+        InputChannels::Mix {
+            mono: 0,
+            pair: (1, 2),
+        },
+        1.0,
+        0.9,
+    );
+    assert!(p <= ceiling + 1e-6, "mic and pair: {p}");
+    // a sane level: as it came (the limiter does nothing)
+    let p = send(InputChannels::Stereo(0, 1), 1.0, 0.5);
+    assert!((p - 0.5).abs() < 1e-3, "untouched: {p}");
+}
+
+/// A new stream's packet numbers start far behind where the last one got to, however
+/// short that one was (reopened twice within a second): the receiver plays the new one at
+/// once. (From 0 every time, the new one's first packets were dropped as late ones for as
+/// long as the short one had lasted.)
+#[test]
+fn a_new_stream_is_heard_at_once_however_short_the_last() {
+    let packet = |seq: u32, v: f32| {
+        let mut f = Frame {
+            seq,
+            channels: 1,
+            frames: 64,
+            ..Frame::EMPTY
+        };
+        f.data[..64].fill(v);
+        f
+    };
+    for n in [1u32, 30, 200, 900, 5000] {
+        for start in [0u32, far_behind(0), 1 << 31, u32::MAX - 50] {
+            let mut jb = JitterBuffer::new(2);
+            let mut out = [0f32; 128];
+            for k in 0..n {
+                jb.push(packet(start.wrapping_add(k), 0.2));
+                jb.read_stereo(&mut out);
+            }
+            let late = jb.stats().late;
+            let next = far_behind(start.wrapping_add(n));
+            assert!((next.wrapping_sub(start.wrapping_add(n)) as i32) < -1000);
+            let mut heard = 0;
+            for k in 0..20 {
+                jb.push(packet(next.wrapping_add(k), 0.5));
+                jb.read_stereo(&mut out);
+                heard += out.iter().any(|s| (s - 0.5).abs() < 0.01) as u32;
+            }
+            assert_eq!(
+                jb.stats().late,
+                late,
+                "{n} from {start}: the new one taken as late"
+            );
+            assert!(
+                heard >= 15,
+                "{n} from {start}: heard in {heard} reads of 20"
+            );
+        }
+    }
+}

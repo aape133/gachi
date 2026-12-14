@@ -19,3 +19,6 @@ worker/worker-configuration.d.ts
 
 # compiled Python (scripts/)
 __pycache__/
+
+# the VST 3 SDK: fetched per machine (scripts/fetch_vst3_sdk.py)
+/vendor

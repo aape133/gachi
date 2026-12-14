@@ -161,11 +161,15 @@ pub fn default_input_channels(choice: HostChoice) -> u16 {
     0
 }
 
+// The ASIO SDK's own functions are called by their C names below: SDK 2.3.5 (the one
+// scripts/fetch_asio_sdk.py pins) declares them `extern "C"`. Up to 2.3.4 they were C++
+// functions, under C++'s decorated names; built against such an SDK, the app would not link.
+
 /// Names of the loaded ASIO driver's input (or output) channels (call on the ASIO thread,
 /// right after cpal touched the device, so that driver is the loaded one).
 #[cfg(all(windows, feature = "asio"))]
 fn asio_channel_names(n: u16, input: bool) -> Vec<String> {
-    /// `ASIOChannelInfo` (asio.h; every field a `long` but the name)
+    /// `ASIOChannelInfo` (asio.h; every field an `ASIOInt32` but the name)
     #[repr(C)]
     struct ChannelInfo {
         channel: i32,
@@ -176,8 +180,8 @@ fn asio_channel_names(n: u16, input: bool) -> Vec<String> {
         name: [std::os::raw::c_char; 32],
     }
     unsafe extern "C" {
-        // asio.cpp (ASIO SDK, compiled into asio-sys, whose own bindings of it are private)
-        #[link_name = "\u{1}?ASIOGetChannelInfo@@YAJPEAUASIOChannelInfo@@@Z"]
+        // asio.cpp (ASIO SDK, compiled into asio-sys, whose own bindings of it are private;
+        // see the note above)
         fn ASIOGetChannelInfo(info: *mut ChannelInfo) -> i32;
     }
     let mut names = Vec::with_capacity(n as usize);
@@ -236,7 +240,6 @@ pub fn open_asio_control_panel() -> Result<(), String> {
     use std::sync::atomic::Ordering::Relaxed;
     unsafe extern "C" {
         // asio.cpp (ASIO SDK, compiled into asio-sys); asio-sys binds the rest, not this one
-        #[link_name = "\u{1}?ASIOControlPanel@@YAJXZ"]
         fn ASIOControlPanel() -> i32;
     }
     const ASE_NOT_PRESENT: i32 = -1000;
@@ -270,8 +273,7 @@ pub fn open_asio_control_panel() -> Result<(), String> {
 #[cfg(all(windows, feature = "asio"))]
 pub(crate) fn asio_latencies() -> Option<(u32, u32)> {
     unsafe extern "C" {
-        // asio.cpp (ASIO SDK, compiled into asio-sys); asio-sys does not bind it
-        #[link_name = "\u{1}?ASIOGetLatencies@@YAJPEAJ0@Z"]
+        // asio.cpp (ASIO SDK, compiled into asio-sys); asio-sys's binding of it is private
         fn ASIOGetLatencies(input: *mut i32, output: *mut i32) -> i32;
     }
     let (mut i, mut o) = (0i32, 0i32);
@@ -300,9 +302,7 @@ pub(crate) struct DriverNow {
 pub(crate) fn asio_driver_now() -> Result<Option<DriverNow>, ()> {
     unsafe extern "C" {
         // asio.cpp (ASIO SDK, compiled into asio-sys, whose own bindings of it are private)
-        #[link_name = "\u{1}?ASIOGetSampleRate@@YAJPEAN@Z"]
         fn ASIOGetSampleRate(rate: *mut f64) -> i32;
-        #[link_name = "\u{1}?ASIOGetBufferSize@@YAJPEAJ000@Z"]
         fn ASIOGetBufferSize(min: *mut i32, max: *mut i32, pref: *mut i32, gran: *mut i32) -> i32;
     }
     crate::host_thread::run(std::time::Duration::from_secs(1), |_| {
@@ -383,7 +383,7 @@ pub(crate) fn find_device(
 }
 
 /// The system's own code page (`CP_ACP`): what a driver writes its names in.
-#[allow(dead_code)]
+#[cfg(all(windows, feature = "asio"))]
 const CP_SYSTEM: u32 = 0;
 
 /// A name as an ASIO driver gives it: bytes in Windows' code page for programs that do not
@@ -391,7 +391,7 @@ const CP_SYSTEM: u32 = 0;
 /// a Korean or Japanese channel name came out as question marks. Plain ASCII (nearly every
 /// driver) and names that are UTF-8 after all stay as they are.
 #[cfg(windows)]
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "asio"), allow(dead_code))]
 fn driver_text(bytes: &[u8], code_page: u32) -> String {
     use windows_sys::Win32::Globalization::MultiByteToWideChar;
     if let Ok(s) = std::str::from_utf8(bytes) {
@@ -414,12 +414,6 @@ fn driver_text(bytes: &[u8], code_page: u32) -> String {
         return String::from_utf8_lossy(bytes).into_owned();
     }
     String::from_utf16_lossy(&wide[..n as usize])
-}
-
-#[cfg(not(windows))]
-#[allow(dead_code)]
-fn driver_text(bytes: &[u8], _code_page: u32) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[cfg(all(test, windows))]

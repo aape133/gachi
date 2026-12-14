@@ -56,7 +56,7 @@ impl Receiver {
         if p.pq.last_kem.is_some_and(|t| now - t < KEM_MIN_GAP) {
             return;
         }
-        let digest: [u8; 32] = Sha256::digest(body).into();
+        let digest = crate::crypto::sha256(body);
         let known = if offer {
             p.pq.answered.as_ref().is_some_and(|(h, _)| *h == digest)
         } else {

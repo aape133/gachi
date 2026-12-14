@@ -278,6 +278,7 @@
       const named = $('#create-name').value.trim();
       const me = $('#home-name').value.trim() || backend.getSettings().name;
       const name = named || (me ? tr('home.names_room', { name: me }) : '');
+      metroEarly = null;
       const r = await backend.createRoom({ name, maxPeers: createMax, password });
       enterRoom(r, password);
       openInvite();
@@ -342,6 +343,7 @@
       .map(([id, l]) => `<li data-step="${id}"><span class="st"></span><span>${tr(l)}</span><span class="detail"></span></li>`).join('');
     show('connecting');
     try {
+      metroEarly = null;
       const r = await backend.joinRoom(code, (id, st, detail) => {
         const li = $(`[data-step="${id}"]`);
         li.className = st;
@@ -387,7 +389,6 @@
     $('#pw-note').classList.toggle('q-warn', wrong);
     $('#pw-input').value = '';
     openModal('modal-pw');
-    setTimeout(() => $('#pw-input').focus(), 50);
   }
   $('#pw-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -400,6 +401,8 @@
 
   /* ═══════════════════════ ROOM ═══════════════════════ */
   let room = null;
+  /** the metronome event that came before the room was on the screen */
+  let metroEarly = null;
   const peers = new Map();   // id → PeerView
   const strips = new Map();  // id → { el, meter, avatar }
   // the room left last (see `renderRecent`), the nearby list as last looked up
@@ -431,6 +434,7 @@
     show('room');
     // (the strips' size and labels, now that the room has a size: before it was hidden)
     fitStage();
+    if (metroEarly) { const ev = metroEarly; metroEarly = null; onMetronome(ev); }
   }
 
   /** `keepRecent`: offer the room on the home screen, to go back in with one click: when
@@ -442,6 +446,7 @@
     recent = keepRecent && room && room.open !== false ? { code: room.code, name: room.name, pw: room.pw || '', at: Date.now() } : null;
     renderRecent();
     room = null;
+    metroEarly = null;
     clearInterval(clockTimer);
     closePop(); closeColorPop();
     // (the room's own window: its buttons speak of a room that is no more)
@@ -588,7 +593,7 @@
     mic.classList.toggle('off', !!self.muted);
     mic.setAttribute('aria-pressed', String(!self.muted));
     mic.innerHTML = icon(self.muted ? 'mic-off' : 'mic') + `<span class="wide-label">${esc(tr('card.mic'))}</span>`;
-    mic.title = self.muted ? tr('card.muted_click_unmute') : tr('card.mute_mic');
+    mic.title = (self.muted ? tr('card.muted_click_unmute') : tr('card.mute_mic')) + ' (M)';
     const mon = $('#dock-mon'), monOn = daw ? self.own !== false : !!self.monitor;
     mon.classList.toggle('on', monOn);
     mon.setAttribute('aria-pressed', String(monOn));
@@ -1119,11 +1124,15 @@
     $('[data-f=jb]', pop).textContent = (+p.packets).toFixed(1);
     $('[data-pop=auto]', pop).classList.toggle('on', p.jitterAuto);
     $('[data-f=jb-note]', pop).textContent = p.jitterAuto
-      ? tr('latency.auto_n_packets', { n: (+p.packets).toFixed(1), ms: f1(b.jitter) })
+      // (the target itself: the jitter part above is the time the sound waits here, which
+      // the two ends' buffer sizes move a little)
+      ? tr('latency.auto_n_packets', { n: (+p.packets).toFixed(1), ms: f1(p.jitterTargetMs ?? b.jitter) })
       : tr('latency.manual_auto_would', { n: (+p.autoPackets).toFixed(1) });
     // only the host can put people out (asked once more: the button says so for a moment)
     $('[data-f=kick]', pop).hidden = !room?.isHost;
   }
+  // (the app's MAX_TARGET_PACKETS)
+  const MAX_PEER_PACKETS = 128;
   function closePop() {
     pop.classList.remove('open');
     popAnchor?.classList.remove('active');
@@ -1133,12 +1142,12 @@
   pop.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pop]'); if (!b || !popFor) return;
     const p = peers.get(popFor);
-    // manual sizes are whole packets
-    const whole = Math.max(1, Math.round(p.packets));
+    // manual sizes are whole packets, up to what the automatic size can reach
+    const whole = Math.min(MAX_PEER_PACKETS, Math.max(1, Math.round(p.packets)));
     if (b.dataset.pop === 'close') return closePop();
     if (b.dataset.pop === 'auto') backend.setPeer(popFor, { jitterAuto: !p.jitterAuto, jitterPackets: whole });
     if (b.dataset.pop === 'dec') backend.setPeer(popFor, { jitterAuto: false, jitterPackets: Math.max(1, whole - 1) });
-    if (b.dataset.pop === 'inc') backend.setPeer(popFor, { jitterAuto: false, jitterPackets: whole + 1 });
+    if (b.dataset.pop === 'inc') backend.setPeer(popFor, { jitterAuto: false, jitterPackets: Math.min(MAX_PEER_PACKETS, whole + 1) });
     if (b.dataset.pop === 'kick') {
       if (!b.classList.contains('arm')) {
         b.classList.add('arm');
@@ -1278,6 +1287,8 @@
     $('#bpm').value = bpm;
     segSet($('#metro-sig'), beats);
     segSet($('#metro-count'), countIn);
+    $('#metro-bpm').textContent = bpm;
+    $('#metro-bpm').hidden = !metroOn;
     $('#metro-toggle').title = metroOn ? tr('metro.turn_off_metronome', { bpm, sig: sigLabel(beats) }) : tr('metro.turn_metronome_whole');
   }
   /** `counted`: bars the room is being counted in with, from `startMs` */
@@ -1337,13 +1348,18 @@
     try { localStorage.setItem('gachi-count-in', countIn); } catch { /* fine without */ }
     syncMetroMenu();
   });
-  backend.on('metronome', ({ on, bpm: b, beats: bb, startMs, byMe, byName, countIn: counted }) => {
-    if (!room) return;
+  backend.on('metronome', (ev) => {
+    // (the room's metronome comes as soon as we are connected, which can be before the
+    // room is on the screen: kept until it is, or the metronome played and showed off)
+    if (!room) { metroEarly = ev; return; }
+    onMetronome(ev);
+  });
+  function onMetronome({ on, bpm: b, beats: bb, startMs, byMe, byName, countIn: counted }) {
     bpm = Math.round(b);
     if (bb) beats = bb;
     setMetro(on, { send: false, startMs, counted: counted || 0 });
     if (!byMe && byName) sysMsg(on ? tr('metro.name_set_metronome', { name: byName, bpm, sig: sigLabel(beats) }) : tr('metro.name_turned_metronome', { name: byName }));
-  });
+  }
   $('#metro-toggle').addEventListener('click', toggleMetro);
   $('#metro-on').addEventListener('change', toggleMetro);
   $('#bpm-dec').addEventListener('click', () => setBpm(bpm - 1));
@@ -1590,9 +1606,49 @@
     tr('invite.invite_copied_paste')));
 
   /* ═══════════════════════ MODALS ═══════════════════════ */
-  function openModal(id) { closePop(); $('#' + id).classList.add('open'); }
+  // (the windows open, the last opened on top: it takes the focus and the keys, and nothing
+  // under it can be reached with Tab; closing it gives the focus back to where it was)
+  const modals = [];
+  // (a window closed some other way, e.g. by the browser preview's own script, is let go)
+  const live = () => {
+    for (let i = modals.length - 1; i >= 0; i--) if (!modals[i].el.classList.contains('open')) modals.splice(i, 1);
+    return modals;
+  };
+  const topModal = () => live().at(-1)?.el || null;
+  function syncInert() {
+    const top = topModal();
+    // (the page's own parts; not the notices, nor a drop-down list opened from the window)
+    for (const n of document.body.children) {
+      if (n.tagName === 'SCRIPT' || n.id === 'toasts' || n.classList.contains('cselect-list')) continue;
+      n.inert = !!top && n !== top;
+    }
+  }
+  function openModal(id) {
+    closePop();
+    const el = $('#' + id);
+    live();
+    if (!modals.some((m) => m.el === el)) modals.push({ el, back: document.activeElement });
+    else modals.push(...modals.splice(modals.findIndex((m) => m.el === el), 1));
+    el.classList.add('open');
+    modals.forEach((m, i) => { m.el.style.zIndex = String(50 + i); });
+    syncInert();
+    // (the focus: the settings' tab shown, else the window's marked control, else the window
+    // itself, never a button that would act on Enter)
+    const first = $('.tabs button.on', el) || $$('[data-first]', el).find((x) => x.offsetParent) || $('.modal', el);
+    first?.focus({ preventScroll: true });
+  }
   function closeModal(el) {
+    live();
+    const i = modals.findIndex((m) => m.el === el);
+    const wasTop = i >= 0 && i === modals.length - 1, back = i >= 0 ? modals[i].back : null;
+    if (i >= 0) modals.splice(i, 1);
     el.classList.remove('open');
+    el.style.zIndex = '';
+    syncInert();
+    if (wasTop) {
+      if (back?.isConnected && back.offsetParent && !back.closest('[inert]')) back.focus({ preventScroll: true });
+      else if (topModal()) $('.modal', topModal())?.focus({ preventScroll: true });
+    }
     if (el.id === 'modal-settings') syncIdleEngine();
   }
 
@@ -1628,6 +1684,9 @@
   };
   document.addEventListener('visibilitychange', syncHidden);
   syncHidden();
+  new ResizeObserver(([e]) => {
+    if (e.contentRect.height) document.documentElement.style.setProperty('--topbar-h', Math.round(e.target.getBoundingClientRect().height) + 'px');
+  }).observe($('#screen-room .topbar'));
   $$('.modal-backdrop').forEach((bd) => {
     bd.addEventListener('pointerdown', (e) => { if (e.target === bd) closeModal(bd); });
     $$('[data-close]', bd).forEach((b) => b.addEventListener('click', () => closeModal(bd)));
@@ -1874,7 +1933,9 @@
   backend.appVersion?.().then((v) => { $('#about-version').textContent = v; $('#update-from').textContent = v; }).catch(() => {});
 
   /* ── a newer version: asked once at startup (if the setting allows) and from the about
-     page. The app only tells; the download page opens in the browser. ── */
+     page. The app only tells; installing it is the user's click ("update now": the app
+     downloads the installer, checks its signature, starts it and closes), or the download
+     page in the browser. ── */
   let updateAsked = false;
   function showUpdate(u) {
     $('#update-pill').hidden = !u;
@@ -1909,9 +1970,43 @@
   $('#update-pill').addEventListener('click', () => openModal('modal-update'));
   $('#update-check').addEventListener('click', () => checkUpdate(true));
   $('#update-open').addEventListener('click', () => { backend.openRelease(); closeModal($('#modal-update')); });
+  let updating = false;
+  $('#update-now').addEventListener('click', async () => {
+    if (updating) return;
+    updating = true;
+    const btn = $('#update-now'), bar = $('#update-progress'), msg = $('#update-msg');
+    btn.disabled = true;
+    bar.hidden = false; bar.style.setProperty('--p', 0);
+    msg.hidden = false; msg.classList.remove('err');
+    msg.textContent = tr('dialog.downloading_p', { p: 0 });
+    try {
+      await backend.installUpdate((done, total) => {
+        if (!total) return;
+        const p = Math.min(1, done / total);
+        bar.style.setProperty('--p', p);
+        msg.textContent = p >= 1 ? tr('dialog.starting_installer') : tr('dialog.downloading_p', { p: Math.floor(p * 100) });
+      });
+      // the app closes now; the installer starts the new version
+      bar.style.setProperty('--p', 1);
+      msg.textContent = tr('dialog.starting_installer');
+    } catch (e) {
+      bar.hidden = true;
+      msg.classList.add('err');
+      msg.textContent = String(e?.message || e || tr('settings.couldnt_check'));
+      btn.disabled = false;
+      updating = false;
+    }
+  });
   $('#set-updates').addEventListener('change', (e) => backend.updateSettings({ checkUpdates: e.target.checked }));
   $('#set-language').addEventListener('change', (e) => backend.updateSettings({ language: e.target.value }));
+  // (folded until opened, except while one of them is changed from what it comes as; once
+  // opened or closed by hand, left so)
+  let advByHand = false;
+  const advChanged = (s) => s.jitterMode !== 'auto' || s.jitterStyle !== 'balanced' || +s.packetSize !== 0 || s.cipher !== 'hardware' || !!s.fixedPort;
+  $('#net-advanced > summary').addEventListener('click', () => { advByHand = true; });
+  $('#net-advanced').addEventListener('toggle', () => i18n.fit($('#net-advanced')));
   function openSettings(tab = 'audio') {
+    if (!advByHand) $('#net-advanced').open = advChanged(backend.getSettings());
     selectTab(tab);
     syncSettings();
     openModal('modal-settings');
@@ -2187,7 +2282,7 @@
       if (menuOpen()) return closeMenus();
       if (colorPopFor) return closeColorPop();
       if (popFor) return closePop();
-      const open = $('.modal-backdrop.open');
+      const open = topModal();
       if (open) return closeModal(open);
       if ($('#screen-connecting').classList.contains('active')) backend.cancelJoin();
       return;

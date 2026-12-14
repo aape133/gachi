@@ -22,11 +22,13 @@
 //! - The cipher is AES-256-GCM when both machines have AES in hardware (AES-NI + PCLMULQDQ
 //!   on x86, the crypto extensions on ARM; nearly every PC since 2011-2015), else
 //!   ChaCha20-Poly1305, which is fast without it. Both are equally strong; on a recent desktop CPU
-//!   a 32-frame 24-bit stereo packet (232 bytes) seals in ~0.19 µs with AES, ~0.47 µs with
-//!   ChaCha20 (with poly1305's plain backend, see `.cargo/config.toml`; its AVX2 one took
-//!   ~1.3 µs on packets this small). Each side announces its support with its
+//!   a 32-frame 24-bit stereo packet (204 bytes inside) seals in ~0.13 µs with AES, ~0.18 µs
+//!   with ChaCha20, and opens in ~0.11 and ~0.16 µs. Each side announces its support with its
 //!   key and both pick by the same rule ([`Cipher::pick`]); the pick goes into the key
 //!   derivation, so if they ever disagree no packet opens (no garbled audio).
+//! - All of it (X25519, ML-KEM-768, HKDF, both ciphers) is AWS-LC's, through aws-lc-rs: the
+//!   library the app's TLS uses too. The bytes are what 0.9 and 0.11 made with the
+//!   libraries they had (RustCrypto, libcrux-ml-kem): the tests hold them to it to the byte.
 //! - Nonce = a 64-bit send counter (never reused for a key), carried in the packet header,
 //!   which is authenticated too.
 //! - The receiver keeps a sliding window of seen counters, so recorded packets cannot be
@@ -36,17 +38,15 @@
 //!
 //! Sealing runs on the audio thread: in place, no allocation, no locks.
 
-use aes_gcm::Aes256Gcm;
-use chacha20poly1305::aead::AeadInOut;
-use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
+use aws_lc_rs::aead::{self, Aad, LessSafeKey, UnboundKey};
+use aws_lc_rs::agreement::{self, PrivateKey, UnparsedPublicKey, X25519};
+use aws_lc_rs::digest::{self, SHA256};
+use aws_lc_rs::hkdf;
+use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
 use gachi_proto::audio::{self, KEM_CT_LEN, KEM_KEY_LEN, SEALED_HEADER, TAG_LEN};
 use gachi_proto::PeerId;
-use hkdf::Hkdf;
-use libcrux_ml_kem::mlkem768;
-use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
-use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Whether this CPU runs AES-GCM in hardware (checked once).
 pub fn aes_in_hardware() -> bool {
@@ -128,43 +128,138 @@ impl Cipher {
     }
 }
 
-/// One direction's key.
-enum Aead {
-    Aes(Box<Aes256Gcm>),
-    ChaCha(ChaCha20Poly1305),
-}
-
-/// The 32 bytes of a key, as the ciphers take it.
-fn key32(key: &[u8]) -> &Key {
-    key.try_into().expect("a 32-byte key")
-}
+/// One direction's key. (Made off the audio thread; sealing and opening with it allocate
+/// nothing and work in the buffers given.)
+struct Aead(LessSafeKey);
 
 impl Aead {
     fn new(cipher: Cipher, key: &[u8]) -> Self {
-        match cipher {
-            Cipher::Aes256Gcm => Self::Aes(Box::new(Aes256Gcm::new(key32(key)))),
-            Cipher::ChaCha20Poly1305 => Self::ChaCha(ChaCha20Poly1305::new(key32(key))),
-        }
-    }
-
-    fn seal(&self, nonce: &Nonce, aad: &[u8], buf: &mut [u8]) -> Tag {
-        let r = match self {
-            Self::Aes(k) => k.encrypt_inout_detached(nonce, aad, buf.into()),
-            Self::ChaCha(k) => k.encrypt_inout_detached(nonce, aad, buf.into()),
+        let alg = match cipher {
+            Cipher::Aes256Gcm => &aead::AES_256_GCM,
+            Cipher::ChaCha20Poly1305 => &aead::CHACHA20_POLY1305,
         };
-        r.expect("payload is far below either cipher's length limit")
+        Self(LessSafeKey::new(
+            UnboundKey::new(alg, key).expect("a 32-byte key"),
+        ))
     }
 
-    fn open(&self, nonce: &Nonce, aad: &[u8], buf: &mut [u8], tag: &Tag) -> bool {
-        match self {
-            Self::Aes(k) => k
-                .decrypt_inout_detached(nonce, aad, buf.into(), tag)
-                .is_ok(),
-            Self::ChaCha(k) => k
-                .decrypt_inout_detached(nonce, aad, buf.into(), tag)
-                .is_ok(),
+    /// Seals `buf` in place; returns the tag.
+    fn seal(&self, nonce: [u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8; TAG_LEN] {
+        let tag = self
+            .0
+            .seal_in_place_separate_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad),
+                buf,
+            )
+            .expect("payload is far below either cipher's length limit");
+        tag.as_ref().try_into().expect("a 16-byte tag")
+    }
+
+    /// Opens `ct` with its `tag` into `out` (as long as `ct`).
+    fn open(&self, nonce: [u8; 12], aad: &[u8], ct: &[u8], tag: &[u8], out: &mut [u8]) -> bool {
+        self.0
+            .open_separate_gather(
+                aead::Nonce::assume_unique_for_key(nonce),
+                Aad::from(aad),
+                ct,
+                tag,
+                out,
+            )
+            .is_ok()
+    }
+}
+
+/// X25519 between our key and theirs. `None` for a key that gives no secret: a low-order
+/// point, whose shared secret is all zeros (known to anyone).
+pub(crate) fn x25519(mine: &PrivateKey, theirs: &[u8; 32]) -> Option<[u8; 32]> {
+    agreement::agree(mine, UnparsedPublicKey::new(&X25519, theirs), (), |s| {
+        s.try_into().map_err(|_| ())
+    })
+    .ok()
+}
+
+/// The public half of an X25519 key, as it is sent.
+pub(crate) fn public_of(key: &PrivateKey) -> [u8; 32] {
+    key.compute_public_key()
+        .expect("an X25519 key's public half")
+        .as_ref()
+        .try_into()
+        .expect("32 bytes")
+}
+
+/// A new X25519 key from the system's randomness.
+pub(crate) fn new_x25519() -> PrivateKey {
+    PrivateKey::generate(&X25519).expect("an X25519 key")
+}
+
+/// HKDF-SHA256 (RFC 5869) without a salt: 64 bytes from `ikm` for `info`.
+pub(crate) fn hkdf64(ikm: &[u8], info: &[u8]) -> [u8; 64] {
+    struct Len64;
+    impl hkdf::KeyType for Len64 {
+        fn len(&self) -> usize {
+            64
         }
     }
+    let mut okm = [0u8; 64];
+    hkdf::Salt::new(hkdf::HKDF_SHA256, &[])
+        .extract(ikm)
+        .expand(&[info], Len64)
+        .and_then(|o| o.fill(&mut okm))
+        .expect("64 bytes is a valid length");
+    okm
+}
+
+pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
+    digest::digest(&SHA256, data)
+        .as_ref()
+        .try_into()
+        .expect("32 bytes")
+}
+
+/// An ML-KEM-768 key pair: the private key, and the public one as it is sent.
+pub(crate) struct KemPair {
+    dk: DecapsulationKey,
+    pub(crate) pk: [u8; KEM_KEY_LEN],
+}
+
+impl KemPair {
+    pub(crate) fn generate() -> Self {
+        let dk = DecapsulationKey::generate(&ML_KEM_768).expect("an ML-KEM-768 key pair");
+        let pk = dk
+            .encapsulation_key()
+            .and_then(|k| k.key_bytes())
+            .expect("its public key")
+            .as_ref()
+            .try_into()
+            .expect("an ML-KEM-768 public key");
+        Self { dk, pk }
+    }
+
+    /// The secret in a ciphertext sent to our key (`None`: not a ciphertext's length).
+    /// A ciphertext that was not made for our key gives a secret all the same (FIPS 203's
+    /// implicit rejection), which then opens nothing.
+    pub(crate) fn decapsulate(&self, ct: &[u8]) -> Option<[u8; 32]> {
+        if ct.len() != KEM_CT_LEN {
+            return None;
+        }
+        let shared = self.dk.decapsulate(Ciphertext::from(ct)).ok()?;
+        shared.as_ref().try_into().ok()
+    }
+}
+
+/// Encapsulates to someone's ML-KEM key: the ciphertext and the secret in it. `None` if
+/// the key is none: not a key's length, or a coefficient not reduced (FIPS 203's check of
+/// an encapsulation key, which encapsulating does first).
+pub(crate) fn encapsulate(key: &[u8]) -> Option<(Box<[u8; KEM_CT_LEN]>, [u8; 32])> {
+    let (ct, shared) = EncapsulationKey::new(&ML_KEM_768, key)
+        .ok()?
+        .encapsulate()
+        .ok()?;
+    Some((
+        Box::new(ct.as_ref().try_into().ok()?),
+        shared.as_ref().try_into().ok()?,
+    ))
 }
 
 /// What the ML-KEM exchange adds to a peer's keys: the secret, and what was sent to make it.
@@ -178,11 +273,11 @@ struct Kem<'a> {
 
 /// Our key pairs for one session.
 pub struct Identity {
-    secret: StaticSecret,
+    secret: PrivateKey,
     pub public: [u8; 32],
     /// our ML-KEM-768 pair (`None`: this side does as the versions before 0.11 did, in
     /// tests)
-    kem: Option<Box<mlkem768::MlKem768KeyPair>>,
+    kem: Option<Box<KemPair>>,
     /// when the pair was made: what the send counters of its keys start from (see
     /// [`Identity::session_using`])
     born: std::time::Instant,
@@ -190,14 +285,11 @@ pub struct Identity {
 
 impl Identity {
     pub fn generate() -> Self {
-        let secret = StaticSecret::random();
-        let public = PublicKey::from(&secret).to_bytes();
-        // (the thread's generator: a ChaCha stream keyed from the system's randomness)
-        let seed: [u8; 64] = rand::random();
+        let secret = new_x25519();
         Self {
+            public: public_of(&secret),
             secret,
-            public,
-            kem: Some(Box::new(mlkem768::generate_key_pair(seed))),
+            kem: Some(Box::new(KemPair::generate())),
             born: std::time::Instant::now(),
         }
     }
@@ -212,7 +304,7 @@ impl Identity {
 
     /// Our ML-KEM key, to offer to a peer with a lower id (`None`: see [`Identity::kem`]).
     pub fn kem_key(&self) -> Option<&[u8; KEM_KEY_LEN]> {
-        self.kem.as_deref().map(|k| k.pk())
+        self.kem.as_deref().map(|k| &k.pk)
     }
 
     /// The lower id's part of the ML-KEM exchange: encapsulates to the key the peer
@@ -227,24 +319,20 @@ impl Identity {
         offered: &[u8],
     ) -> Option<(Box<[u8; KEM_CT_LEN]>, PeerCrypto)> {
         self.kem.as_ref()?;
-        let key = mlkem768::MlKem768PublicKey::try_from(offered).ok()?;
-        // (FIPS 203's check of an encapsulation key: every coefficient reduced)
-        if !mlkem768::validate_public_key(&key) {
-            return None;
-        }
-        let (ct, shared) = mlkem768::encapsulate(&key, rand::random());
+        // (refused: a key that is none, see `encapsulate`)
+        let (ct, shared) = encapsulate(offered)?;
         let keys = self.derive(
             Cipher::pick(aes_offered(), their.aes),
             my_id,
             their_id,
             &their.public,
             Some(Kem {
-                shared: shared.as_slice(),
+                shared: &shared,
                 key: offered,
-                ct: ct.as_slice(),
+                ct: &ct[..],
             }),
         )?;
-        Some((Box::new(*ct.as_slice()), keys))
+        Some((ct, keys))
     }
 
     /// The higher id's part: opens the ciphertext the peer answered our offer with.
@@ -258,16 +346,15 @@ impl Identity {
         ct: &[u8],
     ) -> Option<PeerCrypto> {
         let pair = self.kem.as_deref()?;
-        let sent = mlkem768::MlKem768Ciphertext::try_from(ct).ok()?;
-        let shared = mlkem768::decapsulate(pair.private_key(), &sent);
+        let shared = pair.decapsulate(ct)?;
         self.derive(
             Cipher::pick(aes_offered(), their.aes),
             my_id,
             their_id,
             &their.public,
             Some(Kem {
-                shared: shared.as_slice(),
-                key: pair.pk(),
+                shared: &shared,
+                key: &pair.pk,
                 ct,
             }),
         )
@@ -304,10 +391,7 @@ impl Identity {
         their_public: &[u8; 32],
         kem: Option<Kem<'_>>,
     ) -> Option<PeerCrypto> {
-        let shared = self.secret.diffie_hellman(&PublicKey::from(*their_public));
-        if !shared.was_contributory() {
-            return None;
-        }
+        let shared = x25519(&self.secret, their_public)?;
         // both sides must derive the same bytes: order everything by peer id
         let (lo, hi) = if my_id < their_id {
             (&self.public, their_public)
@@ -316,7 +400,7 @@ impl Identity {
         };
         let mut info = Vec::with_capacity(64 + 128);
         let mut secret = [0u8; 64];
-        secret[..32].copy_from_slice(shared.as_bytes());
+        secret[..32].copy_from_slice(&shared);
         let secret = match &kem {
             None => {
                 info.extend_from_slice(cipher.label_for_keys());
@@ -327,18 +411,15 @@ impl Identity {
             // alike when both saw the same ML-KEM key and the same ciphertext
             Some(k) => {
                 info.extend_from_slice(cipher.label_for_hybrid_keys());
-                info.extend_from_slice(&Sha256::digest(k.key));
-                info.extend_from_slice(&Sha256::digest(k.ct));
+                info.extend_from_slice(&sha256(k.key));
+                info.extend_from_slice(&sha256(k.ct));
                 secret[32..].copy_from_slice(k.shared);
                 &secret[..]
             }
         };
         info.extend_from_slice(lo);
         info.extend_from_slice(hi);
-        let mut okm = [0u8; 64];
-        Hkdf::<Sha256>::new(None, secret)
-            .expand(&info, &mut okm)
-            .ok()?;
+        let okm = hkdf64(secret, &info);
         let (lo_to_hi, hi_to_lo) = okm.split_at(32);
         let (send, recv) = if my_id < their_id {
             (lo_to_hi, hi_to_lo)
@@ -391,12 +472,13 @@ fn safety_code_rounds(members: &[(PeerId, [u8; 32])], rounds: u32) -> String {
     const LABEL: &[u8] = b"gachi v2 room safety";
     let mut sorted = members.to_vec();
     sorted.sort_by_key(|m| m.0);
-    let mut h = Sha256::new().chain_update(LABEL);
+    let mut h = digest::Context::new(&SHA256);
+    h.update(LABEL);
     for (id, key) in &sorted {
-        h.update(id.to_le_bytes());
+        h.update(&id.to_le_bytes());
         h.update(key);
     }
-    let slow = crate::joinseal::stretch(LABEL, &[], &h.finalize(), rounds);
+    let slow = crate::joinseal::stretch(LABEL, &[], h.finish().as_ref(), rounds);
     let n = u64::from_le_bytes(slow[..8].try_into().expect("8 bytes")) % 10_000_000_000_000_000;
     format!(
         "{:04} {:04} {:04} {:04}",
@@ -407,10 +489,10 @@ fn safety_code_rounds(members: &[(PeerId, [u8; 32])], rounds: u32) -> String {
     )
 }
 
-fn nonce(counter: u64) -> Nonce {
+fn nonce(counter: u64) -> [u8; 12] {
     let mut n = [0u8; 12];
     n[..8].copy_from_slice(&counter.to_le_bytes());
-    Nonce::from(n)
+    n
 }
 
 /// Keys for one peer. Shared (via `Arc`) by the audio thread (sending audio) and the
@@ -442,7 +524,7 @@ impl PeerCrypto {
         audio::encode_sealed_header(out, me, counter);
         let (aad, rest) = out.split_at_mut(SEALED_HEADER);
         rest[..n].copy_from_slice(plain);
-        let tag = self.send.seal(&nonce(counter), aad, &mut rest[..n]);
+        let tag = self.send.seal(nonce(counter), aad, &mut rest[..n]);
         rest[n..n + TAG_LEN].copy_from_slice(&tag);
         SEALED_HEADER + n + TAG_LEN
     }
@@ -453,9 +535,10 @@ impl PeerCrypto {
     pub fn open(&self, counter: u64, aad: &[u8], body: &[u8], out: &mut [u8]) -> Option<usize> {
         let n = body.len().checked_sub(TAG_LEN)?;
         let out = out.get_mut(..n)?;
-        out.copy_from_slice(&body[..n]);
-        let tag: &Tag = body[n..].try_into().ok()?;
-        self.recv.open(&nonce(counter), aad, out, tag).then_some(n)
+        let (ct, tag) = body.split_at(n);
+        self.recv
+            .open(nonce(counter), aad, ct, tag, out)
+            .then_some(n)
     }
 }
 

@@ -58,12 +58,15 @@ fn main() {
             c.samples.load(Ordering::Relaxed),
             c.nonzero.load(Ordering::Relaxed),
         );
+        // (the latency is the driver's own report when it gives one: ASIOGetLatencies)
+        let (lat_in, lat_out, told) = engine.device_latency_ms();
         println!(
-            "round {round}: open {open_ms} ms · {} {} Hz · packets {p} · non-zero samples {:.1}% · driver: {:?}",
+            "round {round}: open {open_ms} ms · {} {} Hz · packets {p} · non-zero samples {:.1}% · driver: {:?} · latency {lat_in:.2}/{lat_out:.2} ms{}",
             engine.info.input_device,
             engine.info.sample_rate,
             100.0 * nz as f64 / s.max(1) as f64,
-            engine.driver_check()
+            engine.driver_check(),
+            if told { " (the driver's report)" } else { " (callback sizes)" }
         );
         drop(engine);
     }

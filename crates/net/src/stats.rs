@@ -9,6 +9,10 @@ pub struct PeerNetStats {
     /// percent that went missing on the way at first (before late copies filled them):
     /// what the sender needs to know to decide on sending copies
     pub raw_loss_pct: f32,
+    /// the worst `raw_loss_pct` of the windows that closed over the last 2–4 s: what the
+    /// sender is told every 2 s. With small packets a window lasts a third of a second, and
+    /// the latest one alone left five in six of them out of every report
+    pub raw_loss_recent_pct: f32,
     /// smoothed interarrival jitter (RFC 3550 style), ms
     pub jitter_ms: f32,
     /// how late the latest packets arrive compared to the earliest ones over the last
@@ -65,10 +69,18 @@ pub(crate) struct StreamTracker {
     packet_ms: f64,
     sample_rate: f64,
     highest: Option<u32>,
+    /// packets from the first one to `highest`, counted on past the top of the numbers
+    /// (a stream may start anywhere: the timing reads the packet's place from it)
+    highest_n: i64,
     window_recv: u32,
     window_lost: u32,
     /// gaps filled later (by a late packet or its copy) in this window
     window_filled: u32,
+    /// worst raw loss of the windows closed in the current and previous span, and when the
+    /// current span began
+    loss_span_now: f32,
+    loss_span_prev: f32,
+    loss_span_start: f64,
     last_transit: Option<f64>,
     /// earliest transit seen (slowly forgotten, so clock drift and route changes pass)
     min_transit: Option<f64>,
@@ -133,6 +145,9 @@ const WEIGH_AT_LEAST: usize = 10;
 
 /// Lateness is the max over 2–4 s (two windows), so one burst pattern keeps it up.
 const SPREAD_WINDOW_MS: f64 = 2000.0;
+/// The loss told to the sender is the worst window over 2–4 s (two spans): reports go
+/// every 2 s, and so every window is in one.
+const LOSS_SPAN_MS: f64 = 2000.0;
 /// The earliest transit drifts up this much per second (sound-card clocks differ by
 /// ≤ 0.2 ms/s; route changes are rarer), so an old minimum does not stick forever.
 const MIN_TRANSIT_LEAK_PER_MS: f64 = 0.001;
@@ -146,9 +161,13 @@ impl StreamTracker {
             packet_ms: 0.0,
             sample_rate: sample_rate as f64,
             highest: None,
+            highest_n: 0,
             window_recv: 0,
             window_lost: 0,
             window_filled: 0,
+            loss_span_now: 0.0,
+            loss_span_prev: 0.0,
+            loss_span_start: 0.0,
             last_transit: None,
             min_transit: None,
             spread_now: 0.0,
@@ -213,6 +232,13 @@ impl StreamTracker {
     }
 
     pub fn on_packet(&mut self, seq: u32, frames: u16, stats: &mut PeerNetStats) {
+        // transit = arrival - send time (send time reconstructed from seq); only differences matter
+        let arrival = self.t0.elapsed().as_secs_f64() * 1000.0;
+        self.on_packet_at(seq, frames, arrival, stats);
+    }
+
+    /// [`Self::on_packet`] for a packet that arrived at `arrival` (ms on our clock).
+    fn on_packet_at(&mut self, seq: u32, frames: u16, arrival: f64, stats: &mut PeerNetStats) {
         let packet_ms = frames as f64 / self.sample_rate * 1000.0;
         if packet_ms != self.packet_ms {
             self.packet_ms = packet_ms;
@@ -221,10 +247,12 @@ impl StreamTracker {
         stats.packet_ms = self.packet_ms as f32;
         stats.received += 1;
         self.window_recv += 1;
+        // (where in the stream: from the newest so far, as the numbers wrap)
+        let d = self.highest.map_or(0, |h| seq.wrapping_sub(h) as i32);
+        let n = self.highest_n + d as i64;
         match self.highest {
             None => self.highest = Some(seq),
             Some(h) => {
-                let d = seq.wrapping_sub(h) as i32;
                 if d > 0 {
                     let gap = (d - 1) as u32;
                     if gap as f64 * packet_ms >= OUTAGE_GAP_MS {
@@ -237,10 +265,12 @@ impl StreamTracker {
                         stats.lost += gap as u64;
                     }
                     self.highest = Some(seq);
+                    self.highest_n = n;
                 } else if d < -1000 {
                     // the sender restarted its stream (new audio settings): numbering
                     // starts over, and so do the timing measurements
                     self.highest = Some(seq);
+                    self.highest_n = n;
                     self.reset_timing();
                     stats.restarts += 1;
                 } else if self
@@ -257,13 +287,12 @@ impl StreamTracker {
             }
         }
 
-        // transit = arrival - send time (send time reconstructed from seq); only differences matter
-        let arrival = self.t0.elapsed().as_secs_f64() * 1000.0;
-        self.on_arrival(seq, arrival, stats);
+        self.on_arrival(n, arrival, stats);
     }
 
-    fn on_arrival(&mut self, seq: u32, arrival: f64, stats: &mut PeerNetStats) {
-        let transit = arrival - seq as f64 * self.packet_ms;
+    /// Packet `n` of the stream (see `highest_n`) arrived at `arrival`.
+    fn on_arrival(&mut self, n: i64, arrival: f64, stats: &mut PeerNetStats) {
+        let transit = arrival - n as f64 * self.packet_ms;
         // lateness against the earliest transit (which leaks upward over time)
         let min = self.min_transit.map_or(transit, |m| transit.min(m));
         self.min_transit = Some(min);
@@ -308,6 +337,13 @@ impl StreamTracker {
             stats.loss_pct = self.window_lost as f32 * 100.0 / total as f32;
             stats.raw_loss_pct =
                 (self.window_lost + self.window_filled) as f32 * 100.0 / total as f32;
+            if arrival - self.loss_span_start >= LOSS_SPAN_MS {
+                self.loss_span_prev = self.loss_span_now;
+                self.loss_span_now = 0.0;
+                self.loss_span_start = arrival;
+            }
+            self.loss_span_now = self.loss_span_now.max(stats.raw_loss_pct);
+            stats.raw_loss_recent_pct = self.loss_span_now.max(self.loss_span_prev);
             self.window_recv = 0;
             self.window_lost = 0;
             self.window_filled = 0;

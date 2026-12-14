@@ -15,9 +15,121 @@ fn temp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("gachi-recfile-{}-{name}", std::process::id()))
 }
 
+/// A FLAC file as Xiph's own decoder (libFLAC, the reference) reads it: its description
+/// and its samples, interleaved.
+struct ReadBack {
+    info: libflac_sys::FLAC__StreamMetadata_StreamInfo,
+    samples: Vec<i32>,
+}
+
+/// Reads a FLAC file with libFLAC, which must find no error on the way and the sound
+/// matching the checksum in the header (the MD5 of every sample; a file never finished
+/// has none to match yet).
+fn libflac_read(path: &std::path::Path) -> ReadBack {
+    use libflac_sys as flac;
+    use std::ffi::c_void;
+    struct Seen {
+        back: ReadBack,
+        errors: u32,
+    }
+    unsafe extern "C" fn write(
+        _: *const flac::FLAC__StreamDecoder,
+        frame: *const flac::FLAC__Frame,
+        buffer: *const *const i32,
+        client: *mut c_void,
+    ) -> flac::FLAC__StreamDecoderWriteStatus {
+        // SAFETY: libFLAC hands the frame's header and, per channel, its samples
+        unsafe {
+            let seen = &mut *(client as *mut Seen);
+            let head = &(*frame).header;
+            let n = head.blocksize as usize;
+            let channels: Vec<&[i32]> = (0..head.channels as usize)
+                .map(|c| std::slice::from_raw_parts(*buffer.add(c), n))
+                .collect();
+            for i in 0..n {
+                seen.back.samples.extend(channels.iter().map(|c| c[i]));
+            }
+        }
+        flac::FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE
+    }
+    unsafe extern "C" fn metadata(
+        _: *const flac::FLAC__StreamDecoder,
+        block: *const flac::FLAC__StreamMetadata,
+        client: *mut c_void,
+    ) {
+        // SAFETY: as in `write`; the description is the block of kind STREAMINFO
+        unsafe {
+            if (*block).type_ == flac::FLAC__METADATA_TYPE_STREAMINFO {
+                (*(client as *mut Seen)).back.info = (*block).data.stream_info;
+            }
+        }
+    }
+    unsafe extern "C" fn error(
+        _: *const flac::FLAC__StreamDecoder,
+        _: flac::FLAC__StreamDecoderErrorStatus,
+        client: *mut c_void,
+    ) {
+        unsafe { (*(client as *mut Seen)).errors += 1 };
+    }
+    let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    let mut seen = Seen {
+        // SAFETY: plain numbers, all of which may be zero
+        back: ReadBack {
+            info: unsafe { std::mem::zeroed() },
+            samples: Vec::new(),
+        },
+        errors: 0,
+    };
+    // SAFETY: the decoder is used and deleted here; `seen` outlives it
+    unsafe {
+        let d = flac::FLAC__stream_decoder_new();
+        assert!(!d.is_null());
+        flac::FLAC__stream_decoder_set_md5_checking(d, 1);
+        let init = flac::FLAC__stream_decoder_init_file(
+            d,
+            name.as_ptr(),
+            Some(write),
+            Some(metadata),
+            Some(error),
+            &mut seen as *mut Seen as *mut c_void,
+        );
+        assert_eq!(init, flac::FLAC__STREAM_DECODER_INIT_STATUS_OK);
+        let read = flac::FLAC__stream_decoder_process_until_end_of_stream(d) != 0;
+        let md5_ok = flac::FLAC__stream_decoder_finish(d) != 0;
+        flac::FLAC__stream_decoder_delete(d);
+        assert!(read && seen.errors == 0, "libFLAC found errors in the file");
+        assert!(md5_ok, "the sound does not match the header's checksum");
+    }
+    assert!(seen.back.info.channels > 0, "no description");
+    seen.back
+}
+
+/// The frames libFLAC reads in a FLAC file (see `libflac_read`).
+fn libflac_reads(path: &std::path::Path) -> u64 {
+    let back = libflac_read(path);
+    (back.samples.len() / back.info.channels as usize) as u64
+}
+
+/// A FLAC file's header, block by block: (kind, where its contents start, their length),
+/// and where the sound starts.
+fn flac_blocks(bytes: &[u8]) -> (Vec<(u8, usize, usize)>, usize) {
+    assert_eq!(&bytes[..4], b"fLaC");
+    let (mut at, mut out) = (4, Vec::new());
+    loop {
+        let head = bytes[at];
+        let len = u32::from_be_bytes([0, bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        out.push((head & 0x7f, at + 4, len));
+        at += 4 + len;
+        if head & 0x80 != 0 {
+            return (out, at);
+        }
+    }
+}
+
 /// Files to try in players, one of each format, in the folder `GACHI_REC_SAMPLES` names:
 /// `cargo test -p gachi-engine --no-default-features samples_for_players -- --ignored`
-/// Four minutes of two tones, some noise and a silent stretch, in stereo.
+/// Four minutes of two tones, some noise and a silent stretch, in stereo; and the left
+/// one alone as a mono file of each kind (which should play on both speakers).
 #[test]
 #[ignore = "writes files for trying in players"]
 fn samples_for_players() {
@@ -46,20 +158,23 @@ fn samples_for_players() {
         };
         sound.extend([l, r]);
     }
+    let mono: Vec<f32> = sound.iter().step_by(2).copied().collect();
     for (name, format) in [
-        ("wav16.wav", RecFormat::Wav { bits: 16 }),
-        ("wav24.wav", RecFormat::Wav { bits: 24 }),
-        ("wav32f.wav", RecFormat::Wav { bits: 32 }),
-        ("flac16.flac", RecFormat::Flac { bits: 16 }),
-        ("flac24.flac", RecFormat::Flac { bits: 24 }),
+        ("wav16", RecFormat::Wav { bits: 16 }),
+        ("wav24", RecFormat::Wav { bits: 24 }),
+        ("wav32f", RecFormat::Wav { bits: 32 }),
+        ("flac16", RecFormat::Flac { bits: 16 }),
+        ("flac24", RecFormat::Flac { bits: 24 }),
     ] {
-        let mut sink =
-            Sink::create(&std::path::Path::new(&dir).join(name), format, 2, rate).unwrap();
-        // (in pieces, as the recording's writer hands them over)
-        for piece in sound.chunks(480 * 2) {
-            sink.write(piece).unwrap();
+        for (channels, sound, end) in [(2, &sound, ""), (1, &mono, "-mono")] {
+            let path = std::path::Path::new(&dir).join(format!("{name}{end}.{}", format.ext()));
+            let mut sink = Sink::create(&path, format, channels, rate).unwrap();
+            // (in pieces, as the recording's writer hands them over)
+            for piece in sound.chunks(480 * channels) {
+                sink.write(piece).unwrap();
+            }
+            sink.finish().unwrap();
         }
-        sink.finish().unwrap();
     }
 }
 
@@ -97,13 +212,13 @@ fn a_flac_file_left_unfinished_tells_its_length() {
         s.write(part).unwrap();
     }
     drop(s); // never finished
-    let mut r = claxon::FlacReader::open(&path).unwrap();
-    let told = r.streaminfo().samples.unwrap_or(0);
+    let back = libflac_read(&path);
+    let told = back.info.total_samples;
     assert!(
         told >= rate as u64 * 20 && told <= rate as u64 * 25,
         "the header tells {told} frames"
     );
-    let read = r.samples().take_while(|s| s.is_ok()).count() as u64 / 2;
+    let read = back.samples.len() as u64 / 2;
     assert!(read >= told, "{read} frames read of {told} told");
     let _ = std::fs::remove_file(&path);
 }
@@ -161,6 +276,99 @@ fn a_wav_cut_off_mid_recording_still_reads() {
     std::fs::remove_file(path).ok();
 }
 
+/// A WAV file's parts after "RIFF", its length and "WAVE": (name, contents), checking
+/// the lengths add up to the file's.
+fn wav_chunks(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    assert_eq!((&bytes[..4], &bytes[8..12]), (&b"RIFF"[..], &b"WAVE"[..]));
+    let riff = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    assert_eq!(riff, bytes.len() - 8, "RIFF length");
+    let (mut at, mut out) = (12, Vec::new());
+    while at < bytes.len() {
+        let id: [u8; 4] = bytes[at..at + 4].try_into().unwrap();
+        let len = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        out.push((id, &bytes[at + 8..at + 8 + len]));
+        // (each part an even length: a byte after one that is not)
+        at += 8 + len + len % 2;
+    }
+    assert_eq!(at, bytes.len(), "the parts fill the file");
+    out
+}
+
+/// The header players take most widely: plain PCM for integers, the float format (with its
+/// "fact") for float, never the extensible one (which names speakers: a mono file was
+/// "front left" in it). An odd number of bytes of samples gets its byte after them.
+#[test]
+fn wav_headers_are_the_plain_kinds() {
+    let frames = 1001;
+    for channels in [1usize, 2] {
+        for bits in [16u8, 24, 32] {
+            let path = temp(&format!("head{bits}-{channels}.wav"));
+            let mut s = Sink::create(&path, RecFormat::Wav { bits }, channels, 44_100).unwrap();
+            s.write(&sine(frames, 44_100, 440.0, channels)).unwrap();
+            s.finish().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).ok();
+            let parts = wav_chunks(&bytes);
+            let names: Vec<&[u8]> = parts.iter().map(|p| &p.0[..]).collect();
+            let frame = channels * bits as usize / 8;
+            let fmt = parts[0].1;
+            let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+            let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            if bits == 32 {
+                assert_eq!(names, [&b"fmt "[..], b"fact", b"data"]);
+                assert_eq!((fmt.len(), u16_at(fmt, 0), u16_at(fmt, 16)), (18, 3, 0));
+                assert_eq!(u32_at(parts[1].1, 0) as usize, frames);
+            } else {
+                assert_eq!(names, [&b"fmt "[..], b"data"]);
+                assert_eq!((fmt.len(), u16_at(fmt, 0)), (16, 1));
+            }
+            assert_eq!(u16_at(fmt, 2) as usize, channels);
+            assert_eq!(u32_at(fmt, 4), 44_100);
+            assert_eq!(u32_at(fmt, 8) as usize, 44_100 * frame);
+            assert_eq!(
+                (u16_at(fmt, 12) as usize, u16_at(fmt, 14)),
+                (frame, bits as u16)
+            );
+            assert_eq!(parts.last().unwrap().1.len(), frames * frame);
+        }
+    }
+}
+
+/// A recording that stops on an error drops its file unfinished: the header still gets
+/// the whole length (not only what the last update had).
+#[test]
+fn a_wav_dropped_unfinished_gets_its_length() {
+    let path = temp("dropped.wav");
+    let rate = 1000;
+    let mut s = Sink::create(&path, RecFormat::Wav { bits: 24 }, 1, rate).unwrap();
+    for _ in 0..13 {
+        s.write(&sine(rate as usize, rate, 50.0, 1)).unwrap();
+    }
+    s.write(&sine(1, rate, 50.0, 1)).unwrap();
+    drop(s);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).ok();
+    let parts = wav_chunks(&bytes);
+    assert_eq!(parts.last().unwrap().1.len(), (13 * rate as usize + 1) * 3);
+}
+
+/// What is not a number does not go into a float file (it would stop the mix of whoever
+/// opens it): silence in its place.
+#[test]
+fn a_float_wav_holds_only_numbers() {
+    let path = temp("nan.wav");
+    let mut s = Sink::create(&path, RecFormat::Wav { bits: 32 }, 1, 48_000).unwrap();
+    s.write(&[0.5, f32::NAN, f32::INFINITY, -0.25]).unwrap();
+    s.finish().unwrap();
+    let back: Vec<f32> = hound::WavReader::open(&path)
+        .unwrap()
+        .samples::<f32>()
+        .map(|s| s.unwrap())
+        .collect();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(back, [0.5, 0.0, 0.0, -0.25]);
+}
+
 /// What a recording does to the sound, measured on a tone read back from each format:
 /// level kept, error no more than the format's own rounding (16 bit: the dither's
 /// even hiss, ~ 91 dB below full scale; 24 bit and float: far below).
@@ -200,10 +408,10 @@ fn recordings_keep_the_sound() {
                 }
                 RecFormat::Flac { bits } => {
                     let max = ((1i64 << (bits - 1)) - 1) as f64;
-                    claxon::FlacReader::open(&path)
-                        .unwrap()
-                        .samples()
-                        .map(|s| s.unwrap() as f64 / max)
+                    libflac_read(&path)
+                        .samples
+                        .iter()
+                        .map(|&s| s as f64 / max)
                         .collect()
                 }
             };
@@ -277,18 +485,21 @@ fn the_seek_table_points_at_blocks() {
             sink.write(&sound).unwrap();
         }
         sink.finish().unwrap();
+        assert_eq!(libflac_reads(&path), (secs * 48_000) as u64);
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
+        let (head, first_block) = flac_blocks(&bytes);
         assert_eq!(
-            (bytes[4], bytes[42]),
-            (0x00, 0x83),
-            "the description, then the table as the last block"
+            head.iter().map(|b| b.0).collect::<Vec<_>>(),
+            [0, 4, 3],
+            "the description, libFLAC's comment (what made the file), then the table, last"
         );
-        let first_block = 46 + SEEK_POINTS * 18;
+        let (_, table_at, table_len) = head[2];
+        assert_eq!(table_len, SEEK_POINTS * 18);
         let blocks = (secs * 48_000).div_ceil(FLAC_BLOCK);
         let step = blocks.div_ceil(SEEK_POINTS).max(1);
         let (mut used, mut unused_seen, mut last) = (0usize, false, None);
-        for p in bytes[46..first_block].chunks(18) {
+        for p in bytes[table_at..table_at + table_len].chunks(18) {
             let sample = u64::from_be_bytes(p[..8].try_into().unwrap());
             if sample == u64::MAX {
                 unused_seen = true;
@@ -308,8 +519,6 @@ fn the_seek_table_points_at_blocks() {
             used += 1;
         }
         assert_eq!(used, blocks.div_ceil(step));
-        let mut reader = claxon::FlacReader::new(std::io::Cursor::new(bytes)).unwrap();
-        assert_eq!(reader.samples().count(), secs * 48_000 * 2);
     }
 }
 
@@ -330,6 +539,8 @@ fn a_flac_block_is_never_bigger_than_its_samples() {
         let mut sink = Sink::create(&path, RecFormat::Flac { bits }, 2, 48_000).unwrap();
         sink.write(&sound).unwrap();
         sink.finish().unwrap();
+        // the sound is all there
+        assert_eq!(libflac_reads(&path), (sound.len() / 2) as u64);
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         // (the header: the largest block's size in bytes, three bytes from the 15th)
@@ -339,9 +550,48 @@ fn a_flac_block_is_never_bigger_than_its_samples() {
             largest <= as_they_are + 64,
             "{bits} bit: a block of {largest} bytes, its samples are {as_they_are}"
         );
-        // and the sound is still all there
-        let mut reader = claxon::FlacReader::new(std::io::Cursor::new(bytes)).unwrap();
-        assert_eq!(reader.samples().count(), sound.len());
+    }
+}
+
+/// Loud noise that stops dead inside a block (an instrument cut by a gate, a track muted):
+/// the encoder used before libFLAC (flacenc 0.5.1) made gigabytes of one such 24 bit
+/// block. Every block stays within its samples stored as they are, and reads back exactly.
+#[test]
+fn noise_that_stops_dead_stays_small() {
+    let mut seed = 7u32;
+    let mut noise = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0
+    };
+    // a block each: full-scale noise up to `cut`, then digital silence (right: half as loud)
+    let mut sound = Vec::new();
+    for cut in [512, 1152, 2048, 2944, 3500, 4000] {
+        for f in 0..FLAC_BLOCK {
+            let v = if f < cut { noise() } else { 0.0 };
+            sound.extend([v, 0.5 * v]);
+        }
+    }
+    for bits in [16u8, 24] {
+        let path = temp(&format!("cut{bits}.flac"));
+        let mut sink = Sink::create(&path, RecFormat::Flac { bits }, 2, 48_000).unwrap();
+        sink.write(&sound).unwrap();
+        sink.finish().unwrap();
+        let back = libflac_read(&path).samples;
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let largest = u32::from_be_bytes([0, bytes[15], bytes[16], bytes[17]]) as usize;
+        let as_they_are = FLAC_BLOCK * 2 * bits as usize / 8;
+        assert!(
+            largest <= as_they_are + 64,
+            "{bits} bit: a block of {largest} bytes, its samples are {as_they_are}"
+        );
+        let (_, first_block) = flac_blocks(&bytes);
+        assert!(bytes.len() - first_block <= (as_they_are + 64) * 6);
+        assert_eq!(back.len(), sound.len());
+        if bits == 24 {
+            let wrote: Vec<i32> = sound.iter().map(|&s| to_int(s, 24, 0.0)).collect();
+            assert!(back == wrote, "not the samples that were written");
+        }
     }
 }
 
@@ -356,27 +606,25 @@ fn flac_reads_back_exactly() {
         s.write(piece).unwrap();
     }
     s.finish().unwrap();
-    let mut r = claxon::FlacReader::open(&path).expect("a FLAC file a decoder accepts");
-    let info = r.streaminfo();
+    let ReadBack {
+        info,
+        samples: back,
+    } = libflac_read(&path);
     assert_eq!(
         (
             info.channels,
             info.bits_per_sample,
             info.sample_rate,
-            info.samples
+            info.total_samples
         ),
-        (2, 24, 48_000, Some(frames as u64))
+        (2, 24, 48_000, frames as u64)
     );
     // blocks of one size (the last, shorter one does not count): what lets a player
     // jump to a time by the frames' numbers
     assert_eq!(
-        (info.min_block_size, info.max_block_size),
-        (FLAC_BLOCK as u16, FLAC_BLOCK as u16)
+        (info.min_blocksize, info.max_blocksize),
+        (FLAC_BLOCK as u32, FLAC_BLOCK as u32)
     );
-    let back: Vec<i32> = r
-        .samples()
-        .map(|s| s.expect("every block decodes"))
-        .collect();
     let wrote: Vec<i32> = sound.iter().map(|&s| to_int(s, 24, 0.0)).collect();
     assert_eq!(back.len(), wrote.len());
     assert!(back == wrote, "not the samples that were written");

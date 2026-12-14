@@ -90,6 +90,9 @@ fn run(c: Case, target: f64, seed: u64) -> Outcome {
     };
 
     let mut jb = JitterBuffer::new(1);
+    // (µs on the app's clock, never 0: the buffer is fed as the app feeds it, see
+    // `JitterBuffer::push_at`)
+    let us = |ms: f64| (1e6 + ms * 1000.0) as u64;
     jb.set_target_f(target);
     let mut out = vec![0f32; c.buf * 2];
     let mut flight: Vec<(f64, u32)> = Vec::new();
@@ -128,7 +131,7 @@ fn run(c: Case, target: f64, seed: u64) -> Outcome {
             for (i, v) in f.data[..c.pkt].iter_mut().enumerate() {
                 *v = (s as usize * c.pkt + i) as f32;
             }
-            jb.push(f);
+            jb.push_at(f, us(arr));
             // the earliest a packet could arrive: when its last frame was captured
             let transit = arr - (s as f64 + 1.0) * c.pkt as f64 * s_frame;
             min_transit = min_transit.min(transit);
@@ -139,6 +142,7 @@ fn run(c: Case, target: f64, seed: u64) -> Outcome {
                 slot_start = arr;
             }
         }
+        jb.set_clock(us(now));
         jb.read_stereo(&mut out);
         // heard from (rk + 2) buffers on, by the device clock
         let heard_at = (rk + 2) as f64 * c.buf as f64 * r_frame;
@@ -199,7 +203,7 @@ fn everyday(seconds: &[f64]) -> f64 {
 
 /// The app's pick (app/src/session/tuning.rs `auto_target_ms` + `to_packets`, wired: no jitter term).
 fn app_target(spread: f64, pkt_ms: f64, out_ms: f64) -> f64 {
-    let want = (spread + 1.6 * pkt_ms + 0.25 * out_ms + 0.15)
+    let want = (spread + 0.6 * pkt_ms + 0.4 * out_ms + 0.25)
         .max(out_ms + pkt_ms)
         .min(40f64.max(out_ms + 4.0 * pkt_ms));
     ((want / pkt_ms * 4.0).ceil() / 4.0).min(128.0)

@@ -42,6 +42,7 @@ pub use device::*;
 pub use metronome::*;
 pub use room::*;
 pub use start::*;
+pub(crate) use tuning::MAX_TARGET_PACKETS;
 use tuning::*;
 
 pub enum Intent {
@@ -143,10 +144,13 @@ pub struct Session {
     my_profile: Profile,
     /// our addresses (they can grow, e.g. when the router maps a port)
     my_candidates: Vec<SocketAddr>,
+    /// our link, as looked at every 2 s (see [`Session::recheck_link`])
     link: Link,
+    /// a link seen once that differs from `link`: taken when the next look sees it too
+    link_seen: Option<Link>,
     /// in a room over Wi-Fi: Windows' background scan off and streaming mode on, until the
-    /// session ends (dropping it puts both back)
-    _quiet_wifi: Option<gachi_net::wifi::QuietWifi>,
+    /// session ends or the link is no longer Wi-Fi (dropping it puts both back)
+    quiet_wifi: Option<gachi_net::wifi::QuietWifi>,
     metronome: Option<Metro>,
     /// last tempo and beats, kept while the metronome is off (so turning it back on, or
     /// the screen after turning it off, keeps the user's tempo instead of 120)

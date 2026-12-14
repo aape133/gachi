@@ -247,6 +247,8 @@ pub struct SharedJitterStats {
     pub late: AtomicU32,
     /// clock drift correction currently applied, ppm
     pub drift_ppm: AtomicI32,
+    /// µs between the sender's deliveries (see `JitterStats::delivery_us`); 0 until known
+    pub delivery_us: AtomicU32,
 }
 
 /// Gains move to where the faders (and mute, solo) put them over a few ms instead of
@@ -505,6 +507,10 @@ impl Engine {
     ) -> Result<(), String> {
         if self.recorder.is_some() {
             return Err(gachi_lang::tr!("audio.already_recording"));
+        }
+        // DAW mode before the plugin is there: there would be nothing to record
+        if self.plugin_connected() == Some(false) {
+            return Err(gachi_lang::tr!("audio.record_needs_plugin"));
         }
         let (tap, rec) = Recorder::start(dir, opts, self.info.sample_rate, names, MAX_PEERS + 2)?;
         self.rec_tap_back = false;

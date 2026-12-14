@@ -114,6 +114,23 @@ impl Session {
         let packets = self.packets_for(p, pm);
         let frame_ms = |n: u32| n as f32 / self.sample_rate as f32 * 1000.0;
         let (my_in, my_out) = self.device_latency();
+        let out_cb_ms = self.real_buffers().1 as f32 / self.sample_rate as f32 * 1000.0;
+        // How long their sound waits here is not the target alone. Our output takes a block
+        // at once, and the sound read into it plays on through it: on average half our block
+        // more. Their sound came a delivery at once (their block), its last part captured
+        // last: on average half their block less. With blocks alike the two cancel; theirs
+        // at 64 and ours at 256 showed 2 ms less than the delay (`examples/shown_delay.rs`).
+        // Their block as their packets arrive; their packet until that is known.
+        let delivery_us = p
+            .handle
+            .as_ref()
+            .map_or(0, |h| h.stats.delivery_us.load(Ordering::Relaxed));
+        let theirs_ms = if delivery_us > 0 {
+            delivery_us as f32 / 1000.0
+        } else {
+            pm
+        };
+        let blocks_ms = (out_cb_ms - theirs_ms) / 2.0;
         let breakdown = Breakdown {
             // their input once they've told us, else assume it matches ours. A packet leaves
             // when it is full: with packets longer than their callbacks, the first sound in
@@ -125,14 +142,14 @@ impl Session {
                 .unwrap_or_else(|| frame_ms(my_in))
                 .max(pm),
             net: st.rtt_ms.map(|r| r / 2.0).unwrap_or(0.0),
-            jitter: packets * pm,
+            jitter: (packets * pm + blocks_ms).max(0.0),
             out_buf: frame_ms(my_out),
         };
         // the buffer a wired link would need, for the Wi-Fi tip (wired links measured
-        // ~1.5 ms of spread in our tests)
-        let out_cb_ms = self.real_buffers().1 as f32 / self.sample_rate as f32 * 1000.0;
+        // ~1.5 ms of spread in our tests), counted as the jitter part is
         let jitter_if_wired =
-            to_packets(auto_target_ms(WIRED_SPREAD_MS, 0.0, pm, out_cb_ms), pm) * pm;
+            (to_packets(auto_target_ms(WIRED_SPREAD_MS, 0.0, pm, out_cb_ms), pm) * pm + blocks_ms)
+                .max(0.0);
         Some(PeerView {
             id: id.to_string(),
             name: p.info.profile.name.clone(),
@@ -180,6 +197,7 @@ impl Session {
             // the figures are estimates until the round trip and 2 s of the stream are measured
             measured: st.rtt_ms.is_some() && p.settled,
             jitter_if_wired,
+            jitter_target_ms: packets * pm,
             breakdown,
         })
     }

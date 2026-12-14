@@ -1,8 +1,9 @@
-//! A stand-in for the gachi DAW plugin, to try DAW mode before the real plugin exists.
+//! A stand-in for the gachi DAW plugin, to try VST link without a DAW.
 //!
 //! cargo run -p gachi-bridge --release --example fake_plugin [seconds] [block]
 //!
-//! Start gachi in DAW mode (settings → 연결 방식 → DAW 연결), join a room, then run this.
+//! Start gachi with VST link (설정 → 오디오 → 연결 방식 → VST 연결), join a room, then
+//! run this.
 //! It acts like a DAW audio thread at 48 kHz: every `block` frames (default 64) it hands
 //! gachi a guitar-like plucked tone (A3, one note a second: what the other players hear
 //! from you) and takes back the mix of the other players. It plays nothing itself; every

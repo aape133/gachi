@@ -61,6 +61,15 @@ pub struct PeerParams {
     pub rec: AtomicBool,
 }
 
+impl PeerParams {
+    /// Sets the peer's sample rate / ours, with what reading it at that ratio needs made
+    /// first (here, not on the audio thread).
+    pub fn set_rate_ratio(&self, ratio: f32) {
+        crate::jitter::prepare_ratio(ratio as f64);
+        self.rate_ratio.store(ratio);
+    }
+}
+
 impl Default for PeerParams {
     fn default() -> Self {
         Self {

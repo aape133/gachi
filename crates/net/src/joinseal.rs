@@ -28,16 +28,13 @@
 //!
 //! Every key is used once (a fresh one-time key per request), so a zero nonce is safe.
 
-use chacha20poly1305::aead::Aead;
-use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
+use crate::crypto::{encapsulate, hkdf64, new_x25519, public_of, sha256, x25519, KemPair};
+use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+use aws_lc_rs::agreement::PrivateKey;
+use aws_lc_rs::pbkdf2;
 use gachi_proto::audio::{KEM_CT_LEN, KEM_KEY_LEN};
-use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
-use libcrux_ml_kem::mlkem768;
-use sha2::Sha256;
-use x25519_dalek::{PublicKey, StaticSecret};
 
-/// PBKDF2 rounds for the room password (~0.2 s in a release build; paid once per join):
+/// PBKDF2 rounds for the room password (~0.05 s in a release build; paid once per join):
 /// what OWASP gives for PBKDF2-HMAC-SHA256. The versions up to 0.8 did 100,000, which a
 /// server in the middle guessing passwords offline gets through six times as fast.
 /// Those versions and this one cannot open each other's password requests.
@@ -89,21 +86,15 @@ fn password_key_rounds(code: &str, password: &str, rounds: u32) -> [u8; 32] {
 
 /// PBKDF2-HMAC-SHA256, one block (RFC 8018), of `secret` with the salt `label` + `salt`.
 pub(crate) fn stretch(label: &[u8], salt: &[u8], secret: &[u8], rounds: u32) -> [u8; 32] {
-    let mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("any key length");
-    let mut u = mac
-        .clone()
-        .chain_update(label)
-        .chain_update(salt)
-        .chain_update(1u32.to_be_bytes())
-        .finalize()
-        .into_bytes();
-    let mut out: [u8; 32] = u.into();
-    for _ in 1..rounds {
-        u = mac.clone().chain_update(u).finalize().into_bytes();
-        for (o, x) in out.iter_mut().zip(u.iter()) {
-            *o ^= x;
-        }
-    }
+    let salt = [label, salt].concat();
+    let mut out = [0u8; 32];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        std::num::NonZeroU32::new(rounds).expect("at least one round"),
+        &salt,
+        secret,
+        &mut out,
+    );
     out
 }
 
@@ -111,16 +102,35 @@ pub(crate) fn stretch(label: &[u8], salt: &[u8], secret: &[u8], rounds: u32) -> 
 pub struct OneKey([u8; 32]);
 
 impl OneKey {
+    fn key(&self) -> LessSafeKey {
+        LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &self.0).expect("32 bytes"))
+    }
+
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        ChaCha20Poly1305::new(&Key::from(self.0))
-            .encrypt(&Nonce::from([0u8; 12]), plain)
-            .expect("in memory")
+        let mut out = plain.to_vec();
+        self.key()
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key([0; 12]),
+                Aad::empty(),
+                &mut out,
+            )
+            .expect("in memory");
+        out
     }
 
     pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        ChaCha20Poly1305::new(&Key::from(self.0))
-            .decrypt(&Nonce::from([0u8; 12]), sealed)
-            .ok()
+        let mut out = sealed.to_vec();
+        let n = self
+            .key()
+            .open_in_place(
+                Nonce::assume_unique_for_key([0; 12]),
+                Aad::empty(),
+                &mut out,
+            )
+            .ok()?
+            .len();
+        out.truncate(n);
+        Some(out)
     }
 }
 
@@ -164,13 +174,10 @@ fn keys(
     info.extend_from_slice(host);
     // (the keys only come out alike when both saw the same ML-KEM key and ciphertext)
     if let Some(k) = &kem {
-        info.extend_from_slice(&<Sha256 as sha2::Digest>::digest(k.key));
-        info.extend_from_slice(&<Sha256 as sha2::Digest>::digest(k.ct));
+        info.extend_from_slice(&sha256(k.key));
+        info.extend_from_slice(&sha256(k.ct));
     }
-    let mut okm = [0u8; 64];
-    Hkdf::<Sha256>::new(None, ikm)
-        .expand(&info, &mut okm)
-        .expect("64 bytes is a valid length");
+    let okm = hkdf64(ikm, &info);
     let (a, b) = okm.split_at(32);
     (
         OneKey(a.try_into().expect("32")),
@@ -181,25 +188,24 @@ fn keys(
 /// The host's join key pairs (X25519 and ML-KEM-768). Live in memory only, for as long
 /// as the app runs.
 pub struct JoinKey {
-    secret: StaticSecret,
+    secret: PrivateKey,
     pub public: [u8; 32],
-    kem: Box<mlkem768::MlKem768KeyPair>,
+    kem: Box<KemPair>,
 }
 
 impl JoinKey {
     pub fn generate() -> Self {
-        let secret = StaticSecret::random();
-        let public = PublicKey::from(&secret).to_bytes();
+        let secret = new_x25519();
         Self {
+            public: public_of(&secret),
             secret,
-            public,
-            kem: Box::new(mlkem768::generate_key_pair(rand::random())),
+            kem: Box::new(KemPair::generate()),
         }
     }
 
     /// The ML-KEM public key, for the newcomers that know of it (from 0.11 on).
     pub fn kem_public(&self) -> &[u8; KEM_KEY_LEN] {
-        self.kem.pk()
+        &self.kem.pk
     }
 
     /// Host: opens a newcomer's request. `password`: the room's [`password_key`], if the
@@ -211,27 +217,23 @@ impl JoinKey {
         password: Option<&[u8; 32]>,
         sealed: &[u8],
     ) -> Option<(Vec<u8>, OneKey)> {
-        let shared = self.secret.diffie_hellman(&PublicKey::from(*eph));
-        if !shared.was_contributory() {
-            return None;
-        }
-        let (req, answer) = keys(shared.as_bytes(), password, eph, &self.public, None);
+        let shared = x25519(&self.secret, eph)?;
+        let (req, answer) = keys(&shared, password, eph, &self.public, None);
         if let Some(plain) = req.open(sealed) {
             return Some((plain, answer));
         }
         // not X25519's keys alone: a newcomer that had our ML-KEM key put its ciphertext
         // in front (anything else of that length gives keys that open nothing)
         let (ct, rest) = sealed.split_at_checked(KEM_CT_LEN)?;
-        let sent = mlkem768::MlKem768Ciphertext::try_from(ct).ok()?;
-        let kem_shared = mlkem768::decapsulate(self.kem.private_key(), &sent);
+        let kem_shared = self.kem.decapsulate(ct)?;
         let (req, answer) = keys(
-            shared.as_bytes(),
+            &shared,
             password,
             eph,
             &self.public,
             Some(Kem {
-                shared: kem_shared.as_slice(),
-                key: self.kem.pk(),
+                shared: &kem_shared,
+                key: &self.kem.pk,
                 ct,
             }),
         );
@@ -259,33 +261,26 @@ pub fn seal_to(
     password: Option<&[u8; 32]>,
     plain: &[u8],
 ) -> Option<([u8; 32], Vec<u8>, OneKey)> {
-    let secret = StaticSecret::random();
-    let eph = PublicKey::from(&secret).to_bytes();
-    let shared = secret.diffie_hellman(&PublicKey::from(*host));
-    if !shared.was_contributory() {
-        return None;
-    }
+    let secret = new_x25519();
+    let eph = public_of(&secret);
+    let shared = x25519(&secret, host)?;
     let Some(host_kem) = host_kem else {
-        let (req, answer) = keys(shared.as_bytes(), password, &eph, host, None);
+        let (req, answer) = keys(&shared, password, &eph, host, None);
         return Some((eph, req.seal(plain), answer));
     };
-    let key = mlkem768::MlKem768PublicKey::try_from(host_kem).ok()?;
-    if !mlkem768::validate_public_key(&key) {
-        return None;
-    }
-    let (ct, kem_shared) = mlkem768::encapsulate(&key, rand::random());
+    let (ct, kem_shared) = encapsulate(host_kem)?;
     let (req, answer) = keys(
-        shared.as_bytes(),
+        &shared,
         password,
         &eph,
         host,
         Some(Kem {
-            shared: kem_shared.as_slice(),
+            shared: &kem_shared,
             key: host_kem,
-            ct: ct.as_slice(),
+            ct: &ct[..],
         }),
     );
-    let mut sealed = ct.as_slice().to_vec();
+    let mut sealed = ct.to_vec();
     sealed.extend_from_slice(&req.seal(plain));
     Some((eph, sealed, answer))
 }

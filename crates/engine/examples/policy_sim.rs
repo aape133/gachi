@@ -253,7 +253,7 @@ fn worth_covering(seconds: &[f64], worth: f64) -> Option<f64> {
 
 /// Mirror of app/src/session/tuning.rs `auto_target_ms`.
 fn auto_target_ms(spread: f64, jitter: f64, pm: f64, out_ms: f64) -> f64 {
-    let by_spread = spread + 1.6 * pm + 0.25 * out_ms + 0.15;
+    let by_spread = spread + 0.6 * pm + 0.4 * out_ms + 0.25;
     by_spread
         .max(jitter * 2.5)
         .max(out_ms + pm)
@@ -331,6 +331,9 @@ fn run(link: &Link, p: Policy, seed: u64, secs: f64) -> Outcome {
     let mut flight: Vec<(f64, u32)> = Vec::new();
     let (mut seq, mut next_send) = (0u32, 0.0f64);
     let mut jb = JitterBuffer::new(1);
+    // (µs on the app's clock, never 0: the buffer is fed as the app feeds it, see
+    // `JitterBuffer::push_at`)
+    let us = |ms: f64| (1e6 + ms * 1000.0) as u64;
     jb.set_time_scaling(p.scale);
     let mut tracker = Tracker {
         pm,
@@ -398,7 +401,7 @@ fn run(link: &Link, p: Policy, seed: u64, secs: f64) -> Outcome {
             for (i, v) in f.data[..pf].iter_mut().enumerate() {
                 *v = ((s as usize * pf + i) as f64 % WRAP) as f32;
             }
-            jb.push(f);
+            jb.push_at(f, us(arr));
         }
         if now >= next_ctl {
             let want = auto_target_ms(tracker.spread_p(), tracker.jitter, pm, tr);
@@ -430,6 +433,7 @@ fn run(link: &Link, p: Policy, seed: u64, secs: f64) -> Outcome {
                 target_n += 1;
             }
         }
+        jb.set_clock(us(now));
         jb.read_stereo(&mut out);
         if now > 10_000.0 {
             for (j, ch) in out.as_chunks::<2>().0.iter().enumerate() {

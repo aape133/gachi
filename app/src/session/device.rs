@@ -25,12 +25,12 @@ pub(super) fn track_label(p: &Profile) -> String {
 pub(super) fn recording_names(
     room: &str,
     code: &str,
-    at: chrono::DateTime<chrono::Local>,
+    at: crate::clock::LocalTime,
 ) -> (String, String) {
     let room = gachi_engine::safe_name(room);
     (
-        format!("{} {room} [{code}]", at.format("%Y-%m-%d %H%M")),
-        format!("{room} {} - ", at.format("%H%M")),
+        format!("{} {} {room} [{code}]", at.date(), at.hhmm()),
+        format!("{room} {} - ", at.hhmm()),
     )
 }
 
@@ -395,7 +395,7 @@ impl Session {
         let (folder, prefix) = recording_names(
             &self.room_state.name,
             &self.room_state.code,
-            chrono::Local::now(),
+            crate::clock::LocalTime::now(),
         );
         // (a second recording in the same minute)
         let mut dir = base.join(&folder);

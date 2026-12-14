@@ -8,7 +8,8 @@
 //!
 //! Both settings belong to our WLAN handle: Windows puts them back as soon as it is closed
 //! (on drop, or if the app ends in any way). No administrator rights needed. While on, the
-//! list of nearby networks refreshes less often.
+//! list of nearby networks refreshes less often. A card connected later (a dongle plugged
+//! in, a card that dropped and came back) is quieted by [`QuietWifi::refresh`].
 
 /// Holds the settings while alive.
 pub struct QuietWifi {
@@ -16,7 +17,15 @@ pub struct QuietWifi {
     handle: windows_sys::Win32::Foundation::HANDLE,
     /// Wi-Fi cards it applied to
     pub cards: usize,
+    /// cards not to ask again: the background scan was refused, or cannot be read back
+    /// (asked every time, a card would be set every time)
+    #[cfg(windows)]
+    leave: Vec<CardId>,
 }
+
+/// A Wi-Fi card's interface GUID (windows-sys's own cannot be compared).
+#[cfg(windows)]
+type CardId = (u32, u16, u16, [u8; 8]);
 
 // SAFETY: a WLAN client handle may be used and closed from any thread.
 unsafe impl Send for QuietWifi {}
@@ -36,12 +45,38 @@ impl QuietWifi {
             return None;
         }
         // owns the handle from here: any early return closes it
-        let mut quiet = Self { handle, cards: 0 };
+        let mut quiet = Self {
+            handle,
+            cards: 0,
+            leave: Vec::new(),
+        };
+        quiet.cards = quiet.apply()?;
+        // hand over this same value (a copy of the handle would leave `quiet` to close it
+        // here, and Windows would undo both settings at once)
+        (quiet.cards > 0).then_some(quiet)
+    }
+
+    /// Quiets the Wi-Fi cards connected since: a card that dropped and came back (it may
+    /// come back with Windows' settings), one plugged in. Gives how many it quieted.
+    #[cfg(windows)]
+    pub fn refresh(&mut self) -> usize {
+        let n = self.apply().unwrap_or(0);
+        self.cards += n;
+        n
+    }
+
+    /// Every connected card that this handle sees with the background scan on (all, the
+    /// first time): scan off and streaming mode on. Gives how many took either; `None` when
+    /// the cards cannot be listed.
+    #[cfg(windows)]
+    fn apply(&mut self) -> Option<usize> {
+        use windows_sys::Win32::NetworkManagement::WiFi::*;
+        let handle = self.handle;
         let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
         // SAFETY: the handle is open; the list is freed below
         if unsafe { WlanEnumInterfaces(handle, std::ptr::null(), &mut list) } != 0 || list.is_null()
         {
-            return None; // drop closes the handle
+            return None;
         }
         let mut cards = 0;
         // SAFETY: the list holds dwNumberOfItems entries
@@ -55,13 +90,23 @@ impl QuietWifi {
             .iter()
             .filter(|i| i.isState == wlan_interface_state_connected)
         {
+            let g = &i.InterfaceGuid;
+            let id = (g.data1, g.data2, g.data3, g.data4);
+            if self.leave.contains(&id) {
+                continue;
+            }
+            // (as this handle sees it: Windows answers per handle)
+            let scan = query_bool(handle, g, wlan_intf_opcode_background_scan_enabled);
+            if scan == Some(false) {
+                continue;
+            }
             let set = |opcode, on: bool| {
                 let v = on as i32;
                 // SAFETY: a BOOL-sized value for a BOOL opcode, on an interface of this handle
                 unsafe {
                     WlanSetInterface(
                         handle,
-                        &i.InterfaceGuid,
+                        g,
                         opcode,
                         4,
                         &v as *const i32 as *const _,
@@ -74,19 +119,54 @@ impl QuietWifi {
             if scan_off || streaming {
                 cards += 1;
             }
+            if !scan_off || scan.is_none() {
+                self.leave.push(id);
+            }
             tracing::debug!(scan_off, streaming, "Wi-Fi card quieted");
         }
         // SAFETY: allocated by WlanEnumInterfaces
         unsafe { WlanFreeMemory(list as *const _) };
-        // hand over this same value (a copy of the handle would leave `quiet` to close it
-        // here, and Windows would undo both settings at once)
-        quiet.cards = cards;
-        (cards > 0).then_some(quiet)
+        Some(cards)
     }
 
     #[cfg(not(windows))]
     pub fn start() -> Option<Self> {
         None
+    }
+
+    #[cfg(not(windows))]
+    pub fn refresh(&mut self) -> usize {
+        0
+    }
+}
+
+/// A BOOL setting of a Wi-Fi card as handle `h` sees it.
+#[cfg(windows)]
+fn query_bool(
+    h: windows_sys::Win32::Foundation::HANDLE,
+    card: &windows_sys::core::GUID,
+    opcode: windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTF_OPCODE,
+) -> Option<bool> {
+    use windows_sys::Win32::NetworkManagement::WiFi::*;
+    let (mut size, mut data) = (0u32, std::ptr::null_mut());
+    // SAFETY: a query with out-pointers to locals on an open handle; what it allocates is
+    // freed here
+    unsafe {
+        let r = WlanQueryInterface(
+            h,
+            card,
+            opcode,
+            std::ptr::null(),
+            &mut size,
+            &mut data,
+            std::ptr::null_mut(),
+        );
+        if r != 0 || data.is_null() {
+            return None;
+        }
+        let on = (size >= 4).then(|| *(data as *const i32) != 0);
+        WlanFreeMemory(data);
+        on
     }
 }
 
@@ -108,55 +188,49 @@ mod tests {
     use super::*;
     use windows_sys::Win32::NetworkManagement::WiFi::*;
 
+    /// The first connected card handle `h` lists.
+    fn first_card(h: windows_sys::Win32::Foundation::HANDLE) -> Option<windows_sys::core::GUID> {
+        // SAFETY: a plain WLAN list with an out-pointer to a local, freed here
+        unsafe {
+            let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+            if WlanEnumInterfaces(h, std::ptr::null(), &mut list) != 0 || list.is_null() {
+                return None;
+            }
+            let items = std::slice::from_raw_parts(
+                (*list).InterfaceInfo.as_ptr(),
+                (*list).dwNumberOfItems as usize,
+            );
+            let card = items
+                .iter()
+                .find(|i| i.isState == wlan_interface_state_connected)
+                .map(|i| i.InterfaceGuid);
+            WlanFreeMemory(list as *const _);
+            card
+        }
+    }
+
     /// Background scan of the first connected card as handle `h` sees it, or (`None`) as a
     /// fresh handle does. Windows answers per handle: another program's handle keeps seeing
     /// its own (default) value while ours has it off.
     fn scan_on(through: Option<&QuietWifi>) -> Option<bool> {
-        let (mut ver, mut h) = (0u32, std::ptr::null_mut());
-        // SAFETY: plain WLAN queries with out-pointers to locals; what the API allocates is
-        // freed with WlanFreeMemory, and a handle opened here is closed here
-        unsafe {
-            match through {
-                Some(q) => h = q.handle,
-                None => {
-                    if WlanOpenHandle(2, std::ptr::null(), &mut ver, &mut h) != 0 {
-                        return None;
-                    }
+        let h = match through {
+            Some(q) => q.handle,
+            None => {
+                let (mut ver, mut h) = (0u32, std::ptr::null_mut());
+                // SAFETY: out-pointers to locals; a handle opened here is closed below
+                if unsafe { WlanOpenHandle(2, std::ptr::null(), &mut ver, &mut h) } != 0 {
+                    return None;
                 }
+                h
             }
-            let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-            let mut out = None;
-            if WlanEnumInterfaces(h, std::ptr::null(), &mut list) == 0 && !list.is_null() {
-                let items = std::slice::from_raw_parts(
-                    (*list).InterfaceInfo.as_ptr(),
-                    (*list).dwNumberOfItems as usize,
-                );
-                if let Some(i) = items
-                    .iter()
-                    .find(|i| i.isState == wlan_interface_state_connected)
-                {
-                    let (mut size, mut data) = (0u32, std::ptr::null_mut());
-                    let r = WlanQueryInterface(
-                        h,
-                        &i.InterfaceGuid,
-                        wlan_intf_opcode_background_scan_enabled,
-                        std::ptr::null(),
-                        &mut size,
-                        &mut data,
-                        std::ptr::null_mut(),
-                    );
-                    if r == 0 && !data.is_null() {
-                        out = Some(*(data as *const i32) != 0);
-                        WlanFreeMemory(data);
-                    }
-                }
-                WlanFreeMemory(list as *const _);
-            }
-            if through.is_none() {
-                WlanCloseHandle(h, std::ptr::null());
-            }
-            out
+        };
+        let out =
+            first_card(h).and_then(|c| query_bool(h, &c, wlan_intf_opcode_background_scan_enabled));
+        if through.is_none() {
+            // SAFETY: opened above
+            unsafe { WlanCloseHandle(h, std::ptr::null()) };
         }
+        out
     }
 
     #[test]
@@ -175,5 +249,34 @@ mod tests {
         );
         drop(q);
         assert_eq!(scan_on(None), before, "back as before once let go");
+    }
+
+    /// A card that comes back with the scan on (as after it dropped) is quieted again, and
+    /// one that is quiet is left alone.
+    #[test]
+    fn a_card_back_with_the_scan_on_is_quieted_again() {
+        let Some(mut q) = QuietWifi::start() else {
+            println!("no connected Wi-Fi card here: nothing to check");
+            return;
+        };
+        assert_eq!(q.refresh(), 0, "nothing changed");
+        let card = first_card(q.handle).expect("a connected card");
+        let on = 1i32;
+        // SAFETY: a BOOL-sized value for a BOOL opcode, on an interface of this handle
+        let r = unsafe {
+            WlanSetInterface(
+                q.handle,
+                &card,
+                wlan_intf_opcode_background_scan_enabled,
+                4,
+                &on as *const i32 as *const _,
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(r, 0);
+        assert_eq!(scan_on(Some(&q)), Some(true));
+        assert_eq!(q.refresh(), 1);
+        assert_eq!(scan_on(Some(&q)), Some(false));
+        assert_eq!(q.refresh(), 0);
     }
 }

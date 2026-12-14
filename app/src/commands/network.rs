@@ -17,10 +17,7 @@ pub async fn check_network() -> Result<Value, String> {
             .map(|s| s.to_string())
             .collect();
         let probe = gachi_net::probe(&servers).ok().flatten();
-        let link = probe.map_or(gachi_proto::signal::Link::Unknown, |(_, public, _)| {
-            crate::link::detect(public)
-        });
-        (probe, link, ipv6, upnp)
+        (probe, crate::link::detect(), ipv6, upnp)
     })
     .await
     .map_err(|e| e.to_string())?;

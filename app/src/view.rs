@@ -78,6 +78,9 @@ pub struct PeerView {
     pub measured: bool,
     /// the jitter buffer this peer would need on a wired link (ms), for the Wi-Fi tip
     pub jitter_if_wired: f32,
+    /// the jitter buffer's target (ms): its packets times their length. The jitter part of
+    /// `breakdown` is the time the sound really waits here, which the two ends' blocks move
+    pub jitter_target_ms: f32,
 }
 
 #[derive(Serialize, Clone, Debug)]

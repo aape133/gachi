@@ -75,6 +75,37 @@ pub async fn check_update() -> Result<Option<crate::update::Update>, String> {
     r
 }
 
+/// Installs the latest release: downloads its installer, checks its signature and starts
+/// it (see `update`), then closes so that the installer can replace the app; the installer
+/// starts the new version. Not from a room: the others would hear us go silent.
+/// Progress: `update-progress` events, `{ done, total }` in bytes of the installer.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.session.lock().await.is_some() {
+        return Err(gachi_lang::tr!("update.leave_room_first"));
+    }
+    let events = app.clone();
+    let mut told = 0usize;
+    let mut progress = move |done: usize, total: Option<usize>| {
+        // (a few hundred events for the whole download, not one per read)
+        if done < told || done - told >= 64 * 1024 || Some(done) == total {
+            told = done;
+            let _ = events.emit("update-progress", json!({ "done": done, "total": total }));
+        }
+    };
+    match crate::update::install(&mut progress).await {
+        Ok(v) => tracing::info!(version = %v, "update: the installer runs, closing"),
+        Err(e) => {
+            tracing::info!(error = %e, "update failed");
+            return Err(e);
+        }
+    }
+    drop(state.preview.lock().await.take());
+    app.exit(0);
+    Ok(())
+}
+
 /// Opens the latest release's page in the browser (this one address only).
 #[tauri::command]
 pub fn open_release() -> Result<(), String> {

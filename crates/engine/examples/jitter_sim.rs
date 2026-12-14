@@ -79,6 +79,9 @@ fn run(sc: Scenario, target: f64, seed: u64) -> Outcome {
     let mut seq = 0u32;
     let mut next_send = 0.0f64;
     let mut jb = JitterBuffer::new(1);
+    // (µs on the app's clock, never 0: the buffer is fed as the app feeds it, see
+    // `JitterBuffer::push_at`)
+    let us = |ms: f64| (1e6 + ms * 1000.0) as u64;
     jb.set_target_f(target);
     let mut out = vec![0f32; sc.br * 2];
     let mut lat: Vec<f64> = Vec::new();
@@ -117,7 +120,7 @@ fn run(sc: Scenario, target: f64, seed: u64) -> Outcome {
             for (i, v) in f.data[..PF].iter_mut().enumerate() {
                 *v = (s as usize * PF + i) as f32;
             }
-            jb.push(f);
+            jb.push_at(f, us(arr));
             let transit = arr - s as f64 * pm;
             min_transit = min_transit.min(transit);
             slot_max = slot_max.max(transit - min_transit);
@@ -127,6 +130,7 @@ fn run(sc: Scenario, target: f64, seed: u64) -> Outcome {
                 slot_start = arr;
             }
         }
+        jb.set_clock(us(now));
         jb.read_stereo(&mut out);
         // latency of each played sample (skip silence/concealment before the stream ran)
         let mut last = f64::MIN;
@@ -333,7 +337,7 @@ fn main() {
         }
         let t = found.unwrap_or(f64::NAN);
         // the app's formula (app/src/session/tuning.rs: auto_ms + to_packets)
-        let want_ms = (spread + 1.6 * pm + 0.25 * out_ms + 0.15)
+        let want_ms = (spread + 0.6 * pm + 0.4 * out_ms + 0.25)
             .max(out_ms + pm)
             .min(40f64.max(out_ms + 4.0 * pm));
         let asks = ((want_ms / pm * 4.0).ceil() / 4.0).min(128.0);

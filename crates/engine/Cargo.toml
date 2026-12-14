@@ -6,6 +6,11 @@ repository.workspace = true
 version.workspace = true
 edition.workspace = true
 
+[package.metadata.cargo-machete]
+# asio-sys is there for the ASIO SDK's C functions it compiles in (device.rs declares the ones
+# it calls itself) and is never named in the code: `cargo machete` cannot see that use
+ignored = ["asio-sys"]
+
 [features]
 # Steinberg ASIO on Windows. Needs the ASIO SDK (CPAL_ASIO_DIR) and LLVM/clang. See README.
 asio = ["cpal/asio", "dep:asio-sys"]
@@ -17,9 +22,9 @@ cpal.workspace = true
 rtrb.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-hound = "3.5.1"
-# recordings as FLAC (in Rust alone: no C compiler in the build)
-flacenc = { version = "0.5.1", default-features = false }
+# recordings as FLAC: libFLAC, Xiph's own encoder (the reference), built from its 1.5.0
+# release with CMake (see .cargo/config.toml). Without the Ogg container: plain .flac files.
+libflac-sys = { version = "0.3.4", default-features = false, features = ["build-flac"] }
 # the same ASIO bindings cpal uses: only for the channel names cpal does not expose
 asio-sys = { version = "0.4", optional = true }
 
@@ -30,5 +35,5 @@ gachi-bridge.workspace = true
 windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
 
 [dev-dependencies]
-# reads our FLAC files back in the tests
-claxon = "0.4"
+# reads our WAV files back in the tests (FLAC: libFLAC's own decoder)
+hound = "3.5.1"

@@ -80,6 +80,14 @@ impl Receiver {
             return;
         }
         self.net_check = now;
+        let failed = self.send_failed.load(Ordering::Relaxed);
+        if failed > self.send_failed_told {
+            tracing::warn!(
+                packets = failed - self.send_failed_told,
+                "audio not sent: the system's queue toward the network was full (more sent than the link carries, or it stalled), or there was no network"
+            );
+            self.send_failed_told = failed;
+        }
         let lan = crate::lan_ip_now();
         if lan.is_none() || lan == self.last_lan {
             return;

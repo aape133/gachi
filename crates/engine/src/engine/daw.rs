@@ -34,7 +34,7 @@ pub(super) fn start_bridge(
 ) -> Result<(Owner, StreamInfo), EngineError> {
     let end = Arc::new(
         gachi_bridge::AppEnd::create(&gachi_bridge::name())
-            .map_err(|e| EngineError::Unsupported(e.to_string()))?,
+            .map_err(|e| EngineError::Unsupported(bridge_error(&e)))?,
     );
     let (rate, block) = end.format();
     let sample_rate = if rate == 0 { 48_000 } else { rate };
@@ -111,6 +111,10 @@ pub(super) fn run_bridge(
         let own = !params.muted.load(Relaxed) && params.own_on.load(Relaxed);
         end.set_own_gain(if own { params.monitor_gain.load() } else { 0.0 });
         if !end.wait(50) && end.up_available() == 0 {
+            // no block (no plugin, or the DAW stopped processing it): what the app asks for
+            // still happens. A recording stopped here waited for a block that never came,
+            // failed, and kept the next one from starting
+            output.apply_commands();
             continue;
         }
         if end.up_available() > STALE_BACKLOG {
@@ -124,12 +128,22 @@ pub(super) fn run_bridge(
             if n == 0 {
                 break;
             }
+            // (counted as one of the DAW's blocks, as the plugin reported it: a late
+            // wake-up reads several at once. Counted as read, that backlog stayed the
+            // "block size" for the rest of the session, and with it a higher floor for
+            // every jitter buffer, an earlier metronome and longer delays shown)
+            let (_, block) = end.format();
+            let frames = if block > 0 {
+                (block as usize).min(n)
+            } else {
+                n
+            } as u32;
             let t = input.cb.load.begin();
-            input.cb.record(n as u32);
+            input.cb.record(frames);
             input.process(&up[..n * 2]);
             let took_in = crate::load::CallbackLoad::now().saturating_sub(t);
             let t = output.cb.load.begin();
-            output.cb.record(n as u32);
+            output.cb.record(frames);
             output.process(&mut down[..n * 2]);
             output.cb.load.end(t);
             end.write_down(&down[..n * 2]);
@@ -159,5 +173,19 @@ pub(super) struct Held(rtrb::Producer<Frame>);
 impl PacketSink for Held {
     fn send(&mut self, frame: &Frame) {
         let _ = self.0.push(*frame);
+    }
+}
+
+/// A bridge error as the player reads it.
+fn bridge_error(e: &gachi_bridge::Error) -> String {
+    use gachi_bridge::Error;
+    match e {
+        Error::NotRunning => gachi_lang::tr!("daw.gachi_app_not"),
+        Error::Busy => gachi_lang::tr!("daw.gachi_plugin_another"),
+        Error::Version { theirs, ours } => gachi_lang::tr!("daw.gachi_app_plugin", theirs, ours),
+        Error::BadMagic => gachi_lang::tr!("daw.gachi_link_area"),
+        Error::Os(code) => gachi_lang::tr!("daw.system_error_code", code),
+        // (no bridge on this system: the app does not offer DAW mode there)
+        Error::Unsupported => e.to_string(),
     }
 }

@@ -194,8 +194,7 @@ async fn gather(
             },
             None => (Gathered::gather(&servers)?, None),
         };
-        let link = g.public.map_or(Link::Unknown, link::detect);
-        Ok::<_, std::io::Error>((g, link, taken))
+        Ok::<_, std::io::Error>((g, link::detect(), taken))
     });
     let (gathered, my_link, port_taken) = unless_cancelled(gathering, cancelled)
         .await?
@@ -405,7 +404,8 @@ fn new_session(
         server: settings.server.clone(),
         my_profile: settings.profile(),
         link,
-        _quiet_wifi: quiet_wifi(link),
+        link_seen: None,
+        quiet_wifi: quiet_wifi(link),
         metronome: None,
         last_tempo: (120.0, 4),
         metronome_volume: settings.metronome_volume,
@@ -506,6 +506,8 @@ pub(super) async fn ticker(app: AppHandle) {
             if let Some(changed) = tokio::task::block_in_place(|| s.check_audio(&app)) {
                 tauri::async_runtime::spawn(reopen_after_check(app.clone(), changed));
             }
+            // (asks Windows for its network cards: a few ms)
+            tokio::task::block_in_place(|| s.recheck_link());
             s.send_link_reports();
             // the device's real buffer is known once its callbacks ran: tell the room
             // (not always what was asked for)

@@ -121,11 +121,20 @@ fn named_keys(text: &str) -> Vec<String> {
         "data-i18n-aria=\"",
     ] {
         let close = if pat.ends_with('\'') { '\'' } else { '"' };
-        let mut rest = text;
-        while let Some(i) = rest.find(pat) {
-            rest = &rest[i + pat.len()..];
-            if let Some(j) = rest.find(close) {
-                out.push(rest[..j].to_string());
+        let mut at = 0;
+        while let Some(i) = text[at..].find(pat) {
+            let start = at + i;
+            at = start + pat.len();
+            // a word of its own: not the end of a longer one (`include_str!("…"`)
+            let joined = text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if joined {
+                continue;
+            }
+            if let Some(j) = text[at..].find(close) {
+                out.push(text[at..at + j].to_string());
             }
         }
     }

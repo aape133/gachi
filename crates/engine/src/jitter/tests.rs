@@ -329,7 +329,8 @@ fn follows_a_sender_that_restarted_its_stream() {
         jb.push(frame(seq, 1.0));
     }
     assert_eq!(read(&mut jb, 8), vec![1.0; 8]);
-    // the sender changed its audio settings: numbering starts again at 0
+    // the sender changed its audio settings: numbering starts over far behind (at 0
+    // up to 0.11; a quarter of the way round behind since)
     for seq in 0..4 {
         jb.push(frame(seq, 2.0));
     }
@@ -694,6 +695,31 @@ fn what_is_on_its_way_is_counted_within_bounds() {
     assert_eq!(jb.ahead(), before);
 }
 
+/// How often the sender's sound comes, as its packets arrive: a block of four packets
+/// every 5.3 ms is one delivery each 5.3 ms (not a packet each 1.3 ms); unknown until
+/// told when they came.
+#[test]
+fn the_senders_deliveries_are_told() {
+    let mut jb = JitterBuffer::new(4);
+    for s in 0..10 {
+        jb.push(tone(s, 64));
+    }
+    assert_eq!(jb.stats().delivery_us, 0, "arrivals not told");
+    let mut jb = JitterBuffer::new(8);
+    let mut t = 1_000u64;
+    for d in 0..400u32 {
+        for k in 0..4 {
+            jb.push_at(tone(4 * d + k, 64), t + 15 * k as u64);
+        }
+        t += 5_333;
+    }
+    let got = jb.stats().delivery_us;
+    assert!(
+        (5_300..=5_366).contains(&got),
+        "a block of 256 frames: {got} µs"
+    );
+}
+
 #[test]
 fn converts_44k1_to_48k_cleanly() {
     // 1 kHz sine recorded at 44.1 kHz, played back at 48 kHz
@@ -957,5 +983,224 @@ fn a_lan_pair_with_uneven_callbacks_does_not_run_dry() {
                 );
             }
         }
+    }
+}
+
+/// A peer at 96 kHz to our 48: a 40 kHz tone (beyond what 48 kHz can carry) is filtered
+/// out, not folded down to 8 kHz; a 10 kHz one comes through at its level.
+#[test]
+fn a_faster_sender_s_highs_do_not_fold_down() {
+    let level = |f: f64| {
+        let (src_sr, ratio) = (96_000.0f64, 2.0f64);
+        super::prepare_ratio(ratio);
+        let mut jb = JitterBuffer::new(4);
+        jb.set_drift_correction(false);
+        jb.set_base_ratio(ratio);
+        let (mut n, mut seq) = (0usize, 0u32);
+        let mut out: Vec<f64> = Vec::new();
+        let mut buf = [0f32; 128];
+        while out.len() < 9_600 {
+            while (n as f64) < (out.len() + 64) as f64 * ratio + 192.0 {
+                let mut fr = Frame {
+                    seq,
+                    channels: 1,
+                    frames: 32,
+                    ..Frame::EMPTY
+                };
+                for (k, v) in fr.data[..32].iter_mut().enumerate() {
+                    *v = (0.5 * (std::f64::consts::TAU * f * (n + k) as f64 / src_sr).sin()) as f32;
+                }
+                n += 32;
+                seq += 1;
+                jb.push(fr);
+            }
+            jb.read_stereo(&mut buf);
+            out.extend(buf.iter().step_by(2).map(|&s| s as f64));
+        }
+        let tail = &out[2_400..];
+        (tail.iter().map(|v| v * v).sum::<f64>() / tail.len() as f64).sqrt()
+    };
+    let db = |v: f64| 20.0 * (v / (0.5 / 2f64.sqrt())).log10();
+    let folded = db(level(40_000.0));
+    assert!(folded < -60.0, "40 kHz folded down at {folded:.1} dB");
+    let kept = db(level(10_000.0));
+    assert!(kept.abs() < 0.5, "10 kHz at {kept:.2} dB");
+}
+
+/// What a wired link delivers, read through the buffer: 64-frame packets, our reads of 64,
+/// the arrival times told, the sender `offset_ms` into our read cycle. The packets carry a
+/// ramp, so each read says when what it plays was captured. At `gap.0` s nothing arrives
+/// for `gap.1` s: lost (`gap.2`) or held up and then all at once.
+struct Link {
+    /// per read: ms from capture to the read (NaN: not real sound in one piece)
+    delay: Vec<f64>,
+    /// per read: frame of the read at which a packet starts (from the ramp)
+    phase: Vec<u32>,
+    /// ms from the link's coming back to the sound from the gap on being played
+    back_ms: f64,
+}
+
+fn link(target: f64, offset_ms: f64, gap: Option<(f64, f64, bool)>, secs: f64) -> Link {
+    const FS: f64 = 48_000.0;
+    const LAP: f64 = (1u64 << 20) as f64;
+    let mut jb = JitterBuffer::new(4);
+    jb.set_target_f(target);
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut seq, mut flying) = (0u32, Vec::<(f64, u32)>::new());
+    let mut gap_first = u64::MAX;
+    let mut out = Link {
+        delay: Vec::new(),
+        phase: Vec::new(),
+        back_ms: f64::NAN,
+    };
+    let mut buf = [0f32; 128];
+    // (made-up sound repeats what played before: real sound only ever moves on)
+    let mut last = 0f64;
+    for r in 0..(secs * FS / 64.0) as u64 {
+        let now = r as f64 * 64.0 / FS;
+        loop {
+            let leaves = (seq as f64 + 1.0) * 64.0 / FS + offset_ms / 1000.0;
+            if leaves > now {
+                break;
+            }
+            let mut at = leaves + 0.001 + 0.0003 * rnd();
+            if let Some((from, len, lost)) = gap {
+                if (from..from + len).contains(&leaves) {
+                    gap_first = gap_first.min(seq as u64 * 64);
+                    if lost {
+                        seq += 1;
+                        continue;
+                    }
+                    at = at.max(from + len + 0.001);
+                }
+            }
+            flying.push((at, seq));
+            seq += 1;
+        }
+        flying.sort_by(|a, b| a.0.total_cmp(&b.0));
+        while flying.first().is_some_and(|a| a.0 <= now) {
+            let (at, s) = flying.remove(0);
+            let mut f = Frame {
+                seq: s,
+                channels: 1,
+                frames: 64,
+                ..Frame::EMPTY
+            };
+            for (k, v) in f.data[..64].iter_mut().enumerate() {
+                *v = ((s as u64 * 64 + k as u64) % (1 << 20)) as f32 / LAP as f32;
+            }
+            jb.push_at(f, (at * 1e6) as u64 + 1);
+        }
+        jb.set_clock((now * 1e6) as u64 + 1);
+        jb.read_stereo(&mut buf);
+        let v0 = buf[0] as f64 * LAP;
+        let idx = v0 + ((now * FS - v0) / LAP).round() * LAP;
+        if let Some((from, len, _)) = gap {
+            if out.back_ms.is_nan() && now > from && v0 > 256.0 && idx as u64 >= gap_first {
+                out.back_ms = (now - from - len) * 1000.0;
+            }
+        }
+        let whole = ((buf[126] - buf[0]) as f64 * LAP - 63.0).abs() < 0.5;
+        let fine = whole && v0 > 256.0 && v0 < LAP - 256.0 && idx > last;
+        if fine {
+            last = idx;
+        }
+        out.delay.push(if fine {
+            (now - idx / FS) * 1000.0
+        } else {
+            f64::NAN
+        });
+        out.phase.push((64 - (idx as u64 % 64) as u32) % 64);
+    }
+    out
+}
+
+/// The mean delay over reads `from`..`to` seconds (real sound only).
+fn mean_delay(l: &Link, from: f64, to: f64) -> f64 {
+    let at = |s: f64| (s * 750.0) as usize;
+    let d: Vec<f64> = l.delay[at(from)..at(to)]
+        .iter()
+        .copied()
+        .filter(|d| !d.is_nan())
+        .collect();
+    d.iter().sum::<f64>() / d.len() as f64
+}
+
+/// Packets lost while the buffer was dry are skipped, not stood in for after the ones
+/// that came behind them: the sound is back with the link, the delay where it was.
+#[test]
+fn packets_lost_while_dry_are_skipped() {
+    let l = link(3.25, 0.6, Some((3.0, 0.03, true)), 6.0);
+    let before = mean_delay(&l, 2.0, 3.0);
+    assert!(
+        l.back_ms < 12.0,
+        "sound back {:.1} ms after the link",
+        l.back_ms
+    );
+    let worst = l.delay[(3.0 * 750.0) as usize..]
+        .iter()
+        .copied()
+        .filter(|d| !d.is_nan())
+        .fold(0.0, f64::max);
+    assert!(
+        worst < before + 1.5,
+        "delay up to {worst:.2} ms, {before:.2} before"
+    );
+    let after = mean_delay(&l, 4.0, 6.0);
+    assert!(
+        (after - before).abs() < 0.7,
+        "{before:.2} ms before, {after:.2} after"
+    );
+}
+
+/// After a stall, what was held up is caught up with down to the fill held before (not
+/// to the target's whole packets, from where the drift control took off the rest for
+/// seconds and then undershot): within a second the delay is back where it was, and stays.
+#[test]
+fn after_a_stall_the_fill_is_back_where_it_was() {
+    let l = link(3.25, 0.6, Some((3.0, 0.03, false)), 12.0);
+    let before = mean_delay(&l, 2.0, 3.0);
+    assert!(
+        l.back_ms < 8.0,
+        "sound back {:.1} ms after the link",
+        l.back_ms
+    );
+    for (from, to) in [(4.0, 5.0), (6.0, 8.0), (10.0, 12.0)] {
+        let d = mean_delay(&l, from, to);
+        assert!(
+            (d - before).abs() < 0.7,
+            "{from}-{to} s: {d:.2} ms, {before:.2} before"
+        );
+    }
+}
+
+/// Once the fill is steady, packets that start far into our reads are moved to the front
+/// (a period folded away): the same fill, a millisecond less delay. Never closer than the
+/// interpolation's look-ahead.
+#[test]
+fn packets_start_near_the_front_of_the_reads() {
+    // (sender timings where the fill is steady at one count: at others it steps between
+    // two either side of the target, and the starts sit at the step, at the front)
+    for offset in [0.3, 0.5, 0.7] {
+        let l = link(3.25, offset, None, 4.0);
+        // joined: the fill cut to the target, the starts left at the end of the reads
+        let early = mean_delay(&l, 0.5, 0.8);
+        let settled = mean_delay(&l, 3.0, 4.0);
+        let phase = l.phase[3 * 750..].iter().copied().max().unwrap();
+        let least = l.phase[3 * 750..].iter().copied().min().unwrap();
+        assert!(
+            settled < early - 0.6,
+            "{offset} ms: {early:.2} ms at first, {settled:.2} settled"
+        );
+        assert!(
+            (HALF as u32..=28).contains(&least) && phase <= 28,
+            "{offset} ms: packets start at {least}..{phase}"
+        );
     }
 }

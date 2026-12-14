@@ -11,7 +11,7 @@ fn spread_for(per_burst: u32, seconds: f64) -> f32 {
     while now < seconds * 1000.0 {
         for _ in 0..per_burst {
             // the whole burst arrives together, 1 ms after the last packet was captured
-            t.on_arrival(seq, now + period + 1.0, &mut st);
+            t.on_arrival(seq.into(), now + period + 1.0, &mut st);
             seq += 1;
         }
         now += period;
@@ -78,7 +78,7 @@ fn a_stop_does_not_size_the_buffer() {
         } else {
             0.0
         };
-        t.on_arrival(seq, now + pm + 0.2 + late, &mut st);
+        t.on_arrival(seq.into(), now + pm + 0.2 + late, &mut st);
         seq += 1;
         now += pm;
     }
@@ -135,7 +135,7 @@ fn one_rare_hiccup_does_not_size_the_buffer() {
             0.0
         };
         for _ in 0..15 {
-            t.on_arrival(seq, now + 10.0 + 1.0 + stall, &mut st);
+            t.on_arrival(seq.into(), now + 10.0 + 1.0 + stall, &mut st);
             seq += 1;
         }
         now += 10.0;
@@ -182,7 +182,7 @@ fn trace(secs: f64, jitter: f64, stalls: &[(f64, f64)], seed: u64) -> Vec<f32> {
             out.push(st.spread_p_ms);
             next_sample += 1000.0;
         }
-        t.on_arrival(s, at, &mut st);
+        t.on_arrival(s.into(), at, &mut st);
     }
     out
 }
@@ -283,7 +283,7 @@ fn a_sender_that_paused_and_went_on_is_not_late_forever() {
         if (10_000.0..10_000.0 + t.packet_ms).contains(&now) {
             shift += 324.0;
         }
-        t.on_arrival(seq, now + 1.0 + shift, &mut st);
+        t.on_arrival(seq.into(), now + 1.0 + shift, &mut st);
         seq += 1;
         now += t.packet_ms;
         if (now as u64).is_multiple_of(1000) && seen.len() < (now / 1000.0) as usize {
@@ -309,4 +309,58 @@ fn wasapi_bursts_show_their_length() {
     // 15 packets = 10 ms per burst: the first one waited ~9.3 ms for the rest
     let s = spread_for(15, 5.0);
     assert!((9.0..9.7).contains(&s), "{s}");
+}
+
+/// Small packets: a window of 500 is a third of a second, six of them between two reports.
+/// A lossy one among them is told, whichever came last.
+#[test]
+fn a_report_tells_the_worst_window_since_the_last() {
+    let mut t = StreamTracker::new(48_000);
+    let mut st = PeerNetStats::default();
+    let packet_ms = 32.0 / 48.0;
+    let mut seq = 0u32;
+    let mut send = |t: &mut StreamTracker, st: &mut PeerNetStats, windows: u32, lost_in: u32| {
+        for w in 0..windows {
+            let mut n = 0;
+            while n < 500 {
+                // the second window loses 5 of its 500 packets, one in each hundred
+                if w == lost_in && n % 100 == 50 {
+                    seq += 1;
+                    n += 1;
+                    continue;
+                }
+                t.on_packet_at(seq, 32, seq as f64 * packet_ms, st);
+                seq += 1;
+                n += 1;
+            }
+        }
+    };
+    send(&mut t, &mut st, 6, 1);
+    assert_eq!(st.raw_loss_pct, 0.0, "the latest window was clean");
+    assert!(
+        (st.raw_loss_recent_pct - 1.0).abs() < 0.01,
+        "but one before it lost 1%: {}",
+        st.raw_loss_recent_pct
+    );
+    // two clean spans later it is no longer news
+    send(&mut t, &mut st, 13, u32::MAX);
+    assert_eq!(st.raw_loss_recent_pct, 0.0);
+}
+
+/// Packet numbers that go round past the top keep their timing: a stream may start
+/// anywhere (each new one starts far behind the one before, see gachi-engine).
+#[test]
+fn numbers_going_round_keep_their_timing() {
+    let mut t = StreamTracker::new(48_000);
+    let mut st = PeerNetStats::default();
+    let pm = 32.0 / 48.0;
+    let start = u32::MAX - 3000;
+    for k in 0..6000u32 {
+        t.on_packet_at(start.wrapping_add(k), 32, 1.0 + k as f64 * pm, &mut st);
+    }
+    assert!(
+        st.spread_ms < 0.01 && st.jitter_ms < 0.01 && st.outages == 0 && st.lost == 0,
+        "{st:?}"
+    );
+    assert_eq!(st.restarts, 0);
 }

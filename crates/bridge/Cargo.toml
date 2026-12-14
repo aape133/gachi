@@ -6,9 +6,6 @@ repository.workspace = true
 version.workspace = true
 edition.workspace = true
 
-[dependencies]
-gachi-lang.workspace = true
-
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",

@@ -117,7 +117,9 @@ pub async fn set_peer(app: AppHandle, id: String, patch: PeerPatch) -> Result<()
             ui.jitter_auto = v
         }
         if let Some(v) = patch.jitter_packets {
-            ui.jitter_packets = v.clamp(1, 12)
+            // (as high as the automatic size goes: "+" on a buffer the automatic sizing had
+            // set past 12 packets made it smaller)
+            ui.jitter_packets = v.clamp(1, session::MAX_TARGET_PACKETS as u32)
         }
         Session::apply_peer(p);
     }

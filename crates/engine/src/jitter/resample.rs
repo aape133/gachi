@@ -11,10 +11,48 @@ pub(super) const TAIL: usize = HALF - 1;
 const PHASES: usize = 256;
 const KAISER_BETA: f64 = 8.0;
 
-/// The weights: row `p` (of `PHASES + 1`) for a read position `p / PHASES` past a sample.
+/// A sender at a higher rate than ours (96 kHz to our 48) has sound above the top we can
+/// play, which read as it is folds back down into what we hear. Its frames are weighed with
+/// a lower cutoff then: our top, in steps of 1/`LEVELS` of the sender's (down to a quarter,
+/// the lowest rate ratio there is).
+pub(super) const LEVELS: usize = 32;
+
+/// The weights for each cutoff level, made when first asked for; `LEVELS` (the full band)
+/// is the one for a sender at our rate or below.
+static TABLES: [std::sync::OnceLock<Box<[f32]>>; LEVELS + 1] =
+    [const { std::sync::OnceLock::new() }; LEVELS + 1];
+
+/// The cutoff level for a sender at `ratio` times our rate.
+pub(super) fn level_for(ratio: f64) -> usize {
+    if ratio.is_nan() || ratio <= 1.0 {
+        return LEVELS;
+    }
+    // (a hair of leeway: a clock a few ppm fast is still the full band)
+    ((LEVELS as f64 / ratio + 0.01).floor() as usize).clamp(LEVELS / 4, LEVELS)
+}
+
+/// The full-band weights (made on first use).
 pub(super) fn sinc_table() -> &'static [f32] {
-    static TABLE: std::sync::OnceLock<Box<[f32]>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
+    table(LEVELS)
+}
+
+/// The weights for `level`, if they were made (they are made off the audio thread: see
+/// [`prepare_ratio`]).
+pub(super) fn ready_table(level: usize) -> Option<&'static [f32]> {
+    TABLES[level].get().map(|t| &**t)
+}
+
+/// Makes the weights a sender at `ratio` times our rate is read with. Call before that
+/// ratio reaches the audio thread, which only takes weights already made.
+pub fn prepare_ratio(ratio: f64) {
+    table(level_for(ratio));
+}
+
+/// Row `p` (of `PHASES + 1`) of a level's weights is for a read position `p / PHASES` past
+/// a sample.
+fn table(level: usize) -> &'static [f32] {
+    let cutoff = level as f64 / LEVELS as f64;
+    TABLES[level].get_or_init(|| {
         // modified Bessel function I0 (for the Kaiser window)
         let i0 = |x: f64| {
             let (mut sum, mut term, mut k) = (1.0f64, 1.0f64, 1.0f64);
@@ -33,11 +71,8 @@ pub(super) fn sinc_table() -> &'static [f32] {
                 let d = j as f64 - (HALF as f64 - 1.0) - frac;
                 let x = (d / HALF as f64).clamp(-1.0, 1.0);
                 let window = i0(KAISER_BETA * (1.0 - x * x).sqrt()) / i0(KAISER_BETA);
-                let sinc = if d.abs() < 1e-9 {
-                    1.0
-                } else {
-                    (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d)
-                };
+                let x = std::f64::consts::PI * d * cutoff;
+                let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
                 *w = sinc * window;
             }
             // a steady level stays what it is

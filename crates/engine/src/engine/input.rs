@@ -31,10 +31,32 @@ pub(super) struct InputProcessor {
     pub(super) cb: Arc<CallbackStats>,
     /// tap for the feedback check (what we send, 12 kHz mono)
     pub(super) fb: (crate::feedback::Decimator, rtrb::Producer<f32>),
+    /// keeps what is sent within full scale (see `process`)
+    pub(super) limiter: crate::limiter::Limiter,
 }
 
 /// Blocks of one size in a row before the automatic packet size goes by it.
 pub(super) const AUTO_STEADY_BLOCKS: u32 = 4;
+
+/// The packet number the last stream would have sent next (see [`first_seq`]). (So that
+/// the first stream of the app starts at 0.)
+static NEXT_SEQ: AtomicU32 = AtomicU32::new(1 << 30);
+
+/// The first packet number of a new stream: a quarter of the way round behind where the
+/// one before got to. Every receiver takes a number more than 1000 behind the newest it
+/// had for a new stream and starts over with it; a nearer one is a late packet or a copy,
+/// and goes. Started at 0 every time, a stream opened within a second or so of the one
+/// before (two quick changes of buffer or device, a driver that resets twice) began behind
+/// where that short one had got to: everyone dropped its first packets as old ones, for as
+/// long as the short one had lasted.
+pub(super) fn first_seq() -> u32 {
+    far_behind(NEXT_SEQ.load(Relaxed))
+}
+
+/// A packet number a quarter of the way round behind `next` (see [`first_seq`]).
+pub(super) fn far_behind(next: u32) -> u32 {
+    next.wrapping_sub(1 << 30)
+}
 
 impl InputProcessor {
     /// At the start of a block: go on with the packet size wanted. What is left of the
@@ -55,12 +77,19 @@ impl InputProcessor {
             self.acc.frames = self.acc_pos as u16;
             self.acc.channels = self.acc_ch as u8;
             self.sink.send(&self.acc);
-            self.seq = self.seq.wrapping_add(1);
+            self.next_seq();
             self.acc_pos = 0;
         }
         self.acc_ch = out_ch;
         self.packet_frames = self.want;
         self.cb.packet.store(self.want as u32, Relaxed);
+    }
+
+    /// On to the next packet number (kept for the next stream too: see [`first_seq`]).
+    #[inline]
+    fn next_seq(&mut self) {
+        self.seq = self.seq.wrapping_add(1);
+        NEXT_SEQ.store(self.seq, Relaxed);
     }
 
     pub(super) fn process(&mut self, data: &[f32]) {
@@ -118,10 +147,16 @@ impl InputProcessor {
             } else {
                 glide(&mut self.gain, target, self.glide)
             };
-            let l = (frame[a] + center) * gain;
-            let r = (frame[b] + center) * gain;
+            let (l, r) = ((frame[a] + center) * gain, (frame[b] + center) * gain);
+            // (the meter reads it before the limiter: one that keeps reaching the top is
+            // turned up too far)
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
+            // never past full scale on the way out: the gain knob turned up, or a mic and a
+            // pair added up, went over it, and the packet cut every crest off flat (harsh in
+            // everyone's ears). The output's limiter, with no delay; what is sent, heard
+            // back and recorded as our own track is this.
+            let (l, r) = self.limiter.frame(l, r);
             if let Some(v) = self.fb.0.push(l, r) {
                 let _ = self.fb.1.push(v);
             }
@@ -140,7 +175,7 @@ impl InputProcessor {
                 self.acc.frames = self.packet_frames as u16;
                 self.acc.channels = out_ch as u8;
                 self.sink.send(&self.acc);
-                self.seq = self.seq.wrapping_add(1);
+                self.next_seq();
                 self.acc_pos = 0;
             }
         }

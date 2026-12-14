@@ -1314,3 +1314,36 @@ mod kem {
         }
     }
 }
+
+/// Packets the system will not take are counted (the receive thread logs them): here a
+/// route the socket cannot send to (IPv6 on the tests' IPv4 socket), every packet, the
+/// copies too.
+#[test]
+fn audio_the_system_refuses_is_counted() {
+    let (a, _b, _b_rx) = connected_pair(&spawn_stun());
+    let routes = a.routes.load_full();
+    let (id, _, keys, _) = routes[0].clone();
+    let mut sender = a.sender();
+    let mut f = Frame {
+        channels: 2,
+        frames: 32,
+        ..Frame::EMPTY
+    };
+    for (copies, sends) in [(false, 10u64), (true, 10)] {
+        let before = a.send_failed.load(Ordering::Relaxed);
+        a.routes.store(Arc::new(vec![(
+            id,
+            "[::1]:9".parse().unwrap(),
+            keys.clone(),
+            copies,
+        )]));
+        for seq in 0..sends as u32 {
+            f.seq = seq;
+            sender.send(&f);
+        }
+        let failed = a.send_failed.load(Ordering::Relaxed) - before;
+        // (the copies come from the packets sent before: there are, by now)
+        let want = if copies { 2 * sends } else { sends };
+        assert_eq!(failed, want, "copies {copies}");
+    }
+}

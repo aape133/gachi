@@ -42,6 +42,10 @@ fn known(m: &str) -> Option<String> {
         "방장이 응답하지 않았어요. 다시 시도해 주세요." => tr!("refusal.host_didnt_answer"),
         "이 코드는 다른 방이 쓰고 있어요. 새 코드를 만들어 주세요." => tr!("refusal.another_room_using_code"),
         "다른 기기에서 방을 이어받았어요." => tr!("refusal.room_taken_over"),
+        // (the server to a host that sends it too much; and to a newcomer, when the host's own
+        // refusal came without words)
+        "요청이 너무 많아요. 잠시 후 다시 해 주세요." => tr!("refusal.too_many_requests"),
+        "들어갈 수 없어요." => tr!("refusal.cant_join"),
         // the host (session/room.rs, `admit`)
         "방을 찾을 수 없어요." => tr!("refusal.room_not_found_2"),
         "방이 가득 찼어요." => tr!("refusal.room_full"),
@@ -76,6 +80,42 @@ mod tests {
             with("ja-JP", || localize(ErrorKind::Full, m)),
             "ルームが満員です。"
         );
+    }
+
+    /// Every sentence the connection server says no with (`worker/src`) is in the list: one
+    /// changed or added there and not here would reach English and Japanese users as its
+    /// kind's general wording only.
+    #[test]
+    fn every_refusal_the_server_sends_is_known() {
+        // (all of worker/src but pages.ts, the invite page's own words)
+        let sources = [
+            ("codes.ts", include_str!("../../worker/src/codes.ts")),
+            ("counts.ts", include_str!("../../worker/src/counts.ts")),
+            ("env.ts", include_str!("../../worker/src/env.ts")),
+            ("index.ts", include_str!("../../worker/src/index.ts")),
+            ("jam.ts", include_str!("../../worker/src/jam.ts")),
+            ("local.ts", include_str!("../../worker/src/local.ts")),
+            ("network.ts", include_str!("../../worker/src/network.ts")),
+            ("replies.ts", include_str!("../../worker/src/replies.ts")),
+        ];
+        let mut seen = 0;
+        for (file, src) in sources {
+            // the "…" strings of each line that is not a comment, the Korean ones
+            let code = src.lines().filter(|l| !l.trim_start().starts_with("//"));
+            for line in code {
+                for s in line.split('"').skip(1).step_by(2) {
+                    if s.chars().any(|c| ('가'..='힣').contains(&c)) {
+                        assert!(
+                            known(s).is_some(),
+                            "worker/src/{file}: \"{s}\" is not in refusal.rs"
+                        );
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        // (the test would pass on nothing at all if the files were read wrong)
+        assert!(seen >= 20, "only {seen} refusals found in worker/src");
     }
 
     #[test]

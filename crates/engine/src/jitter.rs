@@ -30,6 +30,8 @@
 //!   ±20–200 ppm), so the buffer slowly fills or drains. A slow controller watches the
 //!   average fill and reads slightly faster or slower (linear interpolation, at most
 //!   ±1000 ppm ≈ ±1.7 cents), so the buffer stays at its target without skips or dropouts.
+//!   Once it is there, the packets' starts are moved toward the front of our reads (see
+//!   `PHASE_MARGIN`): the same margin, up to a packet less delay.
 //! - **Sample-rate conversion**: a peer running at another rate (e.g. 44.1 kHz into our
 //!   48 kHz) is read at `base_ratio` = their rate / ours, on top of the drift correction.
 //!   Reads between samples weigh the 24 frames around the position (a windowed sinc: see `TAPS`).
@@ -42,6 +44,7 @@ mod read;
 mod resample;
 mod scale;
 
+pub use resample::prepare_ratio;
 use resample::*;
 
 /// Slots (packets). Targets go up to half of this: 128 packets ≈ 43 ms even with the
@@ -132,6 +135,21 @@ const ONSET_KEPT: f32 = 0.75;
 /// EMA weight per played packet (time constant ≈ 500 packets ≈ 0.3 s at 32 frames).
 const FILL_ALPHA: f64 = 0.002;
 
+/// Where in our reads the packets start. The fill counts packets: a packet that is here
+/// for a read is as safe wherever in that read it starts, but each frame later is a frame
+/// more of delay. Cutting the fill (playing faster) leaves the starts at the very end of
+/// the reads: one frame past the step is enough to count a packet less (after joining,
+/// 54 frames of 64 on average: 1.1 ms for nothing). So once the fill sits steady in its
+/// band, packets that start a period or more (`PITCH_MIN`) past the front are moved
+/// there at once, by folding a period away as when catching up: moving a start within its
+/// read changes no count. To the front, but no closer than the interpolation looks ahead
+/// (`HALF`, plus this margin), or a packet's last frames would want the next one a read
+/// before it is needed. (Steering there by the read rate instead bent the pitch for
+/// seconds and pulled against the drift control.)
+const PHASE_MARGIN: f64 = 4.0;
+/// Packets over which the earliest start in a read, and the mean fill, are taken.
+const PHASE_WINDOW: u32 = 32;
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JitterStats {
     pub depth: u32,
@@ -144,6 +162,10 @@ pub struct JitterStats {
     pub scaled: u32,
     /// current read-rate correction in ppm (+ = reading faster: the sender's clock is fast)
     pub drift_ppm: i32,
+    /// how often the sender's sound comes (µs between its deliveries, as they arrive: its
+    /// buffer, or its packet when that is the longer); 0 until known. What the delay a
+    /// listener hears depends on besides the fill: see `Session::view_of` in the app.
+    pub delivery_us: u32,
 }
 
 /// The stereo frames being played: one packet, or several joined while time-scaling.
@@ -219,6 +241,8 @@ pub struct JitterBuffer {
     /// the last frames of the previous segment (left neighbours for interpolation)
     tail: [(f32, f32); TAIL],
     sinc: &'static [f32],
+    /// the cutoff level of `sinc` (see `resample::LEVELS`)
+    sinc_level: usize,
     /// the last sample we played (l, r)
     out_last: (f32, f32),
     /// the next packet does not continue the sound: smooth the jump into it
@@ -263,6 +287,16 @@ pub struct JitterBuffer {
     scale_waits: u8,
     /// time-scaling on (else the extra is dropped and a raise stops to refill, as before)
     scale: bool,
+    /// where the packets start in our reads (frames; see `PHASE_MARGIN`): the earliest of
+    /// the window going on, packets in it, and the earliest of the last whole window; the
+    /// fill (the drift control's measure) summed over the window, its mean over the last
+    /// whole one, and the fill of the packet just taken up
+    phase_min: u32,
+    phase_n: u32,
+    phase_seen: Option<u32>,
+    phase_fill_sum: f64,
+    phase_fill: Option<f64>,
+    last_fill: f64,
 }
 
 impl JitterBuffer {
@@ -293,6 +327,7 @@ impl JitterBuffer {
             base_ratio: 1.0,
             tail: [(0.0, 0.0); TAIL],
             sinc: sinc_table(),
+            sinc_level: LEVELS,
             out_last: (0.0, 0.0),
             seam: false,
             smooth: (0.0, 0.0),
@@ -318,6 +353,12 @@ impl JitterBuffer {
             insert_debt: 0,
             scale_waits: 0,
             scale: true,
+            phase_min: u32::MAX,
+            phase_n: 0,
+            phase_seen: None,
+            phase_fill_sum: 0.0,
+            phase_fill: None,
+            last_fill: 0.0,
         };
         jb.set_target(target);
         jb
@@ -396,10 +437,19 @@ impl JitterBuffer {
         }
     }
 
-    /// Sender's sample rate / ours. Clamped to 0.25..=4.
+    /// Sender's sample rate / ours. Clamped to 0.25..=4. A sender faster than us is read
+    /// through a lower cutoff, once [`prepare_ratio`] made its weights (until then, and
+    /// with no such call, through the full band).
     pub fn set_base_ratio(&mut self, r: f64) {
         if r.is_finite() {
             self.base_ratio = r.clamp(0.25, 4.0);
+            let level = level_for(self.base_ratio);
+            if level != self.sinc_level {
+                if let Some(t) = ready_table(level) {
+                    self.sinc = t;
+                    self.sinc_level = level;
+                }
+            }
         }
     }
 
@@ -409,6 +459,7 @@ impl JitterBuffer {
             depth: self.buffered(),
             target: self.target,
             drift_ppm,
+            delivery_us: self.gap_us.round() as u32,
             ..self.stats
         }
     }
@@ -449,6 +500,7 @@ impl JitterBuffer {
         self.hist_n = 0;
         self.plc_on = false;
         self.xfade_left = 0;
+        self.forget_phase();
     }
 
     /// Called once per played packet: steer the read rate so the average fill sits at target.
@@ -484,6 +536,7 @@ impl JitterBuffer {
         } else {
             0.0
         };
+        self.last_fill = fill;
         // the integral learns the clock difference only near the target; far from it (a
         // burst, a target change) it would wind up and push the pitch for seconds
         // nor while the correction is already at its limit (it would only wind up)
@@ -492,6 +545,54 @@ impl JitterBuffer {
             self.integral = (self.integral + beyond * KI).clamp(-MAX_CORRECTION, MAX_CORRECTION);
         }
         self.ratio = 1.0 + (beyond * KP + self.integral).clamp(-MAX_CORRECTION, MAX_CORRECTION);
+        // steady in the band (the last window's packets too, not only the long average: a
+        // fill stepping between two counts either side of it is left alone, its starts sit
+        // at the step): packets that start a period or more past the front of the reads
+        // are moved there (see `PHASE_MARGIN`)
+        let steady = beyond == 0.0
+            && self.remove_debt == 0
+            && self.insert_debt == 0
+            && self.scaling()
+            && self
+                .phase_fill
+                .is_some_and(|f| (f - self.target_f).abs() <= band);
+        if let (true, Some(at)) = (steady, self.phase_seen) {
+            let step = self.ratio * self.base_ratio;
+            let goal = (HALF as f64 / step).ceil() + PHASE_MARGIN;
+            // (in source frames; the window starts over once it is paid)
+            let over = (at as f64 - goal) * step;
+            if over >= PITCH_MIN as f64 {
+                self.owe(over as i64);
+                self.phase_seen = None;
+            }
+        }
+    }
+
+    /// A packet was taken up `at` frames into the read going on (see `PHASE_MARGIN`).
+    fn note_phase(&mut self, at: usize) {
+        // (catching up joins packets into stretches of their own length)
+        if self.remove_debt > 0 || self.insert_debt > 0 {
+            self.forget_phase();
+            return;
+        }
+        self.phase_min = self.phase_min.min(at as u32);
+        self.phase_fill_sum += self.last_fill;
+        self.phase_n += 1;
+        if self.phase_n >= PHASE_WINDOW {
+            self.phase_seen = Some(self.phase_min);
+            self.phase_fill = Some(self.phase_fill_sum / self.phase_n as f64);
+            self.phase_min = u32::MAX;
+            self.phase_fill_sum = 0.0;
+            self.phase_n = 0;
+        }
+    }
+
+    fn forget_phase(&mut self) {
+        self.phase_min = u32::MAX;
+        self.phase_n = 0;
+        self.phase_seen = None;
+        self.phase_fill_sum = 0.0;
+        self.phase_fill = None;
     }
 
     /// Frame `k` (l, r) of the packet after `cur`, if it is already here (for interpolation).

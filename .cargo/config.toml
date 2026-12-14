@@ -2,12 +2,12 @@
 # "C++ Clang tools" component. A LIBCLANG_PATH set in your environment takes precedence.
 [env]
 LIBCLANG_PATH = { value = "C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/x64/bin", force = false }
-
-# poly1305 (in ChaCha20-Poly1305): its AVX2 path spends ~0.8 µs setting up every message,
-# which for our 150-800-byte packets makes it 2.5-3x slower than its plain path (measured:
-# `cargo run -p gachi-net --release --example send_cost -- 1 --crypto`). Only the ChaCha20
-# cipher uses it (peers without AES in hardware); AES-256-GCM is not affected.
-# (The setting's name is poly1305's own: `poly1305_force_soft` up to 0.8, this since 0.9.
-# With the wrong name nothing says so and ChaCha20 is 3x slower: measure after an update.)
-[build]
-rustflags = ["--cfg", "poly1305_backend=\"soft\""]
+# The ASIO SDK, at the version scripts/fetch_asio_sdk.py pins (run it once). Without this,
+# the ASIO bindings fetch whatever Steinberg's download link gives that day. A
+# CPAL_ASIO_DIR set in your environment takes precedence. (The bindings do not build again
+# for another SDK in that folder by themselves: the script clears them when it unpacks one.)
+CPAL_ASIO_DIR = { value = "vendor/asiosdk", relative = true, force = false }
+# CMake, for libFLAC (libflac-sys builds it from source): the one that comes with Visual
+# Studio's C++ workload. A CMAKE set in your environment takes precedence; elsewhere (macOS),
+# a cmake on the PATH is used when this path does not exist.
+CMAKE = { value = "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe", force = false }

@@ -1,0 +1,22 @@
+[package]
+name = "gachi-plugin-core"
+description = "The gachi DAW plugin's own work, apart from any plugin format: the link to the gachi app and each block's exchange with it. A static library the VST3 plugin (plugin/vst3, Steinberg's SDK) links, and an Audio Unit one can"
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "gachi_plugin_core"
+# staticlib: linked into the plugin a format's SDK builds; rlib: the tests and host_check
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+gachi-bridge.workspace = true
+
+[dev-dependencies]
+# host_check drives the built plugin as a VST3 host does (these bindings are its host side)
+vst3 = "0.3"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

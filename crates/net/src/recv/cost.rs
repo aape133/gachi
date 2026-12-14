@@ -47,6 +47,7 @@ fn one_audio_packet() {
         // (given, so that none is looked up; nothing is asked of it here)
         Some("127.0.0.1:9".parse().unwrap()),
         None,
+        Default::default(),
     );
     let (tx, mut rx) = rtrb::RingBuffer::<Frame>::new(64);
     ctl.send(Ctl::AddPeer { id: them, tx }).unwrap();

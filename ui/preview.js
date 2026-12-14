@@ -20,7 +20,8 @@ if (!window.__TAURI__) {
         $('#create-name').value = WORDS[1];
         $('#btn-create').click();
         setTimeout(() => {
-          document.querySelectorAll('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
+          // (closed as the app closes them, so the room behind is reachable again)
+        document.querySelectorAll('.modal-backdrop.open [data-close]').forEach((b) => b.click());
           // a session under way, not one that just began (the clock stays put)
           const clock = $('#session-time');
           const hold = () => { if (clock && clock.textContent !== '12:48') clock.textContent = '12:48'; };

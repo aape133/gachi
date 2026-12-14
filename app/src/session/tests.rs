@@ -1,9 +1,13 @@
 #[test]
 fn a_recording_is_named_by_date_room_and_code() {
-    use chrono::TimeZone;
-    let at = chrono::Local
-        .with_ymd_and_hms(2026, 11, 16, 9, 3, 27)
-        .unwrap();
+    let at = crate::clock::LocalTime {
+        year: 2026,
+        month: 11,
+        day: 16,
+        hour: 9,
+        minute: 3,
+        second: 27,
+    };
     let (folder, prefix) = super::recording_names("금요일 합주", "2N4FW8", at);
     assert_eq!(folder, "2026-11-16 0903 금요일 합주 [2N4FW8]");
     assert_eq!(prefix, "금요일 합주 0903 - ");
@@ -367,7 +371,7 @@ fn the_target_counts_in_the_senders_packets() {
     );
     assert!(
         (big - small - MARGIN_PACKETS * (ms(64.0) - ms(16.0))).abs() < 1e-4,
-        "1.6 packets' worth more"
+        "MARGIN_PACKETS packets' worth more"
     );
     // counted in each sender's own packets, it comes back to the same time (at most a
     // quarter packet more, never less)
@@ -512,4 +516,30 @@ fn auto_target_rises_at_once_and_comes_down_in_a_few_steps() {
     hold_auto(&mut p, 10.0, at(14));
     hold_auto(&mut p, 6.0, at(17));
     assert_eq!(p.auto_ms, 10.0);
+}
+
+/// Our link changes when two looks in a row see the new one, not on one look (a card
+/// roaming, a moment without an address).
+#[test]
+fn a_link_seen_twice_in_a_row_is_taken() {
+    use gachi_proto::signal::Link::*;
+    let mut link = Wired;
+    let mut seen = None;
+    let mut look = |now| {
+        if now == link {
+            seen = None;
+        } else if super::tuning::link_changes(&mut seen, now) {
+            link = now;
+        }
+        link
+    };
+    assert_eq!(look(Unknown), Wired, "a blink");
+    assert_eq!(look(Wired), Wired);
+    assert_eq!(look(Wifi), Wired);
+    assert_eq!(look(Unknown), Wired, "not two of one kind");
+    assert_eq!(look(Wifi), Wired);
+    assert_eq!(look(Wifi), Wifi, "twice in a row");
+    assert_eq!(look(Wifi), Wifi);
+    assert_eq!(look(Wired), Wifi);
+    assert_eq!(look(Wired), Wired);
 }

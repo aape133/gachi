@@ -155,7 +155,7 @@ fn everyday(seconds: &[f64]) -> Option<f64> {
 /// Mirror of app/src/session/tuning.rs `auto_target_ms` (without the averaged-jitter term when
 /// `use_jitter` is off).
 fn auto_target_ms(spread: f64, jitter: f64, pm: f64, out_ms: f64, use_jitter: bool) -> f64 {
-    let by_spread = spread + 1.6 * pm + 0.25 * out_ms + 0.15;
+    let by_spread = spread + 0.6 * pm + 0.4 * out_ms + 0.25;
     let by_jitter = if use_jitter { jitter * 2.5 } else { 0.0 };
     let by_output = out_ms + pm;
     by_spread
@@ -227,6 +227,9 @@ fn run(c: &Case, use_jitter: bool, seed: u64) -> Result {
     let mut flight: Vec<(f64, u32)> = Vec::new();
     let (mut seq, mut next_send) = (0u32, 0.0f64);
     let mut jb = JitterBuffer::new(1);
+    // (µs on the app's clock, never 0: the buffer is fed as the app feeds it, see
+    // `JitterBuffer::push_at`)
+    let us = |ms: f64| (1e6 + ms * 1000.0) as u64;
     let mut tracker = Tracker::new(pm);
     let mut hold = Hold {
         auto_ms: 10.7,
@@ -273,7 +276,7 @@ fn run(c: &Case, use_jitter: bool, seed: u64) -> Result {
             for (i, v) in f.data[..pf].iter_mut().enumerate() {
                 *v = (s as usize * pf + i) as f32;
             }
-            jb.push(f);
+            jb.push_at(f, us(arr));
             tracker.on_arrival(s, arr);
         }
         if now >= next_ctl {
@@ -282,6 +285,7 @@ fn run(c: &Case, use_jitter: bool, seed: u64) -> Result {
             jb.set_target_f(to_packets(hold.auto_ms, pm));
             next_ctl += 500.0;
         }
+        jb.set_clock(us(now));
         jb.read_stereo(&mut out);
         let mut last = f64::MIN;
         let mut any = false;

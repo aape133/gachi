@@ -40,6 +40,7 @@ impl PeerSlot {
         s.concealed.store(st.concealed, Relaxed);
         s.late.store(st.late, Relaxed);
         s.drift_ppm.store(st.drift_ppm, Relaxed);
+        s.delivery_us.store(st.delivery_us, Relaxed);
     }
 
     /// Adds this peer's block (`sound`) to `mix` at its volume and pan, and shows its level.
@@ -106,6 +107,8 @@ pub(super) struct OutputProcessor {
     pub(super) metro_params: Arc<MetronomeParams>,
     pub(super) rec: Option<Box<RecTap>>,
     pub(super) limiter: crate::limiter::Limiter,
+    /// the local-only sounds' own (metronome, test tone): see `Limiter::frame_over`
+    pub(super) local_room: crate::limiter::Limiter,
     /// the recording's mix (see `MIX_TRACK`), and the limiter that keeps it within full scale
     pub(super) rec_mix: Vec<f32>,
     pub(super) rec_limiter: crate::limiter::Limiter,
@@ -247,11 +250,23 @@ impl OutputProcessor {
             }
         }
         self.meter.update_stereo(mix);
-        // local-only sounds: not recorded, not sent, not affected by the master fader
-        self.tone.add(&self.params.test_tone, mix);
-        self.metro.add(&self.metro_params, mix);
         // never past full scale: the driver would hard-clip (no delay added)
         self.limiter.process(mix);
+        // local-only sounds: not recorded, not sent, not affected by the master fader. On
+        // top of the limited mix, turned down themselves where it leaves no room (else every
+        // click pulled the band down with it)
+        scratch.fill(0.0);
+        self.tone.add(&self.params.test_tone, scratch);
+        self.metro.add(&self.metro_params, scratch);
+        for (m, s) in mix
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(scratch.as_chunks::<2>().0)
+        {
+            let (l, r) = self.local_room.frame_over((m[0], m[1]), (s[0], s[1]));
+            *m = [l, r];
+        }
 
         let pair = crate::params::decode_output(self.params.output_pair.load(Relaxed));
         route_out(out, mix, self.channels, pair);

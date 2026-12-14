@@ -6,10 +6,9 @@ use crate::{now_us, Ctl, NetConfig, NetEvent, Routes};
 use gachi_engine::Frame;
 use gachi_proto::audio::{self, Packet, KEM_CT_LEN, MAX_INNER, MAX_KEM, MAX_SEALED, MAX_WIRE};
 use gachi_proto::PeerId;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -272,6 +271,10 @@ pub(crate) struct Receiver {
     moved: bool,
     /// after our network changed: punch every peer until then
     repunch_all_until: Option<Instant>,
+    /// our audio packets the system would not take (counted by the senders), and how many
+    /// of them the log has been told of (see `timers::check_network`)
+    send_failed: Arc<AtomicU64>,
+    send_failed_told: u64,
     /// keys of removed peers. If one comes back with the same key, its keys (and their
     /// send counter) are taken up again, and its replay window with them: the packets it
     /// sent before are not taken a second time. (Keys derived anew do not reuse a nonce
@@ -318,6 +321,7 @@ impl Receiver {
         stop: Arc<AtomicBool>,
         stun_server: Option<SocketAddr>,
         public: Option<SocketAddr>,
+        send_failed: Arc<AtomicU64>,
     ) -> Self {
         Self {
             socket,
@@ -352,6 +356,8 @@ impl Receiver {
             last_probe: Instant::now(),
             internet_at: Instant::now(),
             repunch_all_until: None,
+            send_failed,
+            send_failed_told: 0,
         }
     }
 

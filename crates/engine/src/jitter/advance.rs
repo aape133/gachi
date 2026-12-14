@@ -11,8 +11,26 @@ impl JitterBuffer {
             };
             let mut buffered = self.buffered();
             if !self.primed {
-                if buffered < self.prime_at {
+                // after running dry, the packets lost meanwhile (missing ahead of what came
+                // after them): their time has passed, made-up sound stood in for it, and
+                // playing them now would only add their length to the delay (30 ms lost:
+                // the real sound back 38 ms after the link, not 6, the delay up to 35 ms)
+                let lost = if self.refill {
+                    self.missing_ahead(next, buffered)
+                } else {
+                    0
+                };
+                if buffered - lost < self.prime_at {
                     return false;
+                }
+                if lost > 0 {
+                    for _ in 0..lost {
+                        self.slots[Self::idx(next)] = None;
+                        next = next.wrapping_add(1);
+                    }
+                    self.next = Some(next);
+                    buffered -= lost;
+                    self.stats.concealed += lost;
                 }
                 self.start_playing(&mut next, &mut buffered);
             }
@@ -55,13 +73,52 @@ impl JitterBuffer {
         // after a stall, all that was sent meanwhile lands at once: start from the
         // newest `target` packets. Playing all of it held the delay up by the
         // stall's length (2× the target after skip-ahead), draining for ~10 s
-        if std::mem::take(&mut self.refill) && *buffered > self.target {
-            // (what can be caught up with by playing faster is kept)
-            let drop = self.owe_packets(*buffered - self.target);
-            self.drop_oldest(next, buffered, drop);
+        if std::mem::take(&mut self.refill) {
+            if self.scaling() {
+                // (what can be caught up with by playing faster is kept.) Down to where the
+                // drift control held the fill before (its average then, anywhere in its
+                // band), by its own measure (the arrivals counted in), not to the target's
+                // whole packets: from there it took off another packet or two at +300-500
+                // ppm, for seconds, and learnt that as a clock difference (the fill then a
+                // packet under for ten seconds more)
+                let pf = self.packet_frames();
+                let t = self.target_f;
+                let held = self
+                    .fill_avg
+                    .map_or(t, |a| a.clamp(t - DEAD_BAND, t + DEAD_BAND));
+                let over = (*buffered as f64 + self.ahead() - held) * pf as f64;
+                if over >= PITCH_MIN as f64 {
+                    let drop = self.owe(over as i64).div_ceil(pf);
+                    self.drop_oldest(next, buffered, drop);
+                } else if over <= -(PITCH_MIN as f64) && self.hist_n >= PITCH_MAX {
+                    // started again on less (half the target, after packets were lost):
+                    // played slower back up to it, as for a raised target, not left to the
+                    // drift control (a packet short of the margin for 4 s at 64 frames,
+                    // just when the link is likeliest to fail again)
+                    self.owe(over as i64);
+                }
+            } else if *buffered > self.target {
+                let drop = *buffered - self.target;
+                self.drop_oldest(next, buffered, drop);
+            }
         }
-        // the fill average from before the gap means nothing now
+        // the fill average from before the gap means nothing now, nor where the packets
+        // started in the reads
         self.fill_avg = None;
+        self.forget_phase();
+    }
+
+    /// Packets missing from `next` on, up to the first one here (of the `buffered` there).
+    fn missing_ahead(&self, next: u32, buffered: u32) -> u32 {
+        let mut n = 0;
+        while n < buffered {
+            let seq = next.wrapping_add(n);
+            if matches!(&self.slots[Self::idx(seq)], Some(f) if f.seq == seq) {
+                break;
+            }
+            n += 1;
+        }
+        n
     }
 
     /// Drops the `drop` oldest packets that wait.
@@ -79,7 +136,7 @@ impl JitterBuffer {
     pub(super) fn ran_dry(&mut self) {
         self.primed = false;
         // a late burst, not a broken stream: start again at half the buffer (a short
-        // gap); the drift control slowly refills to the target
+        // gap); time-scaling refills to the target (see `start_playing`)
         self.prime_at = (self.target / 2).max(1);
         self.refill = true;
         self.stats.underruns += 1;

@@ -1,6 +1,8 @@
-//! Safety limiter on the output: several loud players (and the metronome) can add up past
-//! full scale, and the driver would then hard-clip (harsh distortion). This keeps every
-//! sample under the ceiling with no lookahead, so it adds no delay.
+//! Safety limiter on the output: several loud players can add up past full scale, and the
+//! driver would then hard-clip (harsh distortion). This keeps every sample under the
+//! ceiling with no lookahead, so it adds no delay. The metronome goes on top of the
+//! limited band through [`Limiter::frame_over`], which turns down the click instead.
+//! The input has one too (gain, or a mic and a pair mixed, can pass full scale).
 //!
 //! Below the ceiling it does nothing (gain exactly 1). A peak above it turns the gain down
 //! at once for that sample; the gain stays there for `HOLD` seconds after the last such
@@ -47,32 +49,78 @@ impl Limiter {
     /// Interleaved stereo, in place.
     pub fn process(&mut self, stereo: &mut [f32]) {
         for f in stereo.as_chunks_mut::<2>().0 {
-            // a broken input (NaN, inf) must not reach the speakers, nor upset the gain
-            if !f[0].is_finite() || !f[1].is_finite() {
-                *f = [0.0, 0.0];
-                continue;
+            let (l, r) = self.frame(f[0], f[1]);
+            *f = [l, r];
+        }
+    }
+
+    /// One stereo frame (a mono one: the same sample twice).
+    #[inline]
+    pub fn frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+        // a broken input (NaN, inf) must not reach the speakers, nor upset the gain
+        if !l.is_finite() || !r.is_finite() {
+            return (0.0, 0.0);
+        }
+        // recover towards 1 (once the hold is over), then make sure this frame fits
+        self.recover();
+        let peak = l.abs().max(r.abs());
+        if peak * self.gain > CEILING {
+            self.gain = CEILING / peak;
+            self.limited = self.limited.saturating_add(1);
+        }
+        // still near the ceiling at this gain: it is still needed
+        if self.gain < 1.0 && peak * self.gain > CEILING * NEAR {
+            self.hold = self.hold_frames;
+        }
+        if self.gain < 1.0 {
+            (l * self.gain, r * self.gain)
+        } else {
+            (l, r)
+        }
+    }
+
+    /// `base` (within the ceiling already: what [`Limiter::frame`] gave) with `extra` on
+    /// top, `extra` turned down as far as the sum needs to stay under the ceiling, the
+    /// base left as it is. Same hold and release as [`Limiter::frame`], on `extra`'s gain.
+    /// For the metronome: a click over a loud band must not pull the band down with it at
+    /// every beat (a band peaking at -3 dBFS dipped by up to 2.5 dB, a quarter of the time,
+    /// under a full-volume click).
+    #[inline]
+    pub fn frame_over(&mut self, base: (f32, f32), extra: (f32, f32)) -> (f32, f32) {
+        if !extra.0.is_finite() || !extra.1.is_finite() {
+            return base;
+        }
+        self.recover();
+        // the most of `extra` that fits on `base`, per channel (base is within the ceiling,
+        // so it is never below 0)
+        let room = |b: f32, e: f32| {
+            if e == 0.0 {
+                f32::INFINITY
+            } else {
+                ((CEILING - b * e.signum()) / e.abs()).max(0.0)
             }
-            // recover towards 1 (once the hold is over), then make sure this frame fits
-            if self.hold > 0 {
-                self.hold -= 1;
-            } else if self.gain < 1.0 {
-                self.gain += (1.0 - self.gain) * self.release;
-                if self.gain > 0.9999 {
-                    self.gain = 1.0;
-                }
-            }
-            let peak = f[0].abs().max(f[1].abs());
-            if peak * self.gain > CEILING {
-                self.gain = CEILING / peak;
-                self.limited = self.limited.saturating_add(1);
-            }
-            // still near the ceiling at this gain: it is still needed
-            if self.gain < 1.0 && peak * self.gain > CEILING * NEAR {
-                self.hold = self.hold_frames;
-            }
-            if self.gain < 1.0 {
-                f[0] *= self.gain;
-                f[1] *= self.gain;
+        };
+        let fits = room(base.0, extra.0).min(room(base.1, extra.1));
+        if fits < self.gain {
+            self.gain = fits;
+            self.limited = self.limited.saturating_add(1);
+        }
+        // still near the edge at this gain: it is still needed
+        if self.gain < 1.0 && self.gain > fits * NEAR {
+            self.hold = self.hold_frames;
+        }
+        (base.0 + extra.0 * self.gain, base.1 + extra.1 * self.gain)
+    }
+
+    /// Back towards 1, once the hold is over.
+    #[inline]
+    fn recover(&mut self) {
+        if self.hold > 0 {
+            self.hold -= 1;
+        } else if self.gain < 1.0 {
+            self.gain += (1.0 - self.gain) * self.release;
+            if self.gain > 0.9999 {
+                self.gain = 1.0;
             }
         }
     }
@@ -141,5 +189,42 @@ mod tests {
         l.process(&mut out);
         assert!(out.iter().all(|s| s.is_finite()));
         assert_eq!(&out[4..], &[0.3, 0.3]);
+    }
+
+    /// A click on a band near full scale: the sum stays under the ceiling, the band is
+    /// left exactly as it was (only the click is turned down), and with room for it the
+    /// click goes on whole.
+    #[test]
+    fn a_click_over_a_loud_band_leaves_the_band_alone() {
+        let mut l = Limiter::new(48_000);
+        let band = |i: usize| 0.9 * (std::f32::consts::TAU * 196.0 * i as f32 / 48_000.0).sin();
+        // a 25 ms click at 0.8 every half second
+        let click = |i: usize| {
+            let k = i % 24_000;
+            if k < 1200 {
+                0.8 * (std::f32::consts::TAU * 1320.0 * k as f32 / 48_000.0).sin()
+            } else {
+                0.0
+            }
+        };
+        for i in 0..96_000 {
+            let (b, c) = (band(i), click(i));
+            let (o, _) = l.frame_over((b, b), (c, c));
+            assert!(o.abs() <= CEILING + 1e-6, "{i}: {o}");
+            if c == 0.0 {
+                assert_eq!(o, b, "{i}: the band was changed");
+            } else {
+                let g = (o - b) / c;
+                assert!((-1e-4..=1.0 + 1e-4).contains(&g), "{i}: click at {g}");
+            }
+        }
+        assert!(l.limited > 0);
+        // a quiet band: room for all of it
+        let mut l = Limiter::new(48_000);
+        for i in 0..24_000 {
+            let (b, c) = (0.1 * band(i), click(i));
+            assert_eq!(l.frame_over((b, b), (c, c)), (b + c, b + c), "{i}");
+        }
+        assert_eq!(l.limited, 0);
     }
 }

@@ -7,11 +7,7 @@ use gachi_proto::signal::*;
 #[test]
 #[ignore = "talks to the deployed server"]
 fn live_endings() {
-    // (rustls marks ring as having no post-quantum key exchange, from 0.23.47 on. True, and
-    // known: what must outlast a quantum computer is sealed on top of TLS, see
-    // `gachi_net::joinseal`; the other provider needs a C toolchain to build)
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tauri::async_runtime::block_on(async move {
         let e = Endpoint::parse(crate::settings::DEFAULT_SERVER);
         let zeros = "0".repeat(32);
@@ -222,4 +218,42 @@ fn picks_tls_unless_local() {
         (e.host_port.as_str(), e.secure),
         ("gachi.me.workers.dev", true)
     );
+}
+
+/// Which TLS the connection server and GitHub (the update check) agree to with us: the
+/// connection server should take the post-quantum key exchange.
+/// cargo test -p gachi live_tls -- --ignored --nocapture
+#[test]
+#[ignore = "talks to the deployed server and GitHub"]
+fn live_tls() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    tauri::async_runtime::block_on(async move {
+        let t = std::time::Instant::now();
+        let cfg = super::tls_config().expect("certificates");
+        println!("settings made in {:?}", t.elapsed());
+        let server = Endpoint::parse(crate::settings::DEFAULT_SERVER).host_port;
+        // (the server twice: the second is what a connection after the first costs)
+        for host in [server.as_str(), &server, "api.github.com", "github.com"] {
+            let tcp = tokio::net::TcpStream::connect((host, 443))
+                .await
+                .expect("tcp");
+            let name = rustls::pki_types::ServerName::try_from(host.to_string()).unwrap();
+            let t = std::time::Instant::now();
+            let tls = tokio_rustls::TlsConnector::from(cfg.clone())
+                .connect(name, tcp)
+                .await
+                .expect("tls");
+            let took = t.elapsed();
+            let (_, c) = tls.get_ref();
+            let group = c.negotiated_key_exchange_group().map(|g| g.name());
+            println!(
+                "{host}: {:?}, {:?}, {group:?}, handshake {took:?}",
+                c.protocol_version(),
+                c.negotiated_cipher_suite().map(|s| s.suite())
+            );
+            if host == server {
+                assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768));
+            }
+        }
+    });
 }

@@ -44,7 +44,7 @@ use sock::Sock;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -268,6 +268,8 @@ pub struct Net {
     events_rx: mpsc::Receiver<NetEvent>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
+    /// our audio packets the system would not take (see [`UdpSender`])
+    send_failed: Arc<AtomicU64>,
     /// put in our punch packets; peers learn it from the room
     pub token: u32,
     /// addresses peers should try
@@ -313,6 +315,7 @@ impl Net {
         let (ctl_tx, ctl_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let send_failed = Arc::new(AtomicU64::new(0));
 
         let worker = recv::Receiver::new(
             socket.clone(),
@@ -326,6 +329,7 @@ impl Net {
             stop.clone(),
             stun,
             public,
+            send_failed.clone(),
         );
         let thread = thread::Builder::new()
             .name("gachi-net-recv".into())
@@ -365,6 +369,7 @@ impl Net {
             events_rx,
             stop,
             thread: Some(thread),
+            send_failed,
             token,
             candidates,
             mapping,
@@ -389,6 +394,7 @@ impl Net {
             history: Box::new([([0u8; MAX_PACKET], 0); REDUNDANT_LAG + 1]),
             next: 0,
             wire: Box::new([0u8; MAX_WIRE]),
+            failed: self.send_failed.clone(),
         }
     }
 
@@ -477,6 +483,11 @@ pub struct UdpSender {
     history: Box<[([u8; MAX_PACKET], usize); REDUNDANT_LAG + 1]>,
     next: usize,
     wire: Box<[u8; MAX_WIRE]>,
+    /// packets the system would not take: its queue for the network card was full (we
+    /// send more than the link carries, or it stalled), or there was no network. Dropped,
+    /// as they must be (see `Sock::set_nonblocking`), and counted: the receive thread says
+    /// so in the log, where nothing said it before (others heard gaps, we heard nothing)
+    failed: Arc<AtomicU64>,
 }
 
 impl PacketSink for UdpSender {
@@ -499,14 +510,18 @@ impl PacketSink for UdpSender {
         let n = *len;
         // the packet from REDUNDANT_LAG packets ago (the slot about to be reused next-but-…)
         let old = (slot + self.history.len() - REDUNDANT_LAG) % self.history.len();
+        let mut failed = 0;
         for (_, addr, keys, redundant) in routes.iter() {
             let sealed = keys.seal(self.my_id, &self.history[slot].0[..n], &mut self.wire[..]);
-            let _ = self.socket.send_to(&self.wire[..sealed], *addr);
+            failed += self.socket.send_to(&self.wire[..sealed], *addr).is_err() as u64;
             let (copy, copy_len) = &self.history[old];
             if *redundant && *copy_len > 0 {
                 let sealed = keys.seal(self.my_id, &copy[..*copy_len], &mut self.wire[..]);
-                let _ = self.socket.send_to(&self.wire[..sealed], *addr);
+                failed += self.socket.send_to(&self.wire[..sealed], *addr).is_err() as u64;
             }
+        }
+        if failed > 0 {
+            self.failed.fetch_add(failed, Ordering::Relaxed);
         }
     }
 }

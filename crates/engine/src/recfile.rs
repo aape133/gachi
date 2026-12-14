@@ -118,14 +118,33 @@ impl Sink {
 
 /* ───────────────────────── WAV ───────────────────────── */
 
+// Written here, not with a library: a WAV file is a short header and then the samples as
+// they are. The header is the kind players take most widely (what Audacity, ffmpeg and
+// libsndfile write): plain PCM for 16 and 24 bit integers, the float format with its
+// "fact" chunk for 32 bit float. Neither says which speaker a channel is for, so a mono
+// file plays on both. (hound, used before, wrote 24 bit and float as
+// WAVE_FORMAT_EXTENSIBLE, where a mono file was "front left": some players gave it to the
+// left speaker only, and some did not take its float.)
+
+/// WAV format tags: integer PCM, and IEEE float.
+const WAVE_PCM: u16 = 1;
+const WAVE_FLOAT: u16 = 3;
+
 pub(crate) struct WavSink {
-    w: hound::WavWriter<BufWriter<File>>,
+    out: BufWriter<File>,
     bits: u8,
+    channels: usize,
+    sample_rate: u32,
     dither: Dither,
-    channels: u32,
+    /// bytes of samples written
+    data: u64,
+    /// the bytes of one write (kept, to not allocate each time)
+    buf: Vec<u8>,
     /// samples since the header last got the length, and how many go between two updates
     since_header: usize,
     header_every: usize,
+    /// the header has its final lengths
+    done: bool,
 }
 
 /// Seconds of sound between two updates of a WAV file's length in its header: if the app
@@ -135,58 +154,126 @@ const WAV_HEADER_EVERY_S: usize = 10;
 
 impl WavSink {
     fn create(path: &Path, bits: u8, channels: usize, sample_rate: u32) -> Result<Self, String> {
-        let spec = hound::WavSpec {
-            channels: channels as u16,
-            sample_rate,
-            bits_per_sample: bits as u16,
-            sample_format: if bits == 32 {
-                hound::SampleFormat::Float
-            } else {
-                hound::SampleFormat::Int
-            },
-        };
+        let mut out = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
+        out.write_all(&wav_header(bits, channels, sample_rate, 0, false))
+            .map_err(|e| e.to_string())?;
         Ok(Self {
-            w: hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?,
+            out,
             bits,
+            channels,
+            sample_rate,
             dither: Dither::new(),
-            channels: channels as u32,
+            data: 0,
+            buf: Vec::new(),
             since_header: 0,
             header_every: sample_rate as usize * channels * WAV_HEADER_EVERY_S,
+            done: false,
         })
     }
 
     fn write(&mut self, samples: &[f32]) -> Result<(), String> {
-        let cannot = |e: hound::Error| gachi_lang::tr!("rec.cant_write_recording", e);
+        self.buf.clear();
         match self.bits {
-            32 => samples
-                .iter()
-                .try_for_each(|&s| self.w.write_sample(s))
-                .map_err(cannot)?,
-            24 => samples
-                .iter()
-                .try_for_each(|&s| self.w.write_sample(to_int(s, 24, 0.0)))
-                .map_err(cannot)?,
+            32 => {
+                for &s in samples {
+                    // (what is not a number would stop the mix of whoever opens the file)
+                    let v = if s.is_finite() { s } else { 0.0 };
+                    self.buf.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            24 => {
+                for &s in samples {
+                    self.buf
+                        .extend_from_slice(&to_int(s, 24, 0.0).to_le_bytes()[..3]);
+                }
+            }
             _ => {
                 for &s in samples {
                     let d = self.dither.of(s);
-                    self.w
-                        .write_sample(to_int(s, 16, d) as i16)
-                        .map_err(cannot)?;
+                    self.buf
+                        .extend_from_slice(&(to_int(s, 16, d) as i16).to_le_bytes());
                 }
             }
         }
+        self.out.write_all(&self.buf).map_err(io)?;
+        self.data += self.buf.len() as u64;
         self.since_header += samples.len();
-        // (between whole frames only: a header in the middle of one would be refused)
-        if self.since_header >= self.header_every && self.w.len().is_multiple_of(self.channels) {
+        // (between whole frames only: a length in the middle of one is not a WAV file's)
+        let frame = (self.channels * self.bits as usize / 8) as u64;
+        if self.since_header >= self.header_every && self.data.is_multiple_of(frame) {
             self.since_header = 0;
-            self.w.flush().map_err(cannot)?;
+            self.header_now(false).map_err(io)?;
         }
         Ok(())
     }
 
-    fn finish(self) -> Result<(), String> {
-        self.w.finalize().map_err(|e| e.to_string())
+    /// The header again, with the length so far; `last`: the file ends here.
+    fn header_now(&mut self, last: bool) -> std::io::Result<()> {
+        let head = wav_header(self.bits, self.channels, self.sample_rate, self.data, last);
+        self.out.seek(SeekFrom::Start(0))?;
+        self.out.write_all(&head)?;
+        self.out.seek(SeekFrom::End(0))?;
+        self.out.flush()
     }
+
+    /// The file's end: a byte to make the samples an even length (each part of a WAV
+    /// file is), and the header with the lengths.
+    fn close(&mut self) -> std::io::Result<()> {
+        self.done = true;
+        if self.data % 2 == 1 {
+            self.out.write_all(&[0])?;
+        }
+        self.header_now(true)
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        self.close().map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for WavSink {
+    /// Unfinished (the recording stopped on an error): the file still gets its lengths,
+    /// as far as the disk takes them.
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.close();
+        }
+    }
+}
+
+/// A WAV file's header: `bits` 16 or 24 (integers) or 32 (float), for `data` bytes of
+/// samples (`last`: followed by the byte that makes an odd length even).
+fn wav_header(bits: u8, channels: usize, sample_rate: u32, data: u64, last: bool) -> Vec<u8> {
+    let float = bits == 32;
+    let frame = channels as u32 * bits as u32 / 8;
+    // (a file stays below 4 GB, see `RecFormat::part_frames`: this only keeps the
+    // lengths from wrapping round if one did not)
+    let data = data.min(u32::MAX as u64 - 64) as u32;
+    let fmt: u32 = if float { 18 } else { 16 };
+    let fact: u32 = if float { 12 } else { 0 };
+    let pad = (last && data % 2 == 1) as u32;
+    let mut h = Vec::with_capacity(58);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&(4 + 8 + fmt + fact + 8 + data + pad).to_le_bytes());
+    h.extend_from_slice(b"WAVE");
+    h.extend_from_slice(b"fmt ");
+    h.extend_from_slice(&fmt.to_le_bytes());
+    h.extend_from_slice(&(if float { WAVE_FLOAT } else { WAVE_PCM }).to_le_bytes());
+    h.extend_from_slice(&(channels as u16).to_le_bytes());
+    h.extend_from_slice(&sample_rate.to_le_bytes());
+    h.extend_from_slice(&(sample_rate * frame).to_le_bytes());
+    h.extend_from_slice(&(frame as u16).to_le_bytes());
+    h.extend_from_slice(&(bits as u16).to_le_bytes());
+    if float {
+        // (no more to the format), then the length in frames: the float format wants it
+        h.extend_from_slice(&0u16.to_le_bytes());
+        h.extend_from_slice(b"fact");
+        h.extend_from_slice(&4u32.to_le_bytes());
+        h.extend_from_slice(&(data / frame).to_le_bytes());
+    }
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&data.to_le_bytes());
+    h
 }
 
 /// A sample as an integer of `bits` bits (`dither`: in steps, added before rounding).
@@ -237,10 +324,12 @@ impl Dither {
 
 /* ───────────────────────── FLAC ───────────────────────── */
 
-use flacenc::bitsink::ByteSink;
-use flacenc::component::{BitRepr, Stream};
-use flacenc::error::{Verified, Verify};
-use flacenc::source::{Context, Fill, FrameBuf};
+// libFLAC (Xiph's reference encoder, through libflac-sys) codes the sound and writes the
+// description at the start of the file; around it this keeps what libFLAC leaves to its
+// user: the seek table, and the length told while the recording is still going.
+use libflac_sys as flac;
+use std::ffi::{c_void, CStr};
+use std::ptr::NonNull;
 
 /// Frames to a FLAC block (the format's usual size).
 const FLAC_BLOCK: usize = 4096;
@@ -249,234 +338,356 @@ const FLAC_BLOCK: usize = 4096;
 /// the sound, so its room is taken when the file is begun and filled in as it grows:
 /// evenly over the whole length, every block of a short file, one in some dozens of a long.
 const SEEK_POINTS: usize = 1024;
+/// The seek table's block in the file: its 4-byte heading, then 18 bytes a place.
+const SEEK_TABLE_BYTES: usize = 4 + SEEK_POINTS * 18;
+/// libFLAC's effort, 0 to 8: its default (the `flac` program's too). Far faster than the
+/// sound comes in, a few tracks at once included.
+const FLAC_LEVEL: u32 = 5;
+/// Where the description's word with the length is: after "fLaC", the description's own
+/// 4-byte heading and its first 10 bytes (block and frame sizes). It holds the sample rate
+/// (20 bits), the channels less one (3), the bits less one (5) and the length in frames (36).
+const LENGTH_AT: u64 = 4 + 4 + 10;
 
-pub(crate) struct FlacSink {
+/// What libFLAC writes goes here (its callbacks), and what is learnt of the file on the way.
+struct FlacOut {
     out: BufWriter<File>,
-    cfg: Verified<flacenc::config::Encoder>,
-    sample_rate: usize,
-    /// one channel's samples of a block (see `as_they_are`)
-    apart: Vec<i32>,
-    /// the header as it stands (written first as a placeholder, again at the end)
-    stream: Stream,
-    buf: FrameBuf,
-    ctx: Context,
-    /// samples waiting for a full block
-    pending: Vec<i32>,
-    channels: usize,
-    bits: u32,
-    frame_no: usize,
-    dither: Dither,
-    /// blocks since the header last got the length, and how many go between two updates
-    since_header: usize,
-    header_every: usize,
+    /// where the next byte goes
+    pos: u64,
+    /// the last piece of the header libFLAC wrote: (where, bytes). The seek table's room is
+    /// the last one, so this is where the table goes once the sound starts.
+    last_head: (u64, usize),
+    /// bytes before the first block (the header), known once libFLAC has written it
+    audio_at: Option<u64>,
     /// where each block starts, in bytes from the first one (for the seek table)
     starts: Vec<u64>,
-    /// bytes of blocks written, and the frames in the last one
-    written: u64,
+    /// frames in the blocks written, and in the last of them
+    frames: u64,
     last_frames: usize,
+    /// the first error writing (a full disk): what is said when libFLAC gives up
+    err: Option<std::io::Error>,
+    /// dropped unfinished: nothing more goes to the file
+    closed: bool,
 }
+
+impl FlacOut {
+    fn write(&mut self, bytes: &[u8], frames: u32) -> std::io::Result<()> {
+        self.out.write_all(bytes)?;
+        match self.audio_at {
+            // (a block of sound: libFLAC hands over each in one piece)
+            Some(at) if frames > 0 => {
+                self.starts.push(self.pos - at);
+                self.frames += frames as u64;
+                self.last_frames = frames as usize;
+            }
+            None => self.last_head = (self.pos, bytes.len()),
+            _ => {}
+        }
+        self.pos += bytes.len() as u64;
+        Ok(())
+    }
+}
+
+unsafe extern "C" fn flac_write(
+    _: *const flac::FLAC__StreamEncoder,
+    buffer: *const flac::FLAC__byte,
+    bytes: usize,
+    samples: u32,
+    _: u32,
+    client: *mut c_void,
+) -> flac::FLAC__StreamEncoderWriteStatus {
+    // SAFETY: `client` is the sink's `FlacOut`, alive and not otherwise borrowed while
+    // libFLAC runs (see `FlacSink`); `buffer` holds `bytes` bytes
+    let o = unsafe { &mut *(client as *mut FlacOut) };
+    if o.closed {
+        return flac::FLAC__STREAM_ENCODER_WRITE_STATUS_OK;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(buffer, bytes) };
+    match o.write(bytes, samples) {
+        Ok(()) => flac::FLAC__STREAM_ENCODER_WRITE_STATUS_OK,
+        Err(e) => {
+            o.err.get_or_insert(e);
+            flac::FLAC__STREAM_ENCODER_WRITE_STATUS_FATAL_ERROR
+        }
+    }
+}
+
+unsafe extern "C" fn flac_seek(
+    _: *const flac::FLAC__StreamEncoder,
+    to: u64,
+    client: *mut c_void,
+) -> flac::FLAC__StreamEncoderSeekStatus {
+    // SAFETY: as in `flac_write`
+    let o = unsafe { &mut *(client as *mut FlacOut) };
+    if o.closed {
+        return flac::FLAC__STREAM_ENCODER_SEEK_STATUS_OK;
+    }
+    match o.out.seek(SeekFrom::Start(to)) {
+        Ok(_) => {
+            o.pos = to;
+            flac::FLAC__STREAM_ENCODER_SEEK_STATUS_OK
+        }
+        Err(e) => {
+            o.err.get_or_insert(e);
+            flac::FLAC__STREAM_ENCODER_SEEK_STATUS_ERROR
+        }
+    }
+}
+
+unsafe extern "C" fn flac_tell(
+    _: *const flac::FLAC__StreamEncoder,
+    at: *mut u64,
+    client: *mut c_void,
+) -> flac::FLAC__StreamEncoderTellStatus {
+    // SAFETY: as in `flac_write`; `at` is libFLAC's to fill
+    unsafe { *at = (*(client as *const FlacOut)).pos };
+    flac::FLAC__STREAM_ENCODER_TELL_STATUS_OK
+}
+
+pub(crate) struct FlacSink {
+    enc: *mut flac::FLAC__StreamEncoder,
+    /// the room for the seek table: a padding block libFLAC writes into the header and
+    /// then leaves alone (it must outlive the encoder's use of it)
+    room: *mut flac::FLAC__StreamMetadata,
+    /// where the room is in the file
+    room_at: u64,
+    /// on the heap, where libFLAC's callbacks find it whatever moves the sink. Reached
+    /// through this pointer alone (by the callbacks while libFLAC runs, by `o` between its
+    /// calls), never through a reference held across one; freed in `Drop`.
+    out: NonNull<FlacOut>,
+    sample_rate: u32,
+    channels: usize,
+    bits: u32,
+    dither: Dither,
+    /// samples as integers, the whole frames of each write
+    ints: Vec<i32>,
+    /// samples of a frame not yet whole (a write that ended mid-frame)
+    carry: Vec<i32>,
+    /// blocks written when the header last got the length, and how many go between two updates
+    header_blocks: usize,
+    header_every: usize,
+    finished: bool,
+}
+
+// SAFETY: the encoder and the blocks are this sink's alone, used by one thread at a time
+// (libFLAC keeps no thread of its own here: one thread is its default)
+unsafe impl Send for FlacSink {}
 
 impl FlacSink {
     fn create(path: &Path, bits: u8, channels: usize, sample_rate: u32) -> Result<Self, String> {
-        let bits = bits as usize;
-        let mut stream =
-            Stream::new(sample_rate as usize, channels, bits).map_err(|e| e.to_string())?;
-        stream
-            .stream_info_mut()
-            .set_block_sizes(FLAC_BLOCK, FLAC_BLOCK)
-            .map_err(|e| e.to_string())?;
-        let cfg = encoder_config()
-            .into_verified()
-            .map_err(|(_, e)| e.to_string())?;
-        let mut out = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
-        out.write_all(&header_bytes(&stream, &[], 0)?)
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
+        let file = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
+        // SAFETY: plain calls into libFLAC; a null back means it had no memory
+        let enc = unsafe { flac::FLAC__stream_encoder_new() };
+        if enc.is_null() {
+            return Err("libFLAC: no memory".into());
+        }
+        let room = unsafe { flac::FLAC__metadata_object_new(flac::FLAC__METADATA_TYPE_PADDING) };
+        let out = NonNull::from(Box::leak(Box::new(FlacOut {
+            out: file,
+            pos: 0,
+            last_head: (0, 0),
+            audio_at: None,
+            starts: Vec::new(),
+            frames: 0,
+            last_frames: FLAC_BLOCK,
+            err: None,
+            closed: false,
+        })));
+        let mut sink = Self {
+            enc,
+            room,
+            room_at: 0,
             out,
-            cfg,
-            sample_rate: sample_rate as usize,
-            apart: Vec::with_capacity(FLAC_BLOCK),
-            stream,
-            buf: FrameBuf::with_size(channels, FLAC_BLOCK).map_err(|e| e.to_string())?,
-            ctx: Context::new(bits, channels),
-            pending: Vec::with_capacity(FLAC_BLOCK * channels * 2),
+            sample_rate,
             channels,
             bits: bits as u32,
-            frame_no: 0,
             dither: Dither::new(),
-            since_header: 0,
+            ints: Vec::with_capacity(FLAC_BLOCK * channels),
+            carry: Vec::with_capacity(channels),
+            header_blocks: 0,
             header_every: (sample_rate as usize * WAV_HEADER_EVERY_S)
                 .div_ceil(FLAC_BLOCK)
                 .max(1),
-            starts: Vec::new(),
-            written: 0,
-            last_frames: FLAC_BLOCK,
-        })
+            finished: false,
+        };
+        // (from here on the sink's `Drop` gives the encoder, the block and `out` back)
+        if room.is_null() {
+            return Err("libFLAC: no memory".into());
+        }
+        // SAFETY: `enc` and `room` are live; libFLAC keeps a copy of the list of blocks and
+        // the block itself until it is deleted (see `Drop`); the callbacks get `out`, which
+        // stays where it is on the heap for as long as the encoder runs
+        unsafe {
+            (*room).length = (SEEK_POINTS * 18) as u32;
+            let mut blocks = [room];
+            let set = flac::FLAC__stream_encoder_set_channels(enc, channels as u32) != 0
+                && flac::FLAC__stream_encoder_set_bits_per_sample(enc, bits as u32) != 0
+                && flac::FLAC__stream_encoder_set_sample_rate(enc, sample_rate) != 0
+                && flac::FLAC__stream_encoder_set_compression_level(enc, FLAC_LEVEL) != 0
+                && flac::FLAC__stream_encoder_set_blocksize(enc, FLAC_BLOCK as u32) != 0
+                && flac::FLAC__stream_encoder_set_metadata(enc, blocks.as_mut_ptr(), 1) != 0;
+            if !set {
+                return Err(sink.failed());
+            }
+            let client = sink.out.as_ptr() as *mut c_void;
+            let status = flac::FLAC__stream_encoder_init_stream(
+                enc,
+                Some(flac_write),
+                Some(flac_seek),
+                Some(flac_tell),
+                None,
+                client,
+            );
+            if status != flac::FLAC__STREAM_ENCODER_INIT_STATUS_OK {
+                let why = CStr::from_ptr(
+                    (&raw const flac::FLAC__StreamEncoderInitStatusString)
+                        .cast::<*const std::ffi::c_char>()
+                        .add(status as usize)
+                        .read(),
+                );
+                return Err(format!("libFLAC: {}", why.to_string_lossy()));
+            }
+        }
+        // the header is out: the room for the seek table is the last piece of it
+        let (at, len) = sink.o().last_head;
+        if len != SEEK_TABLE_BYTES {
+            return Err("unexpected FLAC header".into());
+        }
+        sink.room_at = at;
+        let o = sink.o();
+        o.audio_at = Some(o.pos);
+        // a table with no places used yet, so the file is whole from the start
+        sink.table_now().map_err(|e| e.to_string())?;
+        Ok(sink)
     }
 
     fn write(&mut self, samples: &[f32]) -> Result<(), String> {
+        self.ints.clear();
+        self.ints.append(&mut self.carry);
         for &s in samples {
             let d = if self.bits == 16 {
                 self.dither.of(s)
             } else {
                 0.0
             };
-            self.pending.push(to_int(s, self.bits, d));
+            self.ints.push(to_int(s, self.bits, d));
         }
-        let block = FLAC_BLOCK * self.channels;
-        let mut at = 0;
-        while self.pending.len() - at >= block {
-            self.encode(at, block)?;
-            at += block;
-            self.since_header += 1;
+        let whole = self.ints.len() / self.channels * self.channels;
+        self.carry.extend(self.ints.drain(whole..));
+        let frames = (whole / self.channels) as u32;
+        // SAFETY: `ints` holds `frames` whole frames of `channels` samples, each within
+        // `bits` (see `to_int`)
+        if frames > 0
+            && unsafe {
+                flac::FLAC__stream_encoder_process_interleaved(self.enc, self.ints.as_ptr(), frames)
+            } == 0
+        {
+            // (the disk refused what libFLAC gave: said as any other write that fails)
+            if let Some(e) = self.o().err.take() {
+                return Err(io(e));
+            }
+            let e = self.failed();
+            return Err(gachi_lang::tr!("rec.cant_convert_flac", e));
         }
-        self.pending.drain(..at);
-        if self.since_header >= self.header_every {
-            self.since_header = 0;
-            self.header_now()?;
+        let blocks = self.o().starts.len();
+        if blocks - self.header_blocks >= self.header_every {
+            self.header_blocks = blocks;
+            self.header_now().map_err(io)?;
         }
         Ok(())
+    }
+
+    /// What libFLAC's callbacks write to, between libFLAC's calls.
+    fn o(&mut self) -> &mut FlacOut {
+        // SAFETY: `out` lives until `Drop`, and no callback runs while this is held (libFLAC
+        // calls them only inside its own calls, none of which is made with this borrowed)
+        unsafe { self.out.as_mut() }
     }
 
     /// The header again with the length so far, as a WAV file gets it (see
     /// `WAV_HEADER_EVERY_S`): if the app or the PC goes down mid-recording, the file says how
     /// long it is up to here. (The checksum comes only with the end: until then the header
     /// says "none", which players take.)
-    fn header_now(&mut self) -> Result<(), String> {
-        let info = self.stream.stream_info_mut();
-        info.set_block_sizes(FLAC_BLOCK, FLAC_BLOCK)
-            .map_err(|e| e.to_string())?;
-        info.set_total_samples(self.ctx.total_samples());
-        let header = header_bytes(&self.stream, &self.starts, self.last_frames)?;
-        let end = self.out.stream_position().map_err(io)?;
-        self.out.seek(SeekFrom::Start(0)).map_err(io)?;
-        self.out.write_all(&header).map_err(io)?;
-        self.out.seek(SeekFrom::Start(end)).map_err(io)?;
-        self.out.flush().map_err(io)
+    fn header_now(&mut self) -> std::io::Result<()> {
+        let info = (self.sample_rate as u64) << 44
+            | (self.channels as u64 - 1) << 41
+            | (self.bits as u64 - 1) << 36;
+        let o = self.o();
+        o.out.seek(SeekFrom::Start(LENGTH_AT))?;
+        o.out.write_all(&(info | o.frames).to_be_bytes())?;
+        o.out.seek(SeekFrom::Start(o.pos))?;
+        self.table_now()?;
+        self.o().out.flush()
     }
 
-    /// Encodes `pending[at..at + len]` as one block and writes it.
-    fn encode(&mut self, at: usize, len: usize) -> Result<(), String> {
-        let bad = |e: &dyn std::fmt::Display| gachi_lang::tr!("rec.cant_convert_flac", e);
-        (&mut self.buf, &mut self.ctx)
-            .fill_interleaved(&self.pending[at..at + len])
-            .map_err(|e| bad(&e))?;
-        let mut frame = flacenc::encode_fixed_size_frame(
-            &self.cfg,
-            &self.buf,
-            self.frame_no,
-            self.stream.stream_info(),
-        )
-        .map_err(|e| bad(&e))?;
-        let mut bytes = ByteSink::new();
-        frame.write(&mut bytes).map_err(|e| bad(&e))?;
-        // A block must not come out bigger than its samples stored as they are: the encoder
-        // lets some through (see `encoder_config`), and some players stall or hang jumping
-        // in a file with such blocks. Then the samples as they are.
-        if bytes.as_slice().len() > len * self.bits as usize / 8 {
-            frame = self.as_they_are(at, len).map_err(|e| bad(&e))?;
-            bytes = ByteSink::new();
-            frame.write(&mut bytes).map_err(|e| bad(&e))?;
+    /// The seek table as the blocks written so far give it, into its room.
+    fn table_now(&mut self) -> std::io::Result<()> {
+        let room_at = self.room_at;
+        let o = self.o();
+        let table = seek_table(&o.starts, o.last_frames);
+        o.out.seek(SeekFrom::Start(room_at))?;
+        o.out.write_all(&table)?;
+        o.out.seek(SeekFrom::Start(o.pos))?;
+        Ok(())
+    }
+
+    /// What went wrong, as libFLAC or the file says it.
+    fn failed(&mut self) -> String {
+        if let Some(e) = self.o().err.take() {
+            return e.to_string();
         }
-        self.frame_no += 1;
-        self.stream.stream_info_mut().update_frame_info(&frame);
-        self.starts.push(self.written);
-        self.written += bytes.as_slice().len() as u64;
-        self.last_frames = len / self.channels;
-        self.out.write_all(bytes.as_slice()).map_err(io)
-    }
-
-    /// `pending[at..at + len]` as a block that stores every sample as it is (no prediction,
-    /// nothing to go wrong): each channel by itself.
-    fn as_they_are(
-        &mut self,
-        at: usize,
-        len: usize,
-    ) -> Result<flacenc::component::Frame, flacenc::error::VerifyError> {
-        use flacenc::component::{
-            ChannelAssignment, Frame, FrameHeader, FrameOffset, SubFrame, Verbatim,
-        };
-        let frames = len / self.channels;
-        let header = FrameHeader::new(
-            frames,
-            ChannelAssignment::Independent(self.channels as u8),
-            self.bits as usize,
-            self.sample_rate,
-            FrameOffset::Frame(self.frame_no as u32),
-        )?;
-        let mut subframes: Vec<SubFrame> = Vec::with_capacity(self.channels);
-        for ch in 0..self.channels {
-            self.apart.clear();
-            self.apart.extend(
-                self.pending[at..at + len]
-                    .iter()
-                    .skip(ch)
-                    .step_by(self.channels),
+        // SAFETY: the state is an index into libFLAC's own list of their names
+        unsafe {
+            let state = flac::FLAC__stream_encoder_get_state(self.enc);
+            let name = CStr::from_ptr(
+                (&raw const flac::FLAC__StreamEncoderStateString)
+                    .cast::<*const std::ffi::c_char>()
+                    .add(state as usize)
+                    .read(),
             );
-            subframes.push(Verbatim::new(&self.apart, self.bits as usize)?.into());
+            format!("libFLAC: {}", name.to_string_lossy())
         }
-        Frame::new(header, subframes.into_iter())
     }
 
     fn finish(mut self) -> Result<(), String> {
-        // the last block is as long as what is left
-        if !self.pending.is_empty() {
-            let left = self.pending.len();
-            self.buf = FrameBuf::with_size(self.channels, left / self.channels)
-                .map_err(|e| e.to_string())?;
-            self.encode(0, left)?;
+        // libFLAC codes what it holds (the last block is as long as what is left) and writes
+        // the description again: the length, the checksum, the largest block
+        // SAFETY: the encoder is live and initialized
+        let done = unsafe { flac::FLAC__stream_encoder_finish(self.enc) } != 0;
+        self.finished = true;
+        if !done {
+            return Err(self.failed());
         }
-        let info = self.stream.stream_info_mut();
-        // Every block is `FLAC_BLOCK` frames but the last, which does not count: the two
-        // block sizes in the header must stay the same. Counting each frame had put the last
-        // one's size in as the smallest, and a header whose two sizes differ says "blocks of
-        // any size", in which a frame's number is read as a count of samples, not of blocks:
-        // players that jump by those numbers landed in the wrong place (no sound after a
-        // while in a DAW, no jumping in some players; playing from the start was fine)
-        info.set_block_sizes(FLAC_BLOCK, FLAC_BLOCK)
-            .map_err(|e| e.to_string())?;
-        info.set_md5_digest(&self.ctx.md5_digest());
-        info.set_total_samples(self.ctx.total_samples());
-        // the header again, now with the length, the checksum and the whole seek table
-        let header = header_bytes(&self.stream, &self.starts, self.last_frames)?;
-        self.out
-            .seek(SeekFrom::Start(0))
-            .map_err(|e| e.to_string())?;
-        self.out.write_all(&header).map_err(|e| e.to_string())?;
-        self.out.flush().map_err(|e| e.to_string())
+        // and the whole seek table
+        self.table_now().map_err(|e| e.to_string())?;
+        self.o().out.flush().map_err(|e| e.to_string())
     }
 }
 
-/// The encoder's settings: as it comes, but each channel's coding is picked by the bits it
-/// really takes, not by an estimate.
-///
-/// The estimate (the encoder's default for its simple predictors) does not know that the
-/// encoder writes residuals with a parameter of 14 at most. Loud, noisy 24 bit sound needs
-/// more: such blocks were estimated small, picked over storing the samples as they are, and
-/// came out at over twice that size (a 4-minute test: 134 MB as FLAC, 69 MB as WAV; blocks
-/// of 53 kB where the samples themselves are 24 kB). Some players stalled or hung when
-/// jumping in such a file. Counted for real, far fewer blocks are; the ones that still are
-/// (a difference between the channels takes a bit more per sample than a channel) are
-/// caught where they are written (`FlacSink::encode`).
-fn encoder_config() -> flacenc::config::Encoder {
-    let mut cfg = flacenc::config::Encoder::default();
-    cfg.subframe_coding.fixed.order_sel = flacenc::config::OrderSel::BitCount;
-    cfg
+impl Drop for FlacSink {
+    fn drop(&mut self) {
+        // Unfinished (the recording stopped on an error, or a test playing the app going
+        // down): the file stays as it is. libFLAC's delete would finish the stream itself;
+        // its callbacks now write nothing.
+        let finished = self.finished;
+        self.o().closed = !finished;
+        // SAFETY: all three are this sink's and are not used after this; the encoder goes
+        // first (its delete may still call back), `out` last (what it holds goes to the file)
+        unsafe {
+            flac::FLAC__stream_encoder_delete(self.enc);
+            if !self.room.is_null() {
+                flac::FLAC__metadata_object_delete(self.room);
+            }
+            drop(Box::from_raw(self.out.as_ptr()));
+        }
+    }
 }
 
-/// What comes before the sound: "fLaC", the stream's description, and the seek table (see
-/// `SEEK_POINTS`) for the blocks that start at `starts` (bytes from the first block); the
-/// last of them holds `last_frames` frames. Always the same length, whatever is in it.
-fn header_bytes(stream: &Stream, starts: &[u64], last_frames: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = ByteSink::new();
-    stream.write(&mut bytes).map_err(|e| e.to_string())?;
-    let mut out = bytes.as_slice().to_vec();
-    // (the description is no longer the last thing before the sound: its mark says so)
-    if out.len() != 42 {
-        return Err("unexpected FLAC header".into());
-    }
-    out[4] &= 0x7f;
-    // the table: a block of kind 3, the last one; 18 bytes a place
+/// The seek table's block (see `SEEK_POINTS`), the last of the header: the places for the
+/// blocks that start at `starts` (bytes from the first block); the last of them holds
+/// `last_frames` frames. Always the same length, whatever is in it.
+fn seek_table(starts: &[u64], last_frames: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SEEK_TABLE_BYTES);
+    // a block of kind 3, the last one; 18 bytes a place
     out.push(0x80 | 3);
     out.extend_from_slice(&((SEEK_POINTS * 18) as u32).to_be_bytes()[1..]);
     let step = starts.len().div_ceil(SEEK_POINTS).max(1);
@@ -497,7 +708,7 @@ fn header_bytes(stream: &Stream, starts: &[u64], last_frames: usize) -> Result<V
         out.extend_from_slice(&u64::MAX.to_be_bytes());
         out.extend_from_slice(&[0; 10]);
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

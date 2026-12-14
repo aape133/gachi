@@ -231,3 +231,89 @@ fn the_others_routed_back_into_the_plugin_are_noticed() {
         "the others' mix came back: warned"
     );
 }
+
+fn daw_config() -> EngineConfig {
+    EngineConfig {
+        host: HostChoice::Daw,
+        input_device: None,
+        output_device: None,
+        sample_rate: 48_000,
+        buffer_size: 64,
+        packet_frames: 32,
+        input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
+    }
+}
+
+/// The app's thread woke late and read eight of the DAW's blocks at once, now and then: the
+/// block size is still the DAW's (it sizes the jitter buffers' floor and the metronome's lead).
+#[test]
+fn a_backlog_is_not_taken_for_the_block_size() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-backlog-{}", std::process::id()),
+    );
+    let engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let mut down = vec![0f32; 512 * 2];
+    for round in 0..24 {
+        let frames = if round % 4 == 3 { 512 } else { 64 };
+        plugin.write_up(&vec![0.1f32; frames * 2]);
+        thread::sleep(Duration::from_millis(4));
+        plugin.read_down(&mut down);
+    }
+    assert_eq!(engine.real_buffers(), (64, 64));
+}
+
+/// No recording before the plugin is there (it would record nothing, its timer running);
+/// one under way stops even after the plugin went away (the DAW closed).
+#[test]
+fn a_recording_waits_for_the_plugin_and_stops_without_it() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-rec-{}", std::process::id()),
+    );
+    let mut engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let dir = std::env::temp_dir().join(format!("gachi-engine-test-rec-{}", std::process::id()));
+    let opts = || RecOptions {
+        prefix: "test".into(),
+        format: crate::RecFormat::Wav { bits: 16 },
+        mix: false,
+    };
+    let names = Arc::new(Mutex::new(HashMap::new()));
+    assert!(
+        engine
+            .start_recording(dir.clone(), opts(), names.clone())
+            .is_err(),
+        "no plugin yet: refused"
+    );
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let mut down = [0f32; 64 * 2];
+    let mut blocks = |plugin: &mut gachi_bridge::PluginEnd, n: usize| {
+        for _ in 0..n {
+            plugin.write_up(&[0.1f32; 64 * 2]);
+            thread::sleep(Duration::from_millis(2));
+            plugin.read_down(&mut down);
+        }
+    };
+    blocks(&mut plugin, 10);
+    engine
+        .start_recording(dir.clone(), opts(), names)
+        .expect("the plugin is there");
+    blocks(&mut plugin, 50);
+    drop(plugin);
+    thread::sleep(Duration::from_millis(100));
+    let stopped = engine.stop_recording();
+    assert!(
+        stopped.as_ref().is_some_and(|r| r.is_ok()),
+        "stopped without the plugin: {:?}",
+        stopped.map(|r| r.err())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

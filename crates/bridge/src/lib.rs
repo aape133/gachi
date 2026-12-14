@@ -18,12 +18,33 @@
 //! gets [`Error::Busy`] and stays passive. A crashed owner's claim lapses once its heartbeat
 //! is older than [`STALE_MS`].
 //!
-//! Windows only (the app is ASIO-only, so Windows-only as well).
+//! What the system gives (the shared region, the wake-up event, a clock both processes read,
+//! the audio thread's priority) is in `os`, one file per system: Windows today. Elsewhere the
+//! app cannot make a bridge and the plugin finds none (and passes the sound through), so the
+//! plugin's core and the app build there; a macOS port adds `os/macos.rs` and nothing else
+//! here changes.
 
-#[cfg(windows)]
-mod win;
-#[cfg(windows)]
-pub use win::{pro_audio, AppEnd, PluginEnd, ProAudio};
+mod app_end;
+#[cfg_attr(windows, path = "os/windows.rs")]
+#[cfg_attr(not(windows), path = "os/none.rs")]
+mod os;
+mod plugin_end;
+mod shared;
+#[cfg(all(test, windows))]
+mod tests;
+
+pub use app_end::AppEnd;
+pub use os::ProAudio;
+pub use plugin_end::PluginEnd;
+
+/// [`ProAudio`] for a thread that lasts as long as the program (the measuring tools'):
+/// never given back. Returns whether it worked.
+pub fn pro_audio() -> bool {
+    let p = ProAudio::join();
+    let joined = p.joined();
+    std::mem::forget(p);
+    joined
+}
 
 /// Layout version: the app and the plugin must agree (checked on open).
 /// 2: `waiting_ms` (another plugin instance is waiting for the bridge).
@@ -59,20 +80,24 @@ pub enum Error {
     Version { theirs: u32, ours: u32 },
     /// The region does not look like a gachi bridge.
     BadMagic,
-    /// A system call failed (code from GetLastError).
+    /// A system call failed (the system's error code).
     Os(u32),
+    /// The bridge does not run on this system yet.
+    Unsupported,
 }
 
+/// For logs (the app tells the player in their language: the engine's `bridge_error`).
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotRunning => f.write_str(&gachi_lang::tr!("daw.gachi_app_not")),
-            Error::Busy => f.write_str(&gachi_lang::tr!("daw.gachi_plugin_another")),
+            Error::NotRunning => f.write_str("the gachi app is not running in DAW mode"),
+            Error::Busy => f.write_str("another gachi plugin instance has the bridge"),
             Error::Version { theirs, ours } => {
-                f.write_str(&gachi_lang::tr!("daw.gachi_app_plugin", theirs, ours))
+                write!(f, "bridge layout {theirs} on the other side, {ours} here")
             }
-            Error::BadMagic => f.write_str(&gachi_lang::tr!("daw.gachi_link_area")),
-            Error::Os(code) => f.write_str(&gachi_lang::tr!("daw.system_error_code", code)),
+            Error::BadMagic => f.write_str("the shared region is not a gachi bridge"),
+            Error::Os(code) => write!(f, "system error {code}"),
+            Error::Unsupported => f.write_str("no bridge on this system yet"),
         }
     }
 }

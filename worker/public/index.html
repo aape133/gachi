@@ -18,8 +18,8 @@
   })();
 </script>
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#1d1e1f" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f6f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/favicon.svg?v=dd3a525f79" type="image/svg+xml">
 <link rel="canonical" href="https://gachi.band/">
 <link rel="alternate" hreflang="ko" href="https://gachi.band/">
@@ -33,7 +33,7 @@
 <meta property="og:locale:alternate" content="ja_JP">
 <meta property="og:title" content="gachi - 멀리 있어도, 같이 합주해요">
 <meta property="og:description" content="gachi (가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 무료 오픈소스, Windows용.">
-<meta property="og:image" content="https://gachi.band/img/og.png?v=2935951b0d">
+<meta property="og:image" content="https://gachi.band/img/og.png?v=a99014b180">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/">
@@ -50,10 +50,10 @@
     setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
   })();
 </script>
-<link rel="preload" as="image" href="/img/mixer-ko-dark-1280.webp?v=92cec9d0f9" imagesrcset="/img/mixer-ko-dark-1280.webp?v=92cec9d0f9 1280w, /img/mixer-ko-dark.webp?v=3cbf52ae1a 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: dark)" fetchpriority="high">
-<link rel="preload" as="image" href="/img/mixer-ko-light-1280.webp?v=48b8185347" imagesrcset="/img/mixer-ko-light-1280.webp?v=48b8185347 1280w, /img/mixer-ko-light.webp?v=d2ee0ef212 2560w" imagesizes="(max-width: 1208px) calc(100vw - 48px), 1112px" media="(prefers-color-scheme: light)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ko-dark-1280.webp?v=f74716cd97" imagesrcset="/img/mixer-ko-dark-1280.webp?v=f74716cd97 1280w, /img/mixer-ko-dark.webp?v=43d1d1bb2e 2560w" imagesizes="(max-width: 1168px) calc(100vw - 48px), 1104px" media="(prefers-color-scheme: dark)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/mixer-ko-light-1280.webp?v=b799257bc7" imagesrcset="/img/mixer-ko-light-1280.webp?v=b799257bc7 1280w, /img/mixer-ko-light.webp?v=40c759f32a 2560w" imagesizes="(max-width: 1168px) calc(100vw - 48px), 1104px" media="(prefers-color-scheme: light)" fetchpriority="high">
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=d00c82647c">
+<link rel="stylesheet" href="/style.css?v=d07831db7a">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -111,44 +111,52 @@
 
 <main>
   <section class="hero">
+    <div class="lights" aria-hidden="true"><i class="beam b1"></i><i class="beam b2"></i><i class="beam b3"></i><i class="haze"></i></div>
     <div class="wrap hero-in">
-      <h1>멀리 있어도, <br>같이 합주해요</h1>
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>무료 오픈소스 합주 앱</p>
+      <h1>멀리 있어도, <br><span class="lit">같이 합주해요</span></h1>
       <p class="lead">gachi (가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 소리는 서버를 거치지 않고 서로에게 바로 가요.</p>
       <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>Windows용 내려받기</a>
-        <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3 플러그인 받기</a>
+        <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST®3 플러그인 받기</a>
       </div>
       <div class="cta" data-for="phone" hidden>
         <button class="btn primary" type="button" data-act="send" data-done="링크를 복사했어요"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>PC로 링크 보내기</button>
       </div>
       <p class="meta" data-for="phone" hidden>gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.</p>
-      <p class="meta" data-for="pc"><span class="num" data-ver>최신 버전</span> · Windows 10 / 11 (64비트) · ASIO 오디오 인터페이스 · 무료 오픈소스</p>
+      <p class="meta" data-for="pc"><span class="num" data-ver>최신 버전</span> · Windows 10 / 11 (64비트) · ASIO® 오디오 인터페이스 · 무료 오픈소스</p>
+      <div class="marks">
+        <img src="/img/asio-compatible-white.svg?v=53dbdd503b" alt="ASIO Compatible" width="58" height="37">
+        <img src="/img/vst-compatible-negative.svg?v=7415e9b28f" alt="VST Compatible" width="58" height="37">
+      </div>
     </div>
     <div class="wrap">
+      <div class="meter" aria-hidden="true"><i style="--c:#5c9cf0;--a:0.15;--b:0.56;--t:0.84s;--d:-0.14s"></i><i style="--c:#619aef;--a:0.18;--b:0.61;--t:0.42s;--d:-1.01s"></i><i style="--c:#6597ef;--a:0.12;--b:0.64;--t:0.43s;--d:-0.18s"></i><i style="--c:#6a95ee;--a:0.17;--b:0.75;--t:0.47s;--d:-0.45s"></i><i style="--c:#6f92ed;--a:0.19;--b:0.8;--t:0.78s;--d:-0.79s"></i><i style="--c:#7390ec;--a:0.24;--b:0.53;--t:0.98s;--d:-0.58s"></i><i style="--c:#788eec;--a:0.14;--b:0.56;--t:0.6s;--d:-1.63s"></i><i style="--c:#7d8beb;--a:0.14;--b:0.71;--t:0.83s;--d:-0.74s"></i><i style="--c:#8189ea;--a:0.19;--b:0.54;--t:0.42s;--d:-0.41s"></i><i style="--c:#8686e9;--a:0.21;--b:0.67;--t:0.6s;--d:-1.17s"></i><i style="--c:#8b84e9;--a:0.18;--b:0.63;--t:0.94s;--d:-1.4s"></i><i style="--c:#8f82e8;--a:0.16;--b:0.73;--t:0.75s;--d:-1.75s"></i><i style="--c:#947fe7;--a:0.23;--b:0.63;--t:1.07s;--d:-0.24s"></i><i style="--c:#997de7;--a:0.19;--b:0.82;--t:0.49s;--d:-0.98s"></i><i style="--c:#9d7be4;--a:0.13;--b:0.79;--t:0.92s;--d:-1.15s"></i><i style="--c:#a279db;--a:0.26;--b:0.65;--t:0.87s;--d:-1.19s"></i><i style="--c:#a778d2;--a:0.22;--b:0.71;--t:0.97s;--d:-1.89s"></i><i style="--c:#ac77ca;--a:0.2;--b:0.81;--t:0.42s;--d:-1.4s"></i><i style="--c:#b176c1;--a:0.24;--b:0.96;--t:0.96s;--d:-0.57s"></i><i style="--c:#b675b8;--a:0.19;--b:0.83;--t:0.4s;--d:-0.92s"></i><i style="--c:#bb73af;--a:0.15;--b:0.57;--t:0.42s;--d:-1.54s"></i><i style="--c:#c072a7;--a:0.14;--b:0.64;--t:0.65s;--d:-1.74s"></i><i style="--c:#c5719e;--a:0.14;--b:0.74;--t:0.76s;--d:-1.77s"></i><i style="--c:#ca7095;--a:0.28;--b:0.95;--t:0.57s;--d:-0.83s"></i><i style="--c:#cf6e8d;--a:0.19;--b:0.97;--t:1.05s;--d:-0.3s"></i><i style="--c:#d46d84;--a:0.16;--b:0.64;--t:0.54s;--d:-0.97s"></i><i style="--c:#d96c7b;--a:0.25;--b:0.66;--t:0.38s;--d:-0.84s"></i><i style="--c:#de6b72;--a:0.2;--b:0.83;--t:1.05s;--d:-1.38s"></i><i style="--c:#e06c6d;--a:0.23;--b:0.86;--t:0.85s;--d:-0.11s"></i><i style="--c:#e1706a;--a:0.31;--b:0.94;--t:0.99s;--d:-1.6s"></i><i style="--c:#e17467;--a:0.2;--b:0.73;--t:0.45s;--d:-1.27s"></i><i style="--c:#e27865;--a:0.13;--b:0.55;--t:0.53s;--d:-0.32s"></i><i style="--c:#e37c62;--a:0.19;--b:0.55;--t:0.38s;--d:-0.3s"></i><i style="--c:#e38060;--a:0.14;--b:0.7;--t:0.4s;--d:-1.75s"></i><i style="--c:#e4845d;--a:0.24;--b:0.59;--t:0.56s;--d:-0.69s"></i><i style="--c:#e4875a;--a:0.19;--b:0.58;--t:0.97s;--d:-1.99s"></i><i style="--c:#e58b58;--a:0.21;--b:0.74;--t:0.44s;--d:-0.2s"></i><i style="--c:#e68f55;--a:0.18;--b:0.64;--t:0.96s;--d:-0.32s"></i><i style="--c:#e69353;--a:0.12;--b:0.93;--t:0.75s;--d:-0.29s"></i><i style="--c:#e79750;--a:0.21;--b:0.53;--t:0.75s;--d:-1.96s"></i><i style="--c:#e79b4d;--a:0.26;--b:0.81;--t:0.56s;--d:-0.73s"></i><i style="--c:#e89f4b;--a:0.15;--b:0.83;--t:0.75s;--d:-1.56s"></i><i style="--c:#e3a24c;--a:0.17;--b:0.61;--t:0.95s;--d:-1.97s"></i><i style="--c:#dca54e;--a:0.25;--b:0.83;--t:0.95s;--d:-1.48s"></i><i style="--c:#d4a750;--a:0.15;--b:0.71;--t:0.63s;--d:-0.06s"></i><i style="--c:#cdaa53;--a:0.12;--b:0.62;--t:0.56s;--d:-1.39s"></i><i style="--c:#c6ac55;--a:0.25;--b:0.67;--t:1.04s;--d:-1.98s"></i><i style="--c:#bfaf57;--a:0.25;--b:0.64;--t:0.53s;--d:-0.45s"></i><i style="--c:#b8b25a;--a:0.15;--b:0.59;--t:0.82s;--d:-1.8s"></i><i style="--c:#b1b45c;--a:0.23;--b:0.67;--t:0.84s;--d:-1.6s"></i><i style="--c:#aab75e;--a:0.13;--b:0.72;--t:1.02s;--d:-1.56s"></i><i style="--c:#a3ba61;--a:0.21;--b:0.66;--t:0.5s;--d:-1.58s"></i><i style="--c:#9bbc63;--a:0.16;--b:0.74;--t:1.06s;--d:-0.79s"></i><i style="--c:#94bf65;--a:0.16;--b:0.78;--t:0.89s;--d:-0.34s"></i><i style="--c:#8dc168;--a:0.13;--b:0.56;--t:1.01s;--d:-1.61s"></i><i style="--c:#86c46a;--a:0.13;--b:0.72;--t:1.07s;--d:-1.31s"></i></div>
       <figure class="stage-shot">
         <div class="frame">
-          <img class="shot-dark" src="/img/mixer-ko-dark-1280.webp?v=92cec9d0f9" srcset="/img/mixer-ko-dark-1280.webp?v=92cec9d0f9 1280w, /img/mixer-ko-dark.webp?v=3cbf52ae1a 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명이 나란히 있고 사람마다 지연 시간, 레벨 미터, 볼륨 페이더가 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
-          <img class="shot-light" src="/img/mixer-ko-light-1280.webp?v=48b8185347" srcset="/img/mixer-ko-light-1280.webp?v=48b8185347 1280w, /img/mixer-ko-light.webp?v=d2ee0ef212 2560w" sizes="(max-width: 1208px) calc(100vw - 48px), 1112px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명이 나란히 있고 사람마다 지연 시간, 레벨 미터, 볼륨 페이더가 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-dark" src="/img/mixer-ko-dark-1280.webp?v=f74716cd97" srcset="/img/mixer-ko-dark-1280.webp?v=f74716cd97 1280w, /img/mixer-ko-dark.webp?v=43d1d1bb2e 2560w" sizes="(max-width: 1168px) calc(100vw - 48px), 1104px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명이 나란히 있고 사람마다 지연 시간, 레벨 미터, 볼륨 페이더가 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
+          <img class="shot-light" src="/img/mixer-ko-light-1280.webp?v=b799257bc7" srcset="/img/mixer-ko-light-1280.webp?v=b799257bc7 1280w, /img/mixer-ko-light.webp?v=40c759f32a 2560w" sizes="(max-width: 1168px) calc(100vw - 48px), 1104px" width="2560" height="1600" alt="gachi 합주방 믹서 화면: 여덟 명이 나란히 있고 사람마다 지연 시간, 레벨 미터, 볼륨 페이더가 보이고, 아래쪽에 입력과 출력 채널 선택, 마스터 볼륨이 있어요" loading="lazy" fetchpriority="high" decoding="async">
         </div>
         <figcaption>화면 속 이름과 코드는 예시예요</figcaption>
       </figure>
     </div>
   </section>
 
-  <!-- what it is, in four lines -->
+  <!-- what it is, in four numbers -->
   <section class="wrap">
     <dl class="facts">
-      <div><dt>한 방 인원</dt><dd>최대 16명</dd></div>
-      <div><dt>소리</dt><dd>16·24bit, 압축 없음</dd></div>
-      <div><dt>암호화</dt><dd>AES-256 · ML-KEM-768</dd></div>
-      <div><dt>소스 코드</dt><dd>전부 공개 (GPLv3)</dd></div>
+      <div class="reveal"><dt>한 방에 들어오는 최대 인원</dt><dd class="num">16<small>명</small></dd></div>
+      <div class="reveal"><dt>코덱 없이 그대로 보내는 소리</dt><dd class="num">16·24<small>bit</small></dd></div>
+      <div class="reveal"><dt>종단 간 암호화, 양자내성 키</dt><dd class="num">AES-256</dd></div>
+      <div class="reveal"><dt>소스 코드 전부 공개</dt><dd>GPLv3</dd></div>
     </dl>
   </section>
 
   <!-- direct: everyone to everyone, the server only introduces -->
   <section class="band" id="direct">
     <div class="wrap split">
-      <div class="copy">
+      <div class="copy reveal">
+        <p class="kicker">직접 연결</p>
         <h2>소리가 지나가는 <br>서버가 없어요</h2>
         <p>방에 있는 사람들의 컴퓨터가 서로에게 바로 소리를 보내요. 중계 서버를 한 번 거쳤다 오는 길이 없으니 그만큼 빨라요.</p>
         <ul class="points">
@@ -157,7 +165,7 @@
           <li><b>버퍼가 스스로 맞춰져요.</b> 사람마다 연결 상태를 보고 끊기지 않는 가장 작은 크기로 유지해요.</li>
         </ul>
       </div>
-      <figure class="mesh" aria-label="다섯 사람이 서로 직접 연결되고, 연결 서버는 옆에서 소개만 하는 그림">
+      <figure class="mesh reveal" aria-label="다섯 사람이 서로 직접 연결되고, 연결 서버는 옆에서 소개만 하는 그림">
         <svg viewBox="0 0 520 440" role="img" aria-hidden="true">
           <g class="wires">
             <path d="M260 70 L420 186"/><path d="M260 70 L359 374"/><path d="M260 70 L161 374"/><path d="M260 70 L100 186"/>
@@ -173,28 +181,28 @@
           </g>
           <g class="server">
             <path d="M428 66 L352 134"/>
-            <rect x="388" y="22" width="130" height="44" rx="6"/>
+            <rect x="388" y="22" width="130" height="44" rx="10"/>
             <text x="453" y="41">연결 서버</text>
             <text class="sub" x="453" y="56">처음 소개만</text>
           </g>
           <g class="people">
-            <g style="--c:#5C9CF0"><circle cx="260" cy="70" r="30"/><text x="260" y="75">민준</text></g>
-            <g style="--c:#E06A6E"><circle cx="420" cy="186" r="30"/><text x="420" y="191">지민</text></g>
-            <g style="--c:#86C46A"><circle cx="359" cy="374" r="30"/><text x="359" y="379">현우</text></g>
-            <g style="--c:#E8A04A"><circle cx="161" cy="374" r="30"/><text x="161" y="379">서연</text></g>
-            <g style="--c:#9C7BE6"><circle cx="100" cy="186" r="30"/><text x="100" y="191">도윤</text></g>
+            <g style="--c:#5C9CF0"><circle cx="260" cy="70" r="30"/><text x="260" y="75">민준</text></g><g style="--c:#E06A6E"><circle cx="420" cy="186" r="30"/><text x="420" y="191">지민</text></g><g style="--c:#86C46A"><circle cx="359" cy="374" r="30"/><text x="359" y="379">현우</text></g><g style="--c:#E8A04A"><circle cx="161" cy="374" r="30"/><text x="161" y="379">서연</text></g><g style="--c:#9C7BE6"><circle cx="100" cy="186" r="30"/><text x="100" y="191">도윤</text></g>
           </g>
         </svg>
       </figure>
     </div>
   </section>
 
-  <!-- features: what it does on the left, that piece of the app on the right -->
+  <!-- features: a card each, with that piece of the app in it -->
   <section class="band" id="features">
+    <div class="glow" aria-hidden="true"></div>
     <div class="wrap">
-      <h2>기능</h2>
+      <div class="head reveal">
+        <p class="kicker">기능</p>
+        <h2>같이 연주하려고 만든 기능</h2>
+      </div>
       <div class="feats">
-        <article class="feat">
+        <article class="feat wide reveal">
           <div><h3>지연이 어디서 생기는지 보여요</h3><p>사람마다 지연을 상대 장치, 네트워크, 버퍼, 내 장치로 나눠서 보여 줘요. 어디를 고치면 되는지 바로 알 수 있어요.</p></div>
           <div class="demo lat">
             <div class="lat-total"><b class="num">14.8</b><span>ms · 지민에게서 나까지 <em>예시</em></span></div>
@@ -207,27 +215,33 @@
             </ul>
           </div>
         </article>
-        <article class="feat">
+        <article class="feat reveal">
           <div><h3>코드 하나로 들어와요</h3><p>6자리 코드, 초대 링크, QR 코드 중 편한 것으로요.</p></div>
           <div class="demo">
             <div class="code num" aria-label="입장 코드 예시 K7M-Q2X"><span>K</span><span>7</span><span>M</span><em></em><span>Q</span><span>2</span><span>X</span></div>
           </div>
         </article>
-        <article class="feat">
+        <article class="feat reveal">
           <div><h3>방 사람만 열어 볼 수 있어요</h3><p>소리와 채팅은 AES-256으로 종단 간 암호화돼요. 키는 X25519와 양자내성 ML-KEM-768을 함께 써서 만들어요. 방 비밀번호도 서버에 보내지 않아요.</p></div>
           <div class="demo">
             <div class="safety num" aria-label="보안 확인 코드 예시"><span>9346</span><span>7256</span><span>0616</span><span>8844</span></div>
             <p class="fine">모두의 화면에 같은 숫자가 보이면 중간에 엿듣는 사람이 없어요.</p>
           </div>
         </article>
-        <article class="feat">
+        <article class="feat reveal">
           <div><h3>모두 같은 박자</h3><p>메트로놈이 방 전체에 같은 순간에 울려요.</p></div>
           <div class="demo metro">
             <span class="bpm num">120<small>BPM</small></span>
             <span class="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           </div>
         </article>
-        <article class="feat">
+        <article class="feat reveal">
+          <div><h3>출력 채널을 골라요</h3><p>출력이 여러 개인 오디오 인터페이스에서 합주 소리를 내보낼 채널을 골라요. 바꿔도 소리가 끊기지 않아요.</p></div>
+          <div class="demo outs num" aria-hidden="true">
+            <span>1/2</span><span class="on">3/4</span><span>5/6</span><span>7/8</span>
+          </div>
+        </article>
+        <article class="feat reveal">
           <div><h3>사람마다 따로 녹음</h3><p>트랙별 WAV·FLAC 파일과, 내가 들은 믹스를 함께 남겨요.</p></div>
           <ul class="demo files num" aria-hidden="true">
             <li><i style="--c:#E06A6E"></i>01 지민 (보컬).wav</li>
@@ -236,7 +250,7 @@
             <li><i style="--c:var(--text-3)"></i>믹스.wav</li>
           </ul>
         </article>
-        <article class="feat">
+        <article class="feat wide stack reveal">
           <div><h3>DAW와 함께</h3><p>VST3 플러그인을 트랙 끝에 넣으면 이펙트를 거친 소리로 합주해요. DAW에 지연을 더하지 않아요.</p></div>
           <div class="demo chain">
             <span class="node">기타 트랙<small>앰프 · 리버브</small></span>
@@ -246,12 +260,6 @@
             <span class="node">DAW 출력<small>나 + 모두</small></span>
           </div>
         </article>
-        <article class="feat">
-          <div><h3>출력 채널을 골라요</h3><p>출력이 여러 개인 오디오 인터페이스에서 합주 소리를 내보낼 채널을 골라요. 바꿔도 소리가 끊기지 않아요.</p></div>
-          <div class="demo outs num" aria-hidden="true">
-            <span>1/2</span><span class="on">3/4</span><span>5/6</span><span>7/8</span>
-          </div>
-        </article>
       </div>
     </div>
   </section>
@@ -259,7 +267,8 @@
   <!-- the room's two views -->
   <section class="band" id="views">
     <div class="wrap split">
-      <div class="copy">
+      <div class="copy reveal">
+        <p class="kicker">두 가지 보기</p>
         <h2>넓은 창엔 믹서, <br>좁은 창엔 목록</h2>
         <p>창 모양에 맞는 보기로 열리고, 한 번 고르면 그대로 기억해요. 사람마다 색이 달라서 금방 찾아요.</p>
         <div class="seg" role="group" aria-label="보기">
@@ -267,24 +276,27 @@
           <button type="button" data-view="tracks" aria-pressed="true">목록</button>
         </div>
       </div>
-      <figure class="view-shot" data-view="tracks">
-        <img class="v-tracks shot-dark" src="/img/tracks-ko-dark.webp?v=d5c4e000c8" width="1240" height="1560" alt="목록 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
-        <img class="v-tracks shot-light" src="/img/tracks-ko-light.webp?v=0e4b850e00" width="1240" height="1560" alt="목록 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
-        <img class="v-mixer shot-dark" src="/img/mixer-ko-dark.webp?v=3cbf52ae1a" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
-        <img class="v-mixer shot-light" src="/img/mixer-ko-light.webp?v=d2ee0ef212" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
+      <figure class="view-shot reveal" data-view="tracks">
+        <img class="v-tracks shot-dark" src="/img/tracks-ko-dark.webp?v=3536fcd036" width="1240" height="1560" alt="목록 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
+        <img class="v-tracks shot-light" src="/img/tracks-ko-light.webp?v=64907ce4da" width="1240" height="1560" alt="목록 보기: 한 사람이 한 줄이고, 이름표와 버튼, 미터, 볼륨이 가로로 놓여요" loading="lazy" decoding="async">
+        <img class="v-mixer shot-dark" src="/img/mixer-ko-dark.webp?v=43d1d1bb2e" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
+        <img class="v-mixer shot-light" src="/img/mixer-ko-light.webp?v=40c759f32a" width="2560" height="1600" alt="믹서 보기: 사람마다 세로 줄 하나" loading="lazy" decoding="async">
       </figure>
     </div>
   </section>
 
   <section class="band" id="start">
     <div class="wrap">
-      <h2>시작하기</h2>
+      <div class="head reveal">
+        <p class="kicker">시작하기</p>
+        <h2>세 단계면 같이 연주해요</h2>
+      </div>
       <ol class="steps">
-        <li><h3>설치하기</h3><p>설치 파일을 받아 실행하고, 설정에서 오디오 인터페이스를 골라요.</p></li>
-        <li><h3>방 만들기</h3><p>방을 만들고, 코드나 초대 링크를 함께할 사람에게 보내요.</p></li>
-        <li><h3>같이 연주하기</h3><p>친구가 코드로 들어오면 바로 서로의 소리가 들려요.</p></li>
+        <li class="reveal"><h3>설치하기</h3><p>설치 파일을 받아 실행하고, 설정에서 오디오 인터페이스를 골라요.</p></li>
+        <li class="reveal"><h3>방 만들기</h3><p>방을 만들고, 코드나 초대 링크를 함께할 사람에게 보내요.</p></li>
+        <li class="reveal"><h3>같이 연주하기</h3><p>친구가 코드로 들어오면 바로 서로의 소리가 들려요.</p></li>
       </ol>
-      <div class="needs">
+      <div class="needs reveal">
         <h3>필요한 것</h3>
         <ul>
           <li>Windows 10 / 11 (64비트)</li>
@@ -297,7 +309,10 @@
 
   <section class="band" id="faq">
     <div class="wrap">
-      <h2>자주 묻는 질문</h2>
+      <div class="head reveal">
+        <p class="kicker">질문</p>
+        <h2>자주 묻는 질문</h2>
+      </div>
       <div class="faq">
         <details>
           <summary>지연은 얼마나 돼요?</summary>
@@ -321,8 +336,9 @@
   </section>
 
   <section class="band end">
+    <div class="lights low" aria-hidden="true"><i class="beam b1"></i><i class="beam b2"></i><i class="beam b3"></i><i class="haze"></i></div>
     <div class="wrap">
-      <h2>지금 같이 연주해 보세요</h2>
+      <h2 class="reveal">지금 같이 연주해 보세요</h2>
       <div class="cta" data-for="pc">
         <a class="btn primary" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>Windows용 내려받기</a>
         <a class="btn" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest">VST3 플러그인 받기</a>
@@ -332,6 +348,10 @@
       </div>
       <p class="meta" data-for="phone" hidden>gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.</p>
       <p class="meta" data-for="pc"><span class="num" data-ver>최신 버전</span> · 무료 · GPLv3</p>
+      <div class="marks">
+        <img src="/img/asio-compatible-white.svg?v=53dbdd503b" alt="ASIO Compatible" width="58" height="37" loading="lazy">
+        <img src="/img/vst-compatible-negative.svg?v=7415e9b28f" alt="VST Compatible" width="58" height="37" loading="lazy">
+      </div>
     </div>
   </section>
 </main>
@@ -341,13 +361,11 @@
     <p><a href="https://github.com/aape133/gachi/blob/main/LICENSE">GPLv3</a> 오픈소스 · <a href="https://github.com/aape133/gachi">GitHub</a> · <a href="https://github.com/aape133/gachi/releases">모든 버전</a></p>
     <p class="fine">gachi는 GPLv3에 따라 ‘있는 그대로’ 제공되는 무료 소프트웨어로, 어떤 보증도 하지 않아요. 사용하면서 생기는 일에 대한 책임은 사용자 본인에게 있어요. 소중한 녹음은 꼭 따로 백업해 두세요.</p>
     <div class="compat">
-      <img src="/img/asio-compatible-bw.svg?v=eed7e2dbd5" alt="ASIO Compatible" width="78" height="72" loading="lazy">
-      <img src="/img/vst-compatible.svg?v=d1f44b0858" alt="VST Compatible" width="78" height="72" loading="lazy">
       <p class="tm">ASIO® is a registered trademark of Steinberg Media Technologies GmbH.<br>VST® is a registered trademark of Steinberg Media Technologies GmbH.</p>
     </div>
   </div>
 </footer>
 
-<script src="/main.js?v=a15d52e4eb" defer></script>
+<script src="/main.js?v=bd6c01d930" defer></script>
 </body>
 </html>

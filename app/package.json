@@ -3,9 +3,9 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "build:installer": "powershell -ExecutionPolicy Bypass -File ../crates/plugin/bundle.ps1 && tauri build --bundles nsis"
+    "build:installer": "python ../scripts/fetch_asio_sdk.py && python ../plugin/build.py && tauri build --bundles nsis"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.5"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

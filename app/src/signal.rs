@@ -96,37 +96,38 @@ fn is_this_computer(host_port: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// TLS settings for wss://, built once: reading the Windows certificate store on every
-/// connection costs noticeable time.
+/// TLS settings for wss:// (`None`: tungstenite tries on its own).
 fn tls() -> Option<tokio_tungstenite::Connector> {
     tls_config().map(tokio_tungstenite::Connector::Rustls)
 }
 
-/// (also what the update check's HTTPS request uses)
+/// The TLS settings, built once (also what the update check's HTTPS request uses).
 pub fn tls_config() -> Option<std::sync::Arc<rustls::ClientConfig>> {
+    use rustls_platform_verifier::BuilderVerifierExt;
     static CFG: std::sync::OnceLock<Option<std::sync::Arc<rustls::ClientConfig>>> =
         std::sync::OnceLock::new();
     CFG.get_or_init(|| {
-        let mut roots = rustls::RootCertStore::empty();
-        for cert in rustls_native_certs::load_native_certs().certs {
-            let _ = roots.add(cert);
-        }
-        if roots.is_empty() {
-            return None; // let tungstenite try on its own
-        }
-        let cfg = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
+        // the provider by name: aws-lc-rs, the one rustls is built with here (see Cargo.toml).
+        // Its key exchange offers X25519MLKEM768 first (post-quantum, with X25519 inside it)
+        // and X25519 alone to a server without it, so what goes to the connection server
+        // cannot be kept and read once a quantum computer exists. (The sound between players
+        // has keys of its own, X25519 with ML-KEM: see gachi-net.)
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        // The server's certificate is checked by the system, as rustls advises for clients
+        // (Windows: CertGetCertificateChain with its SSL policy): the roots it trusts and
+        // those it fetches when first needed, a company's own, what it has stopped trusting,
+        // and whether the server's certificate was revoked, where that can be told (not
+        // knowing does not refuse). Reading the store's roots for webpki, as before, saw
+        // only the roots already there and none of the system's distrust.
+        let cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .ok()?
+            .with_platform_verifier()
+            .ok()?
             .with_no_client_auth();
         Some(std::sync::Arc::new(cfg))
     })
     .clone()
-}
-
-/// Builds the TLS settings now (at startup), so the first connection does not wait for it.
-pub fn warm_tls() {
-    std::thread::spawn(|| {
-        let _ = tls();
-    });
 }
 
 /// Opens a WebSocket to `url`, trying once more if the first try fails quickly (a brief
