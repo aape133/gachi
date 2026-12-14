@@ -134,6 +134,9 @@ pub struct Session {
     // field order = drop order: stop audio before the socket it sends on
     /// `None` while restarting, or if the device could not be reopened
     pub engine: Option<Engine>,
+    /// our own sound's controls (mute, gain, ...): one set for the room, handed to each
+    /// engine it opens (see `Engine::start_shared`), so that they hold while it has none
+    pub own: Arc<gachi_engine::SelfParams>,
     pub net: Net,
     /// host only, while the code is on: our connection to the connection server
     pub gate: Option<gate::Gate>,
@@ -184,6 +187,8 @@ pub struct Session {
     announced_in_ms: f32,
     /// audio callback counts at the last health check (to notice a stalled device)
     cb_seen: (u32, u32),
+    /// host: the members last told to the connection server (see `Session::seated_count`)
+    told_seats: u8,
     /// the ASIO driver stopped answering (told the user once)
     driver_hung: bool,
     /// driver checks in a row that said "changed" (each followed by a reopen)

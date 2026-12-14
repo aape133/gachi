@@ -59,8 +59,9 @@ pub fn device_note(settings: &Settings, info: &gachi_engine::StreamInfo) -> Opti
 /// Our mute and gain are on it before its first block (it sends from there).
 pub(super) fn start_engine(net: &Net, settings: &Settings, ui: &SelfUi) -> Result<Engine, String> {
     let sender = net.sender_with(sample_format(settings));
-    let preset = |p: &gachi_engine::SelfParams| super::views::set_self_params(p, ui);
-    Engine::start_with(settings.engine_config(), Box::new(sender), preset).map_err(|e| {
+    let own = Arc::new(gachi_engine::SelfParams::default());
+    super::views::set_self_params(&own, ui);
+    Engine::start_shared(settings.engine_config(), Box::new(sender), own).map_err(|e| {
         tracing::warn!(device = %settings.device, daw = settings.daw_mode(), "audio device: {e}");
         open_error(settings, &e)
     })
@@ -112,28 +113,25 @@ pub async fn reopen(
     // one at a time (a driver opened twice at once took the program down), and none under
     // way when a new room opens the device (see `AppState::device_gate`)
     let _gate = state.device_gate.lock().await;
-    let (id, taken) = {
+    let (id, taken, own) = {
         let mut guard = state.session.lock().await;
         let Some(s) = guard.as_mut() else {
             return (None, Err(gachi_lang::tr!("room.audio_device_not")));
         };
-        (s.id, s.reopen_begin(&settings))
+        (s.id, s.reopen_begin(&settings), s.own.clone())
     };
     let opening = settings.clone();
-    // (the newest of the mute button and the faders, on the new engine from its first block:
-    // the room hears it at once. What changes while it opens goes in at the end)
-    let first_ui = state
-        .self_ui
-        .lock()
-        .map(|u| u.clone())
-        .unwrap_or(self_ui.clone());
+    let saving = crate::commands::Saving::begin();
     let (rec, opened) = tauri::async_runtime::spawn_blocking(move || {
+        let _saving = saving;
         let Reopen { old, rec, sender } = taken;
-        let rec = rec.map(|files| files.and_then(|f| f.finish()));
-        // close first: ASIO drivers can only be opened once
+        // close first: ASIO drivers can only be opened once (and nothing of ours goes out
+        // while the files are written out)
         drop(old);
-        let preset = |p: &gachi_engine::SelfParams| super::views::set_self_params(p, &first_ui);
-        let opened = Engine::start_with(opening.engine_config(), Box::new(sender), preset).map_err(|e| {
+        let rec = rec.map(|files| files.and_then(|f| f.finish()));
+        // (the room's mute and faders, on the new engine from its first block: also what is
+        // set while it opens. The room hears it at once)
+        let opened = Engine::start_shared(opening.engine_config(), Box::new(sender), own).map_err(|e| {
             tracing::warn!(device = %opening.device, daw = opening.daw_mode(), "audio device: {e}");
             open_error(&opening, &e)
         });

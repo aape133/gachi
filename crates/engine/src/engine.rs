@@ -183,6 +183,9 @@ pub struct PeerHandle {
 }
 
 const WARMUP_CALLBACKS: u32 = 8;
+/// How long a block size counts for what delays are worked out from (see
+/// [`CallbackStats::recent`]): this many frames, 5 s at 48 kHz, and up to as long again.
+const RECENT_FRAMES: u32 = 240_000;
 
 /// Frames per callback as the driver actually delivers them (not always what was asked
 /// for). Written by the audio callbacks.
@@ -191,6 +194,11 @@ pub struct CallbackStats {
     pub min: AtomicU32,
     pub max: AtomicU32,
     pub count: AtomicU32,
+    /// the largest of this stretch of `RECENT_FRAMES` frames, of the stretch before, and the
+    /// frames this one has had (see [`CallbackStats::recent`])
+    now_max: AtomicU32,
+    before_max: AtomicU32,
+    stretch: AtomicU32,
     /// input side: frames per network packet in use now (it follows the block when the
     /// packet size is automatic)
     pub packet: AtomicU32,
@@ -205,6 +213,9 @@ impl Default for CallbackStats {
             min: AtomicU32::new(u32::MAX),
             max: AtomicU32::new(0),
             count: AtomicU32::new(0),
+            now_max: AtomicU32::new(0),
+            before_max: AtomicU32::new(0),
+            stretch: AtomicU32::new(0),
             packet: AtomicU32::new(0),
             load: Default::default(),
         }
@@ -220,6 +231,33 @@ impl CallbackStats {
         if self.count.fetch_add(1, Relaxed) >= WARMUP_CALLBACKS {
             self.min.fetch_min(frames, Relaxed);
             self.max.fetch_max(frames, Relaxed);
+            // (one writer: the callback)
+            self.now_max.fetch_max(frames, Relaxed);
+            let had = self.stretch.load(Relaxed).saturating_add(frames);
+            if had >= RECENT_FRAMES {
+                self.before_max.store(self.now_max.load(Relaxed), Relaxed);
+                self.now_max.store(0, Relaxed);
+                self.stretch.store(0, Relaxed);
+            } else {
+                self.stretch.store(had, Relaxed);
+            }
+        }
+    }
+
+    /// The largest block of the last 5-10 s (`RECENT_FRAMES`) once past the first few, if
+    /// known yet: what delays are worked out from (the jitter buffers' floor, the latency
+    /// shown, the metronome's lead). A DAW that hands over one big block (512 frames, among
+    /// 64s) left the floor at that for the rest of the room, 9 ms more; one that keeps
+    /// coming back is kept. (The largest of all is for the stats: [`CallbackStats::range`].)
+    pub fn recent(&self) -> Option<u32> {
+        match self.count.load(Relaxed) {
+            0 => None,
+            n if n <= WARMUP_CALLBACKS => Some(self.last.load(Relaxed)),
+            _ => Some(
+                self.now_max
+                    .load(Relaxed)
+                    .max(self.before_max.load(Relaxed)),
+            ),
         }
     }
 
@@ -344,23 +382,23 @@ impl Engine {
     /// platform, so they live on an owner thread until the engine is dropped: the shared
     /// ASIO thread for ASIO (drivers are bound to one thread), else a thread of our own.
     pub fn start(cfg: EngineConfig, sink: Box<dyn PacketSink>) -> Result<Self, EngineError> {
-        Self::start_with(cfg, sink, |_| {})
+        Self::start_shared(cfg, sink, Arc::default())
     }
 
-    /// [`Engine::start`], with `preset` setting our own sound's controls (mute, gain, ...)
-    /// before the first callback: a device reopened in a room sends from its first block,
-    /// and the defaults (not muted, gain 1) would let a muted input out until they were set.
-    pub fn start_with(
+    /// [`Engine::start`] with our own sound's controls (mute, gain, ...) handed in, as they
+    /// are set: a room keeps one set for each engine it opens, so that what is set while a
+    /// device reopens (the mute button pressed meanwhile) is on the new one from its first
+    /// block. It sends from there, and the defaults (not muted, gain 1) let a muted input
+    /// out until they were set. (Its input channels and output pair are this engine's.)
+    pub fn start_shared(
         cfg: EngineConfig,
         sink: Box<dyn PacketSink>,
-        preset: impl FnOnce(&SelfParams),
+        self_params: Arc<SelfParams>,
     ) -> Result<Self, EngineError> {
         // (room to spare: a whole room joining or leaving at once is 15 commands, and what
         // does not fit the way back would be freed on the audio thread)
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(128);
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(128);
-        let self_params = Arc::new(SelfParams::default());
-        preset(&self_params);
         self_params.input_map.store(cfg.input.encode(), Relaxed);
         if cfg.host != HostChoice::Daw {
             self_params
@@ -756,10 +794,11 @@ impl Engine {
         self.input_cb.packet.load(Relaxed)
     }
 
-    /// (input, output) frames per callback: measured when known, else what was asked for.
+    /// (input, output) frames per callback, the largest of late (see
+    /// [`CallbackStats::recent`]): measured when known, else what was asked for.
     pub fn real_buffers(&self) -> (u32, u32) {
         let asked = self.info.buffer_size.unwrap_or(480);
-        let real = |c: &CallbackStats| c.range().map_or(asked, |(_, max)| max);
+        let real = |c: &CallbackStats| c.recent().unwrap_or(asked);
         (real(&self.input_cb), real(&self.output_cb))
     }
 }
@@ -802,6 +841,15 @@ impl Drop for Engine {
         if let Some(t) = self.fb_thread.take() {
             let _ = t.join();
         }
+        // a recording still going: its last part (under a block of the file's: up to 255
+        // frames) goes in first, as its stop button has it; the files are finished once the
+        // streams are gone. Dropped with the rest, it was lost (closing the window, starting
+        // the app again)
+        let stopped = if self.recorder.is_some() && self.failed.load(Relaxed) == RUNNING {
+            self.stop_recording_begin()
+        } else {
+            None
+        };
         match &mut self.owner {
             #[cfg(windows)]
             Owner::Bridge { stop, thread, .. } => {
@@ -826,8 +874,51 @@ impl Drop for Engine {
             }
         }
         // streams are gone, so the recording tap is dropped too: finish the files
+        if let Some(Ok(files)) = stopped {
+            let _ = files.finish();
+        }
         if let Some(rec) = self.recorder.take() {
             let _ = rec.finish();
+        }
+    }
+}
+
+#[cfg(test)]
+mod callback_stats_tests {
+    use super::{CallbackStats, RECENT_FRAMES};
+
+    fn warmed() -> CallbackStats {
+        let c = CallbackStats::default();
+        for _ in 0..20 {
+            c.record(64);
+        }
+        c
+    }
+
+    #[test]
+    fn one_big_block_is_forgotten_after_a_while() {
+        let c = warmed();
+        c.record(512);
+        assert_eq!(c.recent(), Some(512));
+        for _ in 0..1600 {
+            c.record(64);
+        }
+        assert_eq!(c.recent(), Some(512), "a moment later: still counted");
+        for _ in 0..2 * RECENT_FRAMES / 64 {
+            c.record(64);
+        }
+        assert_eq!(c.recent(), Some(64), "back to the small block");
+        assert_eq!(c.range(), Some((64, 512)), "the stats keep it");
+    }
+
+    #[test]
+    fn big_blocks_that_keep_coming_back_count() {
+        let c = warmed();
+        for i in 0..4 * RECENT_FRAMES / 64 {
+            c.record(if i % 1000 == 999 { 512 } else { 64 });
+            if i > 1000 {
+                assert_eq!(c.recent(), Some(512), "block {i}");
+            }
         }
     }
 }

@@ -78,6 +78,12 @@ pub fn cancel_join(state: State<'_, AppState>) {
 #[tauri::command]
 pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
     let state = app.state::<AppState>();
+    // not one more block of ours goes to the room from here: the page is home already, and
+    // the device gate, the driver and the files may each take seconds (what is sent fades
+    // to silence; see `Session::own`, which an engine still opening has too)
+    if let Some(s) = state.session.lock().await.as_ref() {
+        s.own.muted.store(true, Ordering::Relaxed);
+    }
     // Nothing opens the audio device until the room's engine has let go of it. The page asks
     // for the settings' preview the moment a room is left with the settings open (a room that
     // ended under them: closed by its host, put out, the connection lost) and in DAW mode;
@@ -88,18 +94,18 @@ pub async fn leave_room(app: AppHandle) -> Result<Value, String> {
     // new engine to a room that is gone, and hold the driver meanwhile)
     let _gate = state.device_gate.lock().await;
     let _no_preview = state.preview.lock().await;
-    let (old, rec) = {
-        let mut guard = state.session.lock().await;
-        let rec = guard.as_mut().and_then(|s| s.stop_recording_begin());
-        (guard.take(), rec)
-    };
-    // the files written out, then the room let go: stops audio, closes the socket and the
-    // signaling connection. Off the async runtime: writing out a long recording takes
-    // seconds, and letting go of the device waits on its driver (seconds, if it hangs)
+    let old = state.session.lock().await.take();
+    // the recording's last part in (as its stop button does), the room let go (stops audio,
+    // tells the others, closes the socket and the signaling connection), then the files
+    // written out. Off the async runtime: letting go of the device waits on its driver
+    // (seconds, if it hangs), and writing out a long recording takes seconds
+    let saving = super::Saving::begin();
     let rec = tauri::async_runtime::spawn_blocking(move || {
-        let rec = rec.map(|files| files.and_then(|f| f.finish()));
+        let _saving = saving;
+        let mut old = old;
+        let rec = old.as_mut().and_then(|s| s.stop_recording_begin());
         drop(old);
-        rec
+        rec.map(|files| files.and_then(|f| f.finish()))
     })
     .await
     .unwrap_or_else(|e| Some(Err(e.to_string())));

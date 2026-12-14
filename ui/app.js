@@ -270,6 +270,7 @@
 
   $('#btn-create').addEventListener('click', async () => {
     if (!haveName()) return;
+    userGen++; joinSeq++;
     const btn = $('#btn-create'), label = $('span:last-child', btn);
     btn.disabled = true; label.textContent = tr('app.creating');
     try {
@@ -334,9 +335,17 @@
   /* ═══════════════════════ CONNECTING ═══════════════════════ */
   const STEP_LABELS = { signal: 'connect.finding_room', exchange: 'connect.exchanging_addresses', punch: 'connect.direct_p2p_connection', measure: 'connect.measuring_latency' };
 
+  // the user's own choice (joining a room, making one, cancelling) ends a getting-back-in
+  // under way: its next try does not start (one in flight is cancelled by the app, which
+  // takes the newest request), and what comes of the old one does not touch the screen
+  let userGen = 0, joinSeq = 0;
+
   /** Joins a room. Returns 'ok', or why not: 'stop' (asked for a password, refused,
-   *  cancelled: nothing to retry) or 'retry' (no connection). */
-  async function join(code, password) {
+   *  cancelled: nothing to retry) or 'retry' (no connection). `auto`: a try of getting back
+   *  into a room lost (see 'room-lost'), not the user's own. */
+  async function join(code, password, auto = false) {
+    if (!auto) userGen++;
+    const mine = ++joinSeq;
     if (!haveName()) return 'stop';
     $('#connect-code').textContent = fmtCode(code);
     $('#connect-steps').innerHTML = Object.entries(STEP_LABELS)
@@ -353,6 +362,8 @@
       enterRoom(r, password);
       return 'ok';
     } catch (err) {
+      // (a newer join, or a new room, took over: its screen stays)
+      if (mine !== joinSeq) return 'stop';
       show('home');
       // the room left last has closed meanwhile (everyone left): nothing to go back to
       if (err.kind === 'not_found' && recent?.code === code) { recent = null; renderRecent(); }
@@ -372,13 +383,14 @@
     rejoining = true;
     leaveRoom({ keepRecent: true });
     toast(tr('app.connection_dropped_left'));
+    const gen = userGen;
     try {
       for (let i = 0; i < 8; i++) {
-        const r = await join(code, password || undefined);
-        if (r !== 'retry') break;
+        const r = await join(code, password || undefined, true);
+        if (r !== 'retry' || userGen !== gen) break;
         if (i === 7) { setHint(tr('app.couldnt_rejoin_room'), true); break; }
         await new Promise((res) => setTimeout(res, 4000));
-        if (room) break;
+        if (room || userGen !== gen) break;
       }
     } finally { rejoining = false; }
   });
@@ -399,7 +411,7 @@
     closeModal($('#modal-pw'));
     join(pwFor, pw);
   });
-  $('#btn-cancel-connect').addEventListener('click', () => backend.cancelJoin());
+  $('#btn-cancel-connect').addEventListener('click', () => { userGen++; backend.cancelJoin(); });
 
   /* ═══════════════════════ ROOM ═══════════════════════ */
   let room = null;
@@ -458,7 +470,7 @@
     if (rec.on) {
       setRecUi(false);
       toast(tr('app.recording_saving_left'));
-      left.then(recSaved, (e) => toast(e.message));
+      left.then((r) => recSaved(r, true), (e) => toast(e.message));
     }
     closeMenus();
     $('#screen-room').classList.remove('chat-open');
@@ -1442,11 +1454,16 @@
     }
     syncRecMenu();
   }
-  function recSaved(r) {
-    if (r?.error) { toast(r.error); if (room) sysMsg(tr('rec.recording_stopped_e', { e: r.error })); return; }
+  /** `left`: the recording of a room left (see `leaveRoom`): told in toasts only, as the
+   *  chat it would go in is gone, or another room's by now */
+  function recSaved(r, left = false) {
+    if (r?.error) { toast(r.error); if (room && !left) sysMsg(tr('rec.recording_stopped_e', { e: r.error })); return; }
     if (!r || r.files == null) return;
     toast(tr('rec.recording_saved_n', { n: r.files }) + ` · ${recFormatText()} · ${mmss(r.seconds * 1000)}`);
-    if (!room) return;
+    if (!room || left) {
+      if (r.dropped) toast(tr('rec.disk_too_slow', { n: r.dropped }), { kind: 'warn' });
+      return;
+    }
     const el = h(`<div class="msg sys">${esc(tr('rec.recording_saved_n_files', { n: r.files, dir: r.dir || '' }))} <button class="link-btn" type="button">${tr('rec.open_folder')}</button></div>`);
     $('button', el).addEventListener('click', () => backend.openRecordings?.().catch((e) => toast(e.message)));
     pushMsg(el);
@@ -1462,7 +1479,7 @@
     try {
       const r = await backend.setRecording(want);
       setRecUi(want);
-      // (the mix file is everyone as heard here, picked or not: said so when not all are)
+      // (the mix file is everyone, us included, picked or not: said so when not all are)
       const some = $('#rec-mix').checked ? 'rec.only_n_picked_mix' : 'rec.only_n_picked';
       if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + (picked === peers.size + 1 ? tr('rec.separate_track_each') : tr(some, { n: picked })));
       else recSaved(r);

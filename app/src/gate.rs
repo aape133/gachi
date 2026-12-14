@@ -241,7 +241,7 @@ async fn take_over_inner(app: AppHandle) {
                 s.room_state.code.clone(),
                 s.room_state.host_key.clone(),
                 s.room_state.max_peers,
-                s.member_count(),
+                s.seated_count(),
                 locked,
             )
         };
@@ -314,7 +314,7 @@ pub async fn configure(
             if let Some(g) = &s.gate {
                 g.send(ToWorker::Capacity {
                     max_peers: s.room_state.max_peers,
-                    members: s.member_count(),
+                    members: s.seated_count(),
                 });
             }
         }
@@ -342,7 +342,7 @@ pub async fn configure(
             code,
             s.room_state.host_key.clone(),
             s.room_state.max_peers,
-            s.member_count(),
+            s.seated_count(),
             want_open,
             reconnect,
             locked,

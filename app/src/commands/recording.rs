@@ -19,6 +19,40 @@ pub(super) fn recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, Stri
     Ok(found.unwrap_or_else(|| base.join(mine)))
 }
 
+/// Recordings being written out off the async runtime (after their stop button, leaving
+/// the room, a device reopening): closing the window, starting the app again and an
+/// update's installer wait for them (see [`wait_saved`]). Ended under them, a file kept
+/// what was written so far, with a header that did not say so.
+static SAVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One recording being written out, while this is kept.
+pub struct Saving(());
+
+impl Saving {
+    pub fn begin() -> Self {
+        SAVING.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        SAVING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits (blocking) until no recording is being written out, or `at_most` has passed (a
+/// disk that hangs does not keep the app from ending).
+pub fn wait_saved(at_most: std::time::Duration) {
+    let until = std::time::Instant::now() + at_most;
+    if SAVING.load(Ordering::SeqCst) > 0 {
+        tracing::info!("waiting for a recording to be written out");
+    }
+    while SAVING.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub fn recording_json(r: Result<gachi_engine::RecordingResult, String>) -> Value {
     match r {
         Ok(r) => json!({
@@ -56,9 +90,15 @@ pub async fn set_recording(app: AppHandle, on: bool) -> Result<Value, String> {
             .unwrap_or_else(|| Err(gachi_lang::tr!("app.not_recording")));
         drop(guard);
         let r = match stopped {
-            Ok(files) => tauri::async_runtime::spawn_blocking(move || files.finish())
+            Ok(files) => {
+                let saving = Saving::begin();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _saving = saving;
+                    files.finish()
+                })
                 .await
-                .unwrap_or_else(|e| Err(e.to_string())),
+                .unwrap_or_else(|e| Err(e.to_string()))
+            }
             Err(e) => Err(e),
         };
         let v = recording_json(r);

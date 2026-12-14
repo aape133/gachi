@@ -257,7 +257,10 @@ fn leave_before_exit(app: &tauri::AppHandle) {
     let state = tauri::Manager::state::<AppState>(app);
     let session = tauri::async_runtime::block_on(async { state.session.lock().await.take() });
     let to_server = session.as_ref().is_some_and(|s| s.gate.is_some());
+    // (a recording's files are finished with it; one being written out already, from a room
+    // left or a recording stopped just before, is waited for)
     drop(session);
+    commands::wait_saved(commands::SAVE_WAIT);
     drop(tauri::async_runtime::block_on(async {
         state.preview.lock().await.take()
     }));

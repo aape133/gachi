@@ -408,6 +408,7 @@ fn new_session(
     let sample_rate = engine.info.sample_rate;
     let buffer_size = engine.info.buffer_size.unwrap_or(settings.buffer_size);
     Session {
+        own: engine.self_params.clone(),
         engine: Some(engine),
         my_candidates: net.candidates.clone(),
         net,
@@ -441,6 +442,7 @@ fn new_session(
         announced_in_ms: 0.0,
         safety: Arc::default(),
         cb_seen: (0, 0),
+        told_seats: 1,
         driver_hung: false,
         changed_in_row: 0,
         reopen_at: None,

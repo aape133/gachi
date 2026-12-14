@@ -268,6 +268,65 @@ fn a_backlog_is_not_taken_for_the_block_size() {
     assert_eq!(engine.real_buffers(), (64, 64));
 }
 
+/// The engine let go with a recording still going (the window closed, the app started
+/// again): its last part, under a block of the file's, is in the file as when it is stopped.
+/// (Lost, the file held a whole number of 256-frame blocks: 512 of 704 frames.)
+#[test]
+fn a_recording_keeps_its_end_when_the_engine_goes() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-recend-{}", std::process::id()),
+    );
+    let mut engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let dir = std::env::temp_dir().join(format!("gachi-engine-test-recend-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let mut down = [0f32; 64 * 2];
+    let mut blocks = |plugin: &mut gachi_bridge::PluginEnd, n: usize| {
+        for _ in 0..n {
+            plugin.write_up(&[0.1f32; 64 * 2]);
+            thread::sleep(Duration::from_millis(2));
+            plugin.read_down(&mut down);
+        }
+    };
+    blocks(&mut plugin, 10);
+    let opts = RecOptions {
+        prefix: "test".into(),
+        format: crate::RecFormat::Wav { bits: 16 },
+        mix: false,
+    };
+    engine
+        .start_recording(dir.clone(), opts, Arc::new(Mutex::new(HashMap::new())))
+        .expect("the plugin is there");
+    blocks(&mut plugin, 11);
+    thread::sleep(Duration::from_millis(100));
+    drop(engine);
+    drop(plugin);
+    let mut wavs = Vec::new();
+    let mut dirs = vec![dir.clone()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "wav") {
+                wavs.push(path);
+            }
+        }
+    }
+    assert_eq!(wavs.len(), 1, "{wavs:?}");
+    let frames = hound::WavReader::open(&wavs[0]).unwrap().duration();
+    let _ = std::fs::remove_dir_all(&dir);
+    // (10 or 11 blocks of 64: the recording may start a block late)
+    assert!(
+        (640..=704).contains(&frames) && frames % 64 == 0,
+        "{frames} frames"
+    );
+}
+
 /// No recording before the plugin is there (it would record nothing, its timer running);
 /// one under way stops even after the plugin went away (the DAW closed).
 #[test]

@@ -132,6 +132,40 @@ pub(super) const GONE_AFTER: Duration = Duration::from_secs(10);
 /// addresses a router's port mapping adds a few seconds later.
 pub(super) const NEVER_CAME: Duration = Duration::from_secs(30);
 
+/// A newcomer we have not got through to in this long has given up on the room itself (its
+/// join fails when it reaches nobody: 8.5 s, from 0.12.2 on): its seat is no longer told to
+/// the connection server as taken (see [`seated`]).
+pub(super) const GAVE_UP: Duration = Duration::from_secs(10);
+
+/// One whose seat is kept for it by us but not in the connection server's count: a
+/// newcomer we never got through to in `GAVE_UP`, or a member gone silent. Either may be the
+/// same PC coming back in (its join gave up; its connection dropped), which is to find its
+/// seat; anyone else is still turned away by our own count until that entry is gone
+/// (`NEVER_CAME`, `GONE_AFTER`).
+fn seat_freed(p: &PeerEntry) -> bool {
+    (p.route.is_none() && p.added.elapsed() > GAVE_UP) || p.lost_since.is_some()
+}
+
+/// Of `peers`, those whose seat the connection server counts (see [`seat_freed`]).
+pub(super) fn seated(peers: &BTreeMap<PeerId, PeerEntry>) -> usize {
+    peers.values().filter(|p| !seat_freed(p)).count()
+}
+
+/// Of `peers`, the entries the PC at `candidates` left behind: never got through to us, or
+/// gone silent. Coming back in, it takes their place (and seat).
+pub(super) fn ghosts_of(
+    peers: &BTreeMap<PeerId, PeerEntry>,
+    candidates: &[SocketAddr],
+) -> Vec<PeerId> {
+    peers
+        .iter()
+        .filter(|(_, p)| {
+            (p.route.is_none() || p.lost_since.is_some()) && same_pc(&p.info.candidates, candidates)
+        })
+        .map(|(&id, _)| id)
+        .collect()
+}
+
 /// Leaving: close the room code at once (nobody is left to take it over), or leave it to
 /// the server's grace period so the next host can.
 pub(super) fn leaving_closes_code(is_host: bool, others: usize) -> bool {
@@ -544,6 +578,11 @@ impl Session {
             notice(app, gachi_lang::tr!("room.couldnt_connect_name", name));
             self.peer_gone(app, *id, true);
         }
+        // a newcomer that gave up on reaching us, or a member gone silent: their seats as the
+        // connection server counts them (so that the same PC is let through to us again)
+        if self.is_host && self.gate.is_some() && self.seated_count() != self.told_seats {
+            self.send_capacity();
+        }
         !gone.is_empty() || !never.is_empty()
     }
 
@@ -575,13 +614,21 @@ impl Session {
         (self.peers.len() + 1).min(u8::MAX as usize) as u8
     }
 
+    /// People in the room, us included, as the connection server is to count them: not a
+    /// seat that the same PC coming back is to find (see [`seat_freed`]).
+    pub fn seated_count(&self) -> u8 {
+        (seated(&self.peers) + 1).min(u8::MAX as usize) as u8
+    }
+
     /// Host: tell the connection server how full we are (it turns newcomers away when full).
-    pub(super) fn send_capacity(&self) {
+    pub(super) fn send_capacity(&mut self) {
+        let members = self.seated_count();
         if let Some(g) = &self.gate {
             g.send(ToWorker::Capacity {
                 max_peers: self.room_state.max_peers,
-                members: self.member_count(),
+                members,
             });
+            self.told_seats = members;
         }
     }
 
@@ -664,7 +711,9 @@ impl Session {
         if !self.is_host || !self.room_state.open {
             return reject(ErrorKind::NotFound, "방을 찾을 수 없어요.");
         }
-        if self.member_count() >= self.room_state.max_peers {
+        // (as the connection server counts: a seat kept for one who may be this newcomer
+        // coming back is looked at once the request is open, below)
+        if self.seated_count() >= self.room_state.max_peers {
             return reject(ErrorKind::Full, "방이 가득 찼어요.");
         }
         let locked = self.room_state.password.is_some();
@@ -701,6 +750,13 @@ impl Session {
             tracing::info!("join refused: put out of this room before");
             return reject(ErrorKind::NotFound, "이 방에는 들어갈 수 없어요.");
         }
+        // everyone here counts, but what this same PC left behind: its seat is its own again
+        // (a join that reached nobody and gave up, a connection that dropped). Anyone else
+        // waits for that seat to be let go
+        let left_behind = ghosts_of(&self.peers, &join.candidates).len();
+        if self.member_count() as usize - left_behind >= self.room_state.max_peers as usize {
+            return reject(ErrorKind::Full, "방이 가득 찼어요.");
+        }
         let welcome = self.admit(app, join);
         let sealed = answer_key.seal(&serde_json::to_vec(&welcome).expect("Welcome serializes"));
         Admission::Accept {
@@ -717,16 +773,7 @@ impl Session {
         // (it could not tell us it left; or its app came back in after losing the room):
         // that entry is a ghost. It goes first, for everyone, so that the newcomer is not
         // told of itself as someone already here, nor shown twice
-        let ghosts: Vec<PeerId> = self
-            .peers
-            .iter()
-            .filter(|(_, p)| {
-                (p.route.is_none() || p.lost_since.is_some())
-                    && same_pc(&p.info.candidates, &join.candidates)
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        for id in ghosts {
+        for id in ghosts_of(&self.peers, &join.candidates) {
             tracing::info!(
                 id,
                 "the same PC came back in: its old entry (never connected, or silent) goes"

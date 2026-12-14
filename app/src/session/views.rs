@@ -4,9 +4,7 @@ use super::*;
 
 impl Session {
     pub fn apply_self(&self, ui: &SelfUi) {
-        if let Some(e) = &self.engine {
-            set_self_params(&e.self_params, ui);
-        }
+        set_self_params(&self.own, ui);
     }
 
     pub fn apply_peer(p: &PeerEntry) {
@@ -242,8 +240,8 @@ impl Session {
     }
 }
 
-/// Our own sound's controls from what the UI has (also on an engine still opening: see
-/// `start_engine`).
+/// Our own sound's controls from what the UI has (the room's, on its engine and on one
+/// still opening: see `Session::own`).
 pub(super) fn set_self_params(p: &gachi_engine::SelfParams, ui: &SelfUi) {
     p.input_gain.store(ui.input_gain());
     p.muted.store(ui.muted, Ordering::Relaxed);

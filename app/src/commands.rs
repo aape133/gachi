@@ -22,12 +22,22 @@ pub use recording::*;
 pub use room::*;
 pub use settings::*;
 
+/// How long the app waits, on its way out, for a recording being written out.
+pub const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Starts the app again (a setting that only applies at start, like GPU acceleration).
 /// Leaves the room first, so the others hear we left rather than wait for us to go silent.
 #[tauri::command]
 pub async fn restart_app(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    drop(state.session.lock().await.take());
+    let old = state.session.lock().await.take();
+    // (letting go of the room finishes a recording's files, and the device waits on its
+    // driver: off the async runtime. One being written out already is waited for too)
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        drop(old);
+        wait_saved(SAVE_WAIT);
+    })
+    .await;
     drop(state.preview.lock().await.take());
     // let the goodbye packets go out
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -113,6 +123,8 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     if state.session.lock().await.is_some() || state.entering() {
         return Err(gachi_lang::tr!("update.leave_room_first"));
     }
+    // (a recording still being written out, from a room left just before: finished first)
+    let _ = tauri::async_runtime::spawn_blocking(|| wait_saved(SAVE_WAIT)).await;
     ready.run()?;
     tracing::info!(version = %ready.version, "update: the installer runs, closing");
     drop(state.preview.lock().await.take());

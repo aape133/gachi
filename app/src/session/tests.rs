@@ -161,6 +161,41 @@ fn the_same_pc_is_known_by_its_addresses() {
     assert!(same_pc(&a(&["192.168.0.7:1"]), &a(&["192.168.0.7:2"])));
 }
 
+/// A newcomer we never got through to, or a member gone silent, keeps its seat with us
+/// but not in the connection server's count; coming back, the same PC takes it again.
+#[test]
+fn a_seat_left_behind_is_found_by_the_same_pc_only() {
+    use super::room::{ghosts_of, seated};
+    let a =
+        |list: &[&str]| -> Vec<SocketAddr> { list.iter().map(|s| s.parse().unwrap()).collect() };
+    let now = Instant::now();
+    let here = a(&["192.168.0.20:5000", "198.51.100.40:5000"]);
+    let mut peers = BTreeMap::new();
+    let mut joining = entry(now);
+    joining.info.candidates = here.clone();
+    peers.insert(2, joining);
+    // just let in, not through to us yet: its seat is taken
+    assert_eq!(seated(&peers), 1);
+    // it gave up on reaching us: no longer counted by the server
+    peers.get_mut(&2).unwrap().added = now - Duration::from_secs(11);
+    assert_eq!(seated(&peers), 0);
+    // the same PC again (other ports): it takes the seat it left; another PC does not
+    assert_eq!(
+        ghosts_of(&peers, &a(&["192.168.0.20:6000", "198.51.100.40:6001"])),
+        [2]
+    );
+    assert!(ghosts_of(&peers, &a(&["192.168.0.21:6000", "198.51.100.40:6001"])).is_empty());
+    // got through to us: counted, and nobody's to take
+    let p = peers.get_mut(&2).unwrap();
+    p.route = Some(here[0]);
+    assert_eq!(seated(&peers), 1);
+    assert!(ghosts_of(&peers, &here).is_empty());
+    // gone silent: free in the server's count, its own again
+    peers.get_mut(&2).unwrap().lost_since = Some(now);
+    assert_eq!(seated(&peers), 0);
+    assert_eq!(ghosts_of(&peers, &here), [2]);
+}
+
 #[test]
 fn newcomers_get_a_number_nobody_has_even_at_the_end() {
     use super::next_peer_id;
