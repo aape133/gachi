@@ -60,8 +60,12 @@ impl PluginEnd {
         })
     }
 
-    /// Tells the app the DAW's sample rate and block size (call when they change).
+    /// Tells the app the DAW's sample rate and block size (call when they change). Only
+    /// the owner's are the app's to follow (see [`owns`](Self::owns)).
     pub fn set_format(&self, sample_rate: u32, block_frames: u32) {
+        if !self.owns() {
+            return;
+        }
         let s = self.map.shared();
         s.sample_rate.store(sample_rate, Ordering::Release);
         s.block_frames.store(block_frames, Ordering::Release);

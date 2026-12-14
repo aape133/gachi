@@ -261,11 +261,10 @@ impl Receiver {
         let rtt = rtt_us as f32 / 1000.0;
         // clock offset (their clock − ours), trusting only near-fastest round trips:
         // a slow one was queued somewhere, so its midpoint is off
-        let best = p.clock.best_rtt_us.map_or(rtt_us, |b| b.min(rtt_us));
-        let offset =
-            (rtt_us <= best + 1_000).then(|| their_us as i64 - (sent_us + rtt_us / 2) as i64);
-        // let the best slowly age, so a route change can raise it again
-        p.clock.best_rtt_us = Some(best + 20);
+        let offset = p
+            .clock
+            .take(rtt_us)
+            .then(|| their_us as i64 - (sent_us + rtt_us / 2) as i64);
         let s = &mut p.stats;
         s.rtt_ms = Some(match s.rtt_ms {
             Some(prev) => prev * 0.8 + rtt * 0.2,

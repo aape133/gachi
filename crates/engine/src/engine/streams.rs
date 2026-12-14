@@ -49,16 +49,26 @@ pub(super) fn open(
         return start_bridge(&cfg, sink, cmd_rx, garbage_tx, shared);
     }
     // (a build without ASIO has the thread too, and finds no device on it)
-    let opened = crate::host_thread::run(crate::host_thread::SLOW, move |kept| {
-        // (whoever opens one closes the other first; this is for the case that
-        // slipped through: an error to show, where it was a crash)
-        if kept.busy() {
-            tracing::warn!("an engine was asked for while another has the ASIO driver");
-            return Err(EngineError::Busy);
-        }
-        open_streams(&cfg, sink, cmd_rx, garbage_tx, shared)
-            .map(|(i, o, info)| (kept.keep(vec![i, o]), info))
-    })
+    let opened = crate::host_thread::run_or_undo(
+        crate::host_thread::SLOW,
+        move |kept| {
+            // (whoever opens one closes the other first; this is for the case that
+            // slipped through: an error to show, where it was a crash)
+            if kept.busy() {
+                tracing::warn!("an engine was asked for while another has the ASIO driver");
+                return Err(EngineError::Busy);
+            }
+            open_streams(&cfg, sink, cmd_rx, garbage_tx, shared)
+                .map(|(i, o, info)| (kept.keep(vec![i, o]), info))
+        },
+        // opened after we stopped waiting (we said the driver did not answer): closed again
+        |kept, opened| {
+            if let Ok((id, _)) = opened {
+                tracing::warn!("the ASIO device opened too late: closed again");
+                kept.release(id);
+            }
+        },
+    )
     .ok_or_else(|| EngineError::Thread(gachi_lang::tr!("audio.asio_driver_not")))??;
     Ok((Owner::Asio(opened.0), opened.1))
 }

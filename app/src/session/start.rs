@@ -443,6 +443,8 @@ fn new_session(
         safety: Arc::default(),
         cb_seen: (0, 0),
         told_seats: 1,
+        gate_asks: 0,
+        metro_shown: None,
         driver_hung: false,
         changed_in_row: 0,
         reopen_at: None,
@@ -563,10 +565,9 @@ pub(super) async fn ticker(app: AppHandle) {
         }
         if changed || n.is_multiple_of(15) {
             s.update_jitter_targets();
-            // clock offsets to the host get better over the first seconds: follow them
-            if s.metronome.is_some() {
-                s.apply_metronome();
-            }
+            // clock offsets to the host get better over the first seconds, and move on
+            // with drift and new paths: follow them
+            s.follow_metronome(&app);
             let _ = app.emit(
                 "stats",
                 json!({

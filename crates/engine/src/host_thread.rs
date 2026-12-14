@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -91,18 +91,60 @@ pub(crate) fn run<R: Send + 'static>(
     limit: Duration,
     f: impl FnOnce(&mut Kept) -> R + Send + 'static,
 ) -> Option<R> {
+    run_or_undo(limit, f, |_, _| {})
+}
+
+/// A result on its way from the ASIO thread, and whether the caller still waits for it.
+struct Handover<R> {
+    result: Option<R>,
+    gave_up: bool,
+}
+
+/// [`run`], and `undo` for a result that comes after the caller stopped waiting: it runs on
+/// the ASIO thread right after `f`, with what `f` made. A device that opened late (the
+/// driver took longer than `limit`) was kept there with nobody to close it: it held the
+/// driver, so that every later open was refused as busy, and its callbacks went on.
+pub(crate) fn run_or_undo<R: Send + 'static>(
+    limit: Duration,
+    f: impl FnOnce(&mut Kept) -> R + Send + 'static,
+    undo: impl FnOnce(&mut Kept, R) + Send + 'static,
+) -> Option<R> {
     if stuck() {
         return None;
     }
-    let (rtx, rrx) = mpsc::sync_channel(1);
+    // (handed over under one lock with the caller's giving up: a result is either taken
+    // or undone, never left in between)
+    let shared = Arc::new((
+        Mutex::new(Handover {
+            result: None,
+            gave_up: false,
+        }),
+        Condvar::new(),
+    ));
+    let theirs = shared.clone();
     sender()
         .send(Box::new(move |k| {
-            let _ = rtx.send(f(k));
+            let r = f(k);
+            let (lock, ready) = &*theirs;
+            let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if h.gave_up {
+                drop(h);
+                undo(k, r);
+            } else {
+                h.result = Some(r);
+                ready.notify_one();
+            }
         }))
         .ok()?;
-    match rrx.recv_timeout(limit) {
-        Ok(r) => Some(r),
-        Err(_) => {
+    let (lock, ready) = &*shared;
+    let h = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut h, _) = ready
+        .wait_timeout_while(h, limit, |h| h.result.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    match h.result.take() {
+        Some(r) => Some(r),
+        None => {
+            h.gave_up = true;
             tracing::warn!(?limit, "ASIO driver did not answer in time");
             None
         }
@@ -132,5 +174,42 @@ mod tests {
         // once it returns, the thread answers again
         assert_eq!(run(Duration::from_secs(5), |_| 7), Some(7));
         assert!(!stuck());
+    }
+
+    /// What a call makes after its caller gave up (a device that opened too late) is let
+    /// go there and then: it does not hold the driver for good.
+    #[test]
+    fn what_comes_too_late_is_undone() {
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let late = run_or_undo(
+            Duration::from_millis(100),
+            move |k| {
+                let _ = go_rx.recv();
+                k.keep(Vec::new())
+            },
+            |k, id| k.release(id),
+        );
+        assert_eq!(late, None);
+        go_tx.send(()).unwrap();
+        assert_eq!(
+            run(Duration::from_secs(5), |k| k.busy()),
+            Some(false),
+            "nothing kept for nobody"
+        );
+        // in time: kept, and the caller has it
+        let id = run_or_undo(
+            Duration::from_secs(5),
+            |k| k.keep(Vec::new()),
+            |k, id| k.release(id),
+        )
+        .expect("in time");
+        assert_eq!(
+            run(Duration::from_secs(5), move |k| {
+                let kept = k.busy();
+                k.release(id);
+                kept
+            }),
+            Some(true)
+        );
     }
 }

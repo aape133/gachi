@@ -25,6 +25,20 @@ pub(super) const MAX_COUNT_IN: u8 = 2;
 /// has the message before the first click.
 pub(super) const METRONOME_LEAD_US: u64 = 300_000;
 
+/// Beat 0 at `local` on our clock (µs), moved on by whole bars to where our clock is not
+/// negative (a message carries it unsigned), and the bars of count-in left after that. A
+/// member who joined a metronome already going and then became host has its beat 0 before
+/// its clock began: cut to 0, it moved every beat and bar of the room by the cut.
+pub(super) fn bars_from_zero(local: i64, bpm: f32, beats: u8, count_in: u8) -> (u64, u8) {
+    if local >= 0 {
+        return (local as u64, count_in);
+    }
+    let bar = 60_000_000.0 / bpm.clamp(30.0, 300.0) as f64 * beats.max(1) as f64;
+    let bars = (-local as f64 / bar).ceil();
+    let start = (local as f64 + bars * bar).round().max(0.0) as u64;
+    (start, count_in.saturating_sub(bars.min(255.0) as u8))
+}
+
 /// Volume slider (0–100) → click amplitude (perceptual-ish curve, 100 = 0.8).
 pub fn metro_gain(volume: f32) -> f32 {
     let v = (volume / 100.0).clamp(0.0, 1.0);
@@ -122,7 +136,8 @@ impl Session {
         }
     }
 
-    pub(super) fn emit_metronome(&self, app: &AppHandle, on: bool, by: PeerId) {
+    pub(super) fn emit_metronome(&mut self, app: &AppHandle, on: bool, by: PeerId) {
+        self.metro_shown = self.metronome.and_then(|m| self.metro_local_us(&m));
         let (bpm, beats, start_ms) = match self.metronome {
             Some(m) => {
                 let local = self
@@ -141,6 +156,27 @@ impl Session {
             "metronome",
             json!({ "on": on, "bpm": bpm, "beats": beats, "startMs": start_ms, "byMe": by == self.me, "byName": by_name, "countIn": self.metronome.map_or(0, |m| m.count_in) }),
         );
+    }
+
+    /// The metronome again, as the clock offset to its owner now places it (it is measured
+    /// on: drift, a new path): into the engine, and to the screen once its beat light would
+    /// be off by more than a few ms (the click was followed, the light kept the beat 0 it
+    /// was first told).
+    pub fn follow_metronome(&mut self, app: &AppHandle) {
+        if self.metronome.is_none() {
+            return;
+        }
+        self.apply_metronome();
+        let now = self.metronome.and_then(|m| self.metro_local_us(&m));
+        let moved = match (now, self.metro_shown) {
+            (Some(a), Some(b)) => (a - b).abs() > 3_000,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if moved {
+            // (as our own word: the screen says nothing of who set it)
+            self.emit_metronome(app, true, self.me);
+        }
     }
 
     /// Pushes the room metronome into the engine (after a change, a clock-offset update or

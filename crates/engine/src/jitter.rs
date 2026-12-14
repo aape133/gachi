@@ -493,6 +493,15 @@ impl JitterBuffer {
         }
     }
 
+    /// Forgets what is buffered: the next packet starts the stream anew, primed as at
+    /// the start (the sound before it is old: see `OutputProcessor::after_stall`).
+    pub fn start_over(&mut self) {
+        if let Some(next) = self.next {
+            self.reset_to(next);
+        }
+        self.next = None;
+    }
+
     fn reset_to(&mut self, seq: u32) {
         self.slots.iter_mut().for_each(|s| *s = None);
         self.next = Some(seq);

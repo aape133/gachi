@@ -85,7 +85,34 @@ fn path_rank(addr: SocketAddr) -> u8 {
 /// Offset between the peer's clock and ours, from the fastest ping round trips (NTP-style).
 #[derive(Default)]
 struct ClockEstimate {
-    best_rtt_us: Option<u64>,
+    /// the fastest round trip of this stretch of `CLOCK_WINDOW` answers, and of the one
+    /// before, and the answers in this stretch
+    now_min: Option<u64>,
+    before_min: Option<u64>,
+    seen: u32,
+}
+
+/// Answers to a stretch of the fastest round trips (8 s of pings): a slower path is taken
+/// as the measure within 8-16 s of its start.
+const CLOCK_WINDOW: u32 = 16;
+
+impl ClockEstimate {
+    /// Counts the round trip of an answer: whether its clock sample is worth taking, as
+    /// one near the fastest of late (a slow one was queued somewhere, and its midpoint is
+    /// off). It was the fastest ever, let slowly age (20 µs an answer): after a move to a
+    /// slower path (5 → 25 ms) no sample was taken for 8 minutes, while the two clocks
+    /// drifted apart (tens of ppm: ms a minute).
+    fn take(&mut self, rtt_us: u64) -> bool {
+        let now = self.now_min.map_or(rtt_us, |m| m.min(rtt_us));
+        self.now_min = Some(now);
+        let best = self.before_min.map_or(now, |b| b.min(now));
+        self.seen += 1;
+        if self.seen >= CLOCK_WINDOW {
+            self.before_min = self.now_min.take();
+            self.seen = 0;
+        }
+        rtt_us <= best + 1_000
+    }
 }
 
 /// Where the ML-KEM exchange with one peer stands (see `crypto`). Two peers of the
@@ -427,6 +454,10 @@ impl Receiver {
             // (the path broke at once) would otherwise never be reported silent
             p.last_heard.get_or_insert(Instant::now());
         }
+        // another path: its round trips are its own (the clock is measured on it afresh)
+        if p.route.is_some() {
+            p.clock = ClockEstimate::default();
+        }
         p.route = Some(addr);
         // a path, and no keys yet (the ML-KEM exchange goes over it now): the app hears of
         // the peer once there are (`keys_made`), as nothing can be said to it before
@@ -515,5 +546,29 @@ mod seq_tests {
         // a restarted stream
         assert!(w.first_time(3));
         assert!(w.first_time(4));
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::{ClockEstimate, CLOCK_WINDOW};
+
+    /// The round trip moves from 5 ms to 25 ms and stays: clock samples are taken again
+    /// within two stretches, not minutes later; a single slow one among fast ones is not.
+    #[test]
+    fn a_slower_path_is_measured_again_soon() {
+        let mut c = ClockEstimate::default();
+        for _ in 0..100 {
+            assert!(c.take(5_000));
+        }
+        assert!(!c.take(9_000), "one slow answer among fast ones");
+        let mut first = None;
+        for i in 0..200u32 {
+            if c.take(25_000) && first.is_none() {
+                first = Some(i);
+            }
+        }
+        let first = first.expect("taken again");
+        assert!(first <= 2 * CLOCK_WINDOW, "after {first} answers");
     }
 }

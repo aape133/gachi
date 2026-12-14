@@ -59,6 +59,38 @@ fn one_late_answer_does_not_leave_the_mix_a_block_behind() {
     );
 }
 
+/// Two instances (two tracks): the one that has lost the bridge to the other passes its
+/// sound through and leaves the format the owner gave alone.
+#[test]
+fn an_instance_that_lost_the_bridge_passes_its_sound_through() {
+    let name = format!("gachi-plugin-test-owner-{}", std::process::id());
+    let app = gachi_bridge::AppEnd::create(&name).expect("bridge");
+    let first = Core::new();
+    first.setup(48_000.0, 64);
+    *first.link.end.lock().unwrap() =
+        Some(gachi_bridge::PluginEnd::open(&name, 1).expect("plugin end"));
+    let input = [vec![0.3f32; 64], vec![-0.3f32; 64]];
+    let mut output = [vec![0f32; 64], vec![0f32; 64]];
+    let process = |core: &Core, output: &mut [Vec<f32>; 2]| {
+        let ins = [input[0].as_ptr(), input[1].as_ptr()];
+        let outs = [output[0].as_mut_ptr(), output[1].as_mut_ptr()];
+        unsafe { core.process(ins.as_ptr(), 2, outs.as_ptr(), 2, 64, false, false, true) }
+    };
+    process(&first, &mut output);
+    assert_eq!(app.format(), (48_000, 64));
+    // the first one stops a moment (bypassed): another track's instance takes over
+    std::thread::sleep(Duration::from_millis(gachi_bridge::STALE_MS + 200));
+    let second = gachi_bridge::PluginEnd::open(&name, 2).expect("taken over");
+    second.set_format(44_100, 128);
+    // the first one plays again, before its background thread has let the bridge go
+    output[0].fill(9.0);
+    let did = process(&first, &mut output);
+    assert_eq!(did, Outcome::Passed);
+    assert_eq!(output[0], input[0], "its own sound, as it is");
+    assert_eq!(app.format(), (44_100, 128), "the owner's format stays");
+    drop(second);
+}
+
 /// Whatever is in the shared region, the plugin hands the DAW numbers only, and none far
 /// over full scale (a NaN in a DAW's mix bus silences it until restarted).
 #[test]

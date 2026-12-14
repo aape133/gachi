@@ -13,6 +13,10 @@ pub struct PeerNetStats {
     /// sender is told every 2 s. With small packets a window lasts a third of a second, and
     /// the latest one alone left five in six of them out of every report
     pub raw_loss_recent_pct: f32,
+    /// loss windows closed so far (each one updates the loss figures above): a report of
+    /// the same window again is not a new loss. While nothing comes (the sender stopped
+    /// sending; only room messages pass) the figures stand as the last packets left them
+    pub loss_windows: u32,
     /// smoothed interarrival jitter (RFC 3550 style), ms
     pub jitter_ms: f32,
     /// how late the latest packets arrive compared to the earliest ones over the last
@@ -337,6 +341,11 @@ impl StreamTracker {
             stats.loss_pct = self.window_lost as f32 * 100.0 / total as f32;
             stats.raw_loss_pct =
                 (self.window_lost + self.window_filled) as f32 * 100.0 / total as f32;
+            stats.loss_windows = stats.loss_windows.wrapping_add(1);
+            if arrival - self.loss_span_start >= 2.0 * LOSS_SPAN_MS {
+                // (back after a stop: the span before it is not recent)
+                self.loss_span_now = 0.0;
+            }
             if arrival - self.loss_span_start >= LOSS_SPAN_MS {
                 self.loss_span_prev = self.loss_span_now;
                 self.loss_span_now = 0.0;

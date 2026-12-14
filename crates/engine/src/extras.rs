@@ -3,7 +3,7 @@
 
 use crate::params::{AtomicF32, AtomicI64};
 use gachi_proto::PeerId;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -567,9 +567,11 @@ fn write_loop(
     let mut order: Vec<PeerId> = Vec::new();
     let mut end: u64 = 0;
     let mut err: Option<String> = None;
+    // blocks taken off the ring while a long gap was being filled (see `fill`): first
+    let mut waiting: VecDeque<RecBlock> = VecDeque::new();
     loop {
         let mut got = false;
-        while let Ok(b) = rx.pop() {
+        while let Some(b) = waiting.pop_front().or_else(|| rx.pop().ok()) {
             got = true;
             if err.is_some() {
                 continue;
@@ -581,8 +583,7 @@ fn write_loop(
             // a track that joins late (or had a gap) gets silence there, so all files line up
             let gap = b.pos.saturating_sub(t.written);
             let frames = b.frames as usize;
-            let wrote = t
-                .put(&f, None, gap)
+            let wrote = fill(t, &f, gap, &mut rx, &mut waiting)
                 .and_then(|_| t.widen(channels))
                 .and_then(|_| t.put(&f, Some(&b.data[..frames * 2]), frames as u64));
             match wrote {
@@ -617,6 +618,32 @@ fn write_loop(
         seconds: end as f32 / sample_rate as f32,
         dropped_blocks: dropped.load(Relaxed),
     })
+}
+
+/// Writes `frames` frames of silence at the track's end, a second at a time, taking what
+/// the audio thread hands over meanwhile off the ring into `waiting`. A track that joins an
+/// hour into a recording gets an hour of it (it lines up with the others): seconds of
+/// writing (measured: 1 s for WAV, 3 s for FLAC), in which the ring (2.5 s of a full
+/// room) filled, and every track lost blocks.
+fn fill(
+    t: &mut Track,
+    f: &Files,
+    mut frames: u64,
+    rx: &mut rtrb::Consumer<RecBlock>,
+    waiting: &mut VecDeque<RecBlock>,
+) -> Result<(), String> {
+    let step = (f.sample_rate as u64).max(1);
+    while frames > 0 {
+        let n = frames.min(step);
+        t.put(f, None, n)?;
+        frames -= n;
+        if frames > 0 {
+            while let Ok(b) = rx.pop() {
+                waiting.push_back(b);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The start of every file's name as it is given, less what a file name cannot have (it

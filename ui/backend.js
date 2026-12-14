@@ -440,7 +440,7 @@
     async openRecordings() {}
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.3'; }
+    async appVersion() { return '0.12.4'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

@@ -338,3 +338,42 @@ fn the_count_in_clicks_higher_then_the_bars_begin() {
         "bar 1 and on: {got:?}"
     );
 }
+
+/// A track that joins far into a long recording gets that much silence first (seconds of
+/// writing): what the audio thread hands over meanwhile is not lost.
+#[test]
+fn a_late_track_loses_nobody_blocks_while_its_silence_is_written() {
+    let dir = std::env::temp_dir().join(format!("gachi-rec-late-{}", std::process::id()));
+    let names = Arc::new(Mutex::new(HashMap::from([
+        (SELF_TRACK, "me".to_string()),
+        (7, "late".to_string()),
+    ])));
+    let opts = RecOptions {
+        prefix: String::new(),
+        format: crate::RecFormat::Flac { bits: 16 },
+        mix: false,
+    };
+    let (mut tap, rec) = Recorder::start(dir.clone(), opts, 48_000, names, 3).unwrap();
+    // 10 minutes in: the first block of a track that joins now (10 min of silence before
+    // it), then more blocks than the ring holds, 40,000 a second (twelve times a full
+    // room) while that silence is written
+    let block = [0.25f32; 512];
+    tap.pos = 48_000 * 600;
+    tap.write(1, 7, &block, 2);
+    let t = Instant::now();
+    for i in 0..RING_BLOCKS + 1000 {
+        while t.elapsed().as_secs_f64() * 40_000.0 < i as f64 {
+            std::hint::spin_loop();
+        }
+        tap.write(0, SELF_TRACK, &block, 2);
+        tap.pos += 256;
+    }
+    tap.flush_all();
+    drop(tap);
+    let r = rec.finish().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        r.dropped_blocks, 0,
+        "blocks lost while the silence was written"
+    );
+}

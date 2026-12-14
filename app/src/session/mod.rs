@@ -38,6 +38,8 @@ mod tests;
 mod tuning;
 mod views;
 
+pub use room::GateTicket;
+
 pub use device::*;
 pub use metronome::*;
 pub use room::*;
@@ -103,6 +105,9 @@ pub struct PeerEntry {
     pub copies_since: Option<Instant>,
     /// with copies on: since when its reports have been clean
     pub clean_since: Option<Instant>,
+    /// its loss figures we have told it (`PeerNetStats::loss_windows`): no report without
+    /// a new one (see `Session::send_link_reports`)
+    pub reported_loss: u32,
     /// the loss it reported when the copies were switched on (percent)
     pub copies_before: f32,
     /// reports in a row, with copies on, that were clearly worse than that
@@ -189,6 +194,11 @@ pub struct Session {
     cb_seen: (u32, u32),
     /// host: the members last told to the connection server (see `Session::seated_count`)
     told_seats: u8,
+    /// host: requests for the code's connection made so far (see `Session::ask_gate`)
+    gate_asks: u64,
+    /// beat 0 of the metronome on our clock as the screen last had it (see
+    /// `Session::follow_metronome`)
+    metro_shown: Option<i64>,
     /// the ASIO driver stopped answering (told the user once)
     driver_hung: bool,
     /// driver checks in a row that said "changed" (each followed by a reopen)

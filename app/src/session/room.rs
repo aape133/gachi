@@ -132,6 +132,20 @@ pub(super) const GONE_AFTER: Duration = Duration::from_secs(10);
 /// addresses a router's port mapping adds a few seconds later.
 pub(super) const NEVER_CAME: Duration = Duration::from_secs(30);
 
+/// Which request for the room code's connection an answer belongs to (see
+/// `Session::ask_gate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GateTicket {
+    pub(super) session: u64,
+    pub(super) ask: u64,
+}
+
+/// See `Session::wants_gate`: the room (`session`), the requests made (`asks`) and whether
+/// we are its host.
+pub(super) fn gate_wanted(t: GateTicket, session: u64, asks: u64, host: bool) -> bool {
+    t.session == session && t.ask == asks && host
+}
+
 /// A newcomer we have not got through to in this long has given up on the room itself (its
 /// join fails when it reaches nobody: 8.5 s, from 0.12.2 on): its seat is no longer told to
 /// the connection server as taken (see [`seated`]).
@@ -363,6 +377,7 @@ impl Session {
                 copies_worse: 0,
                 copies_blocked: None,
                 copies_hold: COPIES_HOLD,
+                reported_loss: 0,
                 last_loss: None,
                 clean_since: None,
                 chats: (now, 0),
@@ -427,10 +442,13 @@ impl Session {
             if self.is_host {
                 if let Some(m) = self.metronome {
                     if let Some(local) = self.metro_local_us(&m) {
+                        let (start, count_in) =
+                            super::metronome::bars_from_zero(local, m.bpm, m.beats, m.count_in);
                         let m = Metro {
-                            start_us: local.max(0) as u64,
+                            start_us: start,
                             owner: self.me,
-                            local_us: Some(local),
+                            local_us: Some(start as i64),
+                            count_in,
                             ..m
                         };
                         self.metronome = Some(m);
@@ -612,6 +630,22 @@ impl Session {
     /// People in the room, us included.
     pub fn member_count(&self) -> u8 {
         (self.peers.len() + 1).min(u8::MAX as usize) as u8
+    }
+
+    /// A new request for the code's connection (opening it, again or with a new code, or
+    /// turning it off): an answer to one made before it is not taken (see `gate::install`).
+    pub fn ask_gate(&mut self) -> GateTicket {
+        self.gate_asks += 1;
+        GateTicket {
+            session: self.id,
+            ask: self.gate_asks,
+        }
+    }
+
+    /// Whether the answer to `t` is still wanted: the same room, no request made since, and
+    /// we its host.
+    pub fn wants_gate(&self, t: GateTicket) -> bool {
+        gate_wanted(t, self.id, self.gate_asks, self.is_host && !self.cut_off)
     }
 
     /// People in the room, us included, as the connection server is to count them: not a

@@ -376,3 +376,151 @@ fn a_recording_waits_for_the_plugin_and_stops_without_it() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A plugin at another rate than the engine waits at (44.1 kHz, the app at 48): nothing of
+/// it is sent before the engine runs at its rate.
+#[test]
+fn a_plugin_at_another_rate_is_not_sent_before_the_engine_follows() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-rate-{}", std::process::id()),
+    );
+    let sent = Arc::new(AtomicUsize::new(0));
+    let engine = Engine::start(daw_config(), Box::new(Count(sent.clone()))).unwrap();
+    assert_eq!(engine.info.sample_rate, 48_000, "no plugin yet: 48 kHz");
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(44_100, 64);
+    let mut down = [0f32; 64 * 2];
+    for _ in 0..50 {
+        plugin.write_up(&[0.2f32; 64 * 2]);
+        thread::sleep(Duration::from_millis(2));
+        plugin.read_down(&mut down);
+    }
+    assert_eq!(sent.load(Relaxed), 0, "sent at the wrong rate");
+    assert_eq!(engine.driver_check(), DriverCheck::Changed);
+}
+
+/// One peer's packets (mono, `value` throughout), `n` of 32 frames from `seq` on.
+fn peer_packets(tx: &mut rtrb::Producer<Frame>, seq: &mut u32, n: u32, value: f32) {
+    for _ in 0..n {
+        let mut f = Frame {
+            seq: *seq,
+            channels: 1,
+            frames: 32,
+            ..Frame::EMPTY
+        };
+        f.data[..32].fill(value);
+        let _ = tx.push(f);
+        *seq += 1;
+    }
+}
+
+/// The DAW stops processing for a while (the transport, a dialog, a plugin scan) while
+/// the others play on: what came in meanwhile is old when it starts again, and is not
+/// played then; the others are heard as they are now.
+#[test]
+fn old_sound_is_not_played_when_the_daw_goes_on() {
+    for (stop_ms, packets) in [(600, 900), (150, 225)] {
+        stall_and_go_on(stop_ms, packets);
+    }
+}
+
+fn stall_and_go_on(stop_ms: u64, packets: u32) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-stall-{}", std::process::id()),
+    );
+    let mut engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let (mut peer_tx, peer) = engine.add_peer(2);
+    peer.params.jitter_target.store(300, Relaxed);
+    engine.self_params.monitor_gain.store(0.0);
+    let mut seq = 0;
+    let mut down = [0f32; 64 * 2];
+    let mut block = |plugin: &mut gachi_bridge::PluginEnd,
+                     tx: &mut rtrb::Producer<Frame>,
+                     seq: &mut u32,
+                     value: f32| {
+        peer_packets(tx, seq, 2, value);
+        plugin.write_up(&[0.0f32; 64 * 2]);
+        let t = Instant::now();
+        while plugin.down_available() < 64 && t.elapsed() < Duration::from_millis(20) {
+            std::hint::spin_loop();
+        }
+        down.fill(0.0);
+        plugin.read_down(&mut down);
+        thread::sleep(Duration::from_micros(1300));
+        down.iter().fold(0f32, |m, x| m.max(x.abs()))
+    };
+    let mut before = 0f32;
+    for _ in 0..300 {
+        before = before.max(block(&mut plugin, &mut peer_tx, &mut seq, 0.25));
+    }
+    assert!(before > 0.1, "the peer is heard: {before}");
+    // the DAW stops for 600 ms; the peer goes on (2 packets every 1.33 ms)
+    thread::sleep(Duration::from_millis(stop_ms));
+    peer_packets(&mut peer_tx, &mut seq, packets, 0.6);
+    let mut after = 0f32;
+    for _ in 0..300 {
+        after = after.max(block(&mut plugin, &mut peer_tx, &mut seq, 0.1));
+    }
+    assert!(
+        after < before,
+        "{stop_ms} ms stop: old sound played on: {after} (the peer at 0.25 was {before})"
+    );
+    drop(engine);
+}
+
+/// A recording goes on through a stop of the DAW: silence where nothing came, so that the
+/// files keep time with the clock (and the time shown).
+#[test]
+fn a_recording_keeps_time_through_a_stop_of_the_daw() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var(
+        "GACHI_BRIDGE_NAME",
+        format!("gachi-engine-test-recstall-{}", std::process::id()),
+    );
+    let mut engine =
+        Engine::start(daw_config(), Box::new(Count(Arc::new(AtomicUsize::new(0))))).unwrap();
+    let mut plugin = gachi_bridge::PluginEnd::open(&gachi_bridge::name(), 1).unwrap();
+    plugin.set_format(48_000, 64);
+    let mut down = [0f32; 64 * 2];
+    let mut blocks = |plugin: &mut gachi_bridge::PluginEnd, n: usize| {
+        for _ in 0..n {
+            plugin.write_up(&[0.1f32; 64 * 2]);
+            thread::sleep(Duration::from_micros(1300));
+            plugin.read_down(&mut down);
+        }
+    };
+    blocks(&mut plugin, 10);
+    let dir =
+        std::env::temp_dir().join(format!("gachi-engine-test-recstall-{}", std::process::id()));
+    let opts = RecOptions {
+        prefix: "test".into(),
+        format: crate::RecFormat::Wav { bits: 16 },
+        mix: false,
+    };
+    engine
+        .start_recording(dir.clone(), opts, Arc::new(Mutex::new(HashMap::new())))
+        .expect("the plugin is there");
+    blocks(&mut plugin, 100);
+    let t = Instant::now();
+    thread::sleep(Duration::from_millis(600));
+    let gap = t.elapsed().as_secs_f64();
+    blocks(&mut plugin, 100);
+    thread::sleep(Duration::from_millis(50));
+    let r = engine.stop_recording().expect("recording").expect("saved");
+    drop(plugin);
+    let frames = hound::WavReader::open(&r.files[0]).unwrap().duration() as f64;
+    let _ = std::fs::remove_dir_all(&dir);
+    // 200 blocks of 64 (give or take the one the recording started in) and the stop
+    let want = 200.0 * 64.0 + gap * 48_000.0;
+    assert!(
+        (frames - want).abs() < 0.03 * 48_000.0,
+        "{frames} frames, {want:.0} expected"
+    );
+}

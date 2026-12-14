@@ -7,6 +7,12 @@ use super::*;
 #[cfg(windows)]
 pub(super) const STALE_BACKLOG: usize = 4096;
 
+/// No block for this long (or three blocks' time, if longer) is the DAW having stopped
+/// processing (its transport, a dialog, a plugin scan), not a late block: see
+/// `OutputProcessor::after_stall`.
+#[cfg(windows)]
+const STALL: Duration = Duration::from_millis(100);
+
 #[cfg(not(windows))]
 pub(super) fn start_bridge(
     _: &EngineConfig,
@@ -63,7 +69,18 @@ pub(super) fn start_bridge(
         let (end, stop) = (end.clone(), stop.clone());
         thread::Builder::new()
             .name("gachi-bridge".into())
-            .spawn(move || run_bridge(&end, input, output, &stop, &params, hold_rx, sink))
+            .spawn(move || {
+                run_bridge(
+                    &end,
+                    sample_rate,
+                    input,
+                    output,
+                    &stop,
+                    &params,
+                    hold_rx,
+                    sink,
+                )
+            })
             .map_err(|e| EngineError::Thread(e.to_string()))?
     };
     let name = gachi_lang::tr!("audio.daw_gachi_plugin");
@@ -90,8 +107,10 @@ pub(super) fn start_bridge(
 /// same number of frames (output processing) and hand the mix straight back, so the plugin
 /// can play it in the same DAW block.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_bridge(
     end: &gachi_bridge::AppEnd,
+    sample_rate: u32,
     mut input: InputProcessor,
     mut output: OutputProcessor,
     stop: &AtomicBool,
@@ -106,6 +125,7 @@ pub(super) fn run_bridge(
     }
     let mut up = vec![0f32; CHUNK * 2];
     let mut down = vec![0f32; CHUNK * 2];
+    let mut last_block: Option<Instant> = None;
     while !stop.load(Relaxed) {
         // (muted, or your own sound switched off in the app: the plugin plays none of it)
         let own = !params.muted.load(Relaxed) && params.own_on.load(Relaxed);
@@ -115,6 +135,17 @@ pub(super) fn run_bridge(
             // still happens. A recording stopped here waited for a block that never came,
             // failed, and kept the next one from starting
             output.apply_commands();
+            continue;
+        }
+        let (rate, _) = end.format();
+        if rate != 0 && rate != sample_rate {
+            // the DAW runs another rate than this engine (a plugin at 44.1 kHz came to an
+            // app waiting at 48): its blocks, sent and recorded as ours, played at the wrong
+            // pitch and speed until the engine was opened anew at it (`driver_check`). Not
+            // taken meanwhile: the plugin plays its own sound
+            end.skip_up_to_latest(0);
+            output.apply_commands();
+            last_block = None;
             continue;
         }
         if end.up_available() > STALE_BACKLOG {
@@ -138,6 +169,18 @@ pub(super) fn run_bridge(
             } else {
                 n
             } as u32;
+            // the first block after a stop of the DAW: what came from the others meanwhile
+            // is old, and the recording has a gap to fill
+            let now = Instant::now();
+            if let Some(gap) = last_block.replace(now).map(|t| now - t) {
+                // (in the engine's frames, which the recording counts in)
+                let rate = sample_rate as f64;
+                if gap > STALL.max(Duration::from_secs_f64(3.0 * frames as f64 / rate)) {
+                    let missed = (gap.as_secs_f64() * rate) as u64;
+                    tracing::info!(?gap, "the DAW processes again");
+                    output.after_stall(missed.saturating_sub(frames as u64));
+                }
+            }
             let t = input.cb.load.begin();
             input.cb.record(frames);
             input.process(&up[..n * 2]);

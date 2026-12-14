@@ -126,6 +126,22 @@ pub(super) struct OutputProcessor {
 }
 
 impl OutputProcessor {
+    /// The DAW stopped processing for a while and goes on (see `run_bridge`). What came
+    /// from the others meanwhile waited in their rings: old sound now, which played on as if
+    /// it were new (the start of the stop, a stop's length late). It goes, and their
+    /// buffers start anew with what comes next. A recording keeps time: `missed` frames of
+    /// silence (the writer fills the gap), so that its files match the clock and the time
+    /// shown.
+    pub(super) fn after_stall(&mut self, missed: u64) {
+        for p in self.peers.iter_mut().flatten() {
+            while p.rx.pop().is_ok() {}
+            p.jitter.start_over();
+        }
+        if let Some(rec) = self.rec.as_mut() {
+            rec.pos += missed;
+        }
+    }
+
     pub(super) fn apply_commands(&mut self) {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {

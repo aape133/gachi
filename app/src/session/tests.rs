@@ -161,6 +161,63 @@ fn the_same_pc_is_known_by_its_addresses() {
     assert!(same_pc(&a(&["192.168.0.7:1"]), &a(&["192.168.0.7:2"])));
 }
 
+/// A loss is reported once: while nothing new is measured (the peer's audio stopped,
+/// only room messages come), no report goes out.
+#[test]
+fn the_same_loss_is_not_reported_twice() {
+    use super::tuning::fresh_loss;
+    let mut st = gachi_net::PeerNetStats {
+        raw_loss_recent_pct: 3.0,
+        loss_windows: 4,
+        ..Default::default()
+    };
+    let mut told = 0;
+    assert_eq!(fresh_loss(&st, &mut told), Some(3.0));
+    assert_eq!(fresh_loss(&st, &mut told), None, "the same figure again");
+    assert_eq!(fresh_loss(&st, &mut told), None);
+    st.loss_windows += 1;
+    st.raw_loss_recent_pct = 0.0;
+    assert_eq!(fresh_loss(&st, &mut told), Some(0.0), "measured anew");
+}
+
+/// Only the answer to the latest request for the code's connection, in the same room, as
+/// its host, is taken.
+#[test]
+fn an_answer_about_the_code_is_taken_only_by_its_request() {
+    use super::room::{gate_wanted, GateTicket};
+    let t = GateTicket { session: 3, ask: 2 };
+    assert!(
+        gate_wanted(t, 3, 2, true),
+        "the latest request, the same room, its host"
+    );
+    assert!(
+        !gate_wanted(t, 3, 3, true),
+        "a newer one since (turned off, opened anew)"
+    );
+    assert!(!gate_wanted(t, 4, 2, true), "another room since");
+    assert!(!gate_wanted(t, 3, 2, false), "no longer its host");
+}
+
+/// A new host whose clock began after the metronome did keeps its bars where they were.
+#[test]
+fn a_new_host_keeps_the_bars() {
+    use super::metronome::bars_from_zero;
+    // 120 BPM in 4: a bar is 2 s. Beat 0 1.2 s before our clock began
+    let (start, count_in) = bars_from_zero(-1_200_000, 120.0, 4, 0);
+    assert_eq!(start, 800_000, "one bar on");
+    assert_eq!(count_in, 0);
+    // the bars of count-in gone by are gone
+    assert_eq!(bars_from_zero(-1_200_000, 120.0, 4, 2), (800_000, 1));
+    // further back, and a tempo with no whole µs to a bar: still on a bar line
+    let (start, _) = bars_from_zero(-7_654_321, 97.0, 3, 0);
+    let bar = 60_000_000.0 / 97.0 * 3.0;
+    let bars = (start as f64 + 7_654_321.0) / bar;
+    assert!((bars - bars.round()).abs() < 1e-5, "{bars} bars");
+    assert!((start as f64) < bar);
+    // already on our clock: as it was
+    assert_eq!(bars_from_zero(5_000, 120.0, 4, 1), (5_000, 1));
+}
+
 /// A newcomer we never got through to, or a member gone silent, keeps its seat with us
 /// but not in the connection server's count; coming back, the same PC takes it again.
 #[test]
@@ -520,6 +577,7 @@ fn entry(now: Instant) -> PeerEntry {
         copies_worse: 0,
         copies_blocked: None,
         copies_hold: COPIES_HOLD,
+        reported_loss: 0,
         last_loss: None,
         clean_since: None,
     }

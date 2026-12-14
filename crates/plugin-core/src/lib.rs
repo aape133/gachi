@@ -174,6 +174,18 @@ impl Core {
             block.pass();
             return Outcome::Passed;
         };
+        // another instance has taken the bridge over (this one was bypassed, or its track
+        // not processed, for a moment): its sound is not ours to send, nor its format ours
+        // to tell. It went on giving the app its own rate and block size every block, and
+        // played only its own sound at the app's level, until the background thread let
+        // the bridge go: now its sound passes through, as with no app
+        if !end.owns() {
+            self.link.well.store(false, Relaxed);
+            drop(guard);
+            a.own = 1.0;
+            block.pass();
+            return Outcome::Passed;
+        }
         block.read_into(&mut a.up);
         exchange(&mut a, end, n);
         let own = if own { end.own_gain() } else { 0.0 };

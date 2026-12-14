@@ -50,6 +50,18 @@ pub(super) fn copies_wanted(raw_loss: f32, last_loss_ago: Option<Duration>) -> O
     }
 }
 
+/// The loss to report to a peer: its figure, if measured anew since the last report
+/// (`reported`: the windows told of). While its audio stopped and only room messages came,
+/// the last figure went out every 2 s as a fresh one: each one a loss that repeats, which
+/// switched the copies on (or kept them on) for 5 minutes, with nothing lost.
+pub(super) fn fresh_loss(st: &gachi_net::PeerNetStats, reported: &mut u32) -> Option<f32> {
+    if st.loss_windows == *reported {
+        return None;
+    }
+    *reported = st.loss_windows;
+    Some(st.raw_loss_recent_pct)
+}
+
 /// Loss (percent) with copies on that is clearly worse than the loss before them: more
 /// than double, and at least 2 points more.
 pub(super) fn copies_hurt(before: f32, now: f32) -> bool {
@@ -322,19 +334,22 @@ impl Session {
         }
     }
 
-    /// Every ~2 s: tell each peer how much of its audio goes missing on the way to us.
-    pub(super) fn send_link_reports(&self) {
-        for (&id, p) in &self.peers {
+    /// Every ~2 s: tell each peer how much of its audio goes missing on the way to us,
+    /// when that has been measured anew since the last report (see `fresh_loss`).
+    pub(super) fn send_link_reports(&mut self) {
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        for id in ids {
+            let Some(st) = self.net.stats(id) else {
+                continue;
+            };
+            let Some(p) = self.peers.get_mut(&id) else {
+                continue;
+            };
             if p.route.is_none() || p.lost {
                 continue;
             }
-            if let Some(st) = self.net.stats(id) {
-                self.send_to(
-                    id,
-                    &PeerMsg::LinkReport {
-                        raw_loss: st.raw_loss_recent_pct,
-                    },
-                );
+            if let Some(raw_loss) = fresh_loss(&st, &mut p.reported_loss) {
+                self.send_to(id, &PeerMsg::LinkReport { raw_loss });
             }
         }
     }

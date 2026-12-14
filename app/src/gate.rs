@@ -225,7 +225,7 @@ async fn take_over_inner(app: AppHandle) {
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut wait = Duration::from_millis(300);
     loop {
-        let (server, code, key, max, members, locked) = {
+        let (server, code, key, max, members, locked, ticket) = {
             let mut guard = state.session.lock().await;
             let Some(s) = guard.as_mut() else { return };
             // (cut off from the room: it has another host by now, and its code is theirs.
@@ -243,11 +243,12 @@ async fn take_over_inner(app: AppHandle) {
                 s.room_state.max_peers,
                 s.seated_count(),
                 locked,
+                s.ask_gate(),
             )
         };
         match open(&app, &server, Some(code.clone()), key, max, members, locked).await {
             Ok(o) => {
-                install(&app, o).await;
+                install(&app, o, ticket).await;
                 return;
             }
             Err((ErrorKind::CodeTaken, _)) => {
@@ -255,9 +256,10 @@ async fn take_over_inner(app: AppHandle) {
                 match open(&app, &server, None, None, max, members, locked).await {
                     Ok(o) => {
                         let new = o.code.clone();
-                        install(&app, o).await;
-                        let new = gachi_proto::code::display(&new);
-                        notice(&app, gachi_lang::tr!("code.room_code_changed", new));
+                        if install(&app, o, ticket).await {
+                            let new = gachi_proto::code::display(&new);
+                            notice(&app, gachi_lang::tr!("code.room_code_changed", new));
+                        }
                     }
                     Err((_, e)) => notice(&app, gachi_lang::tr!("code.couldnt_reopen_room", e)),
                 }
@@ -275,11 +277,35 @@ async fn take_over_inner(app: AppHandle) {
     }
 }
 
-/// Stores a freshly opened connection in the session and tells the room.
-pub async fn install(app: &AppHandle, o: Opened) {
+/// Stores a freshly opened connection in the session and tells the room, if it is still
+/// the one asked for by `ticket` (see `Session::ask_gate`); whether it was.
+///
+/// Opening takes a moment, and the room may have moved on meanwhile: left for another
+/// (whose code, host or not, then became this one), its code turned off, opened anew, or
+/// its host now someone else. Taken anyway, the answer put the old room's code into the
+/// new one, or turned a code back on that the host had just turned off.
+pub async fn install(app: &AppHandle, o: Opened, ticket: crate::session::GateTicket) -> bool {
     let state = app.state::<AppState>();
     let mut guard = state.session.lock().await;
-    let Some(s) = guard.as_mut() else { return };
+    if !guard.as_ref().is_some_and(|s| s.wants_gate(ticket)) {
+        tracing::info!("a room code's connection came after it was no longer wanted");
+        // the code turned off meanwhile: off at the server too (a code still wanted by a
+        // newer request, or a room left, is left to that request, or to whoever takes the
+        // room over; the connection just ends)
+        let off = guard
+            .as_ref()
+            .is_some_and(|s| s.is_host && !s.room_state.open && s.gate.is_none());
+        drop(guard);
+        if off {
+            o.gate.send(ToWorker::Close);
+            // (a moment for it to go out before the connection is dropped)
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        return false;
+    }
+    let Some(s) = guard.as_mut() else {
+        return false;
+    };
     s.room_state.code = o.code;
     s.room_state.host_key = Some(o.host_key);
     s.room_state.open = true;
@@ -288,6 +314,7 @@ pub async fn install(app: &AppHandle, o: Opened) {
     s.code_since = Some(Instant::now());
     s.broadcast_room_state();
     let _ = app.emit("room", s.room_view());
+    true
 }
 
 /// Host: turn the code on/off, change the room size, or swap to a new code.
@@ -299,7 +326,7 @@ pub async fn configure(
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     // apply what needs no network first
-    let (server, code, key, max, members, want_open, reconnect, locked) = {
+    let (server, code, key, max, members, want_open, reconnect, locked, ticket) = {
         let mut guard = state.session.lock().await;
         let s = guard
             .as_mut()
@@ -333,6 +360,8 @@ pub async fn configure(
             s.room_state.host_key = None;
         }
         let reconnect = want_open && (s.gate.is_none());
+        // (the code turned on, off or anew: what an earlier request still brings is not taken)
+        let ticket = (open_code.is_some() || new_code).then(|| s.ask_gate());
         s.broadcast_room_state();
         let _ = app.emit("room", s.room_view());
         let code = (!new_code).then(|| s.room_state.code.clone());
@@ -346,14 +375,22 @@ pub async fn configure(
             want_open,
             reconnect,
             locked,
+            ticket,
         )
     };
     if !want_open || !reconnect {
         return Ok(());
     }
+    let ticket = match ticket {
+        Some(t) => t,
+        None => match state.session.lock().await.as_mut() {
+            Some(s) => s.ask_gate(),
+            None => return Ok(()),
+        },
+    };
     match open(&app, &server, code, key, max, members, locked).await {
         Ok(o) => {
-            install(&app, o).await;
+            install(&app, o, ticket).await;
             Ok(())
         }
         Err((ErrorKind::CodeTaken, _)) => {
@@ -362,9 +399,10 @@ pub async fn configure(
                 .await
                 .map_err(|(_, e)| e)?;
             let new = o.code.clone();
-            install(&app, o).await;
-            let new = gachi_proto::code::display(&new);
-            notice(&app, gachi_lang::tr!("code.another_room_has", new));
+            if install(&app, o, ticket).await {
+                let new = gachi_proto::code::display(&new);
+                notice(&app, gachi_lang::tr!("code.another_room_has", new));
+            }
             Ok(())
         }
         Err((_, e)) => Err(e),
