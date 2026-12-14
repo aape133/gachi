@@ -705,6 +705,23 @@ fn long_silence_in_a_wav_is_a_hole_that_reads_as_zeros() {
     let _ = sparse;
 }
 
+/// A file there already (another PC's, recording into the same shared folder) is never
+/// written over: making one of the same name fails, and the file is as it was.
+#[test]
+fn a_file_already_there_is_never_written_over() {
+    for format in [RecFormat::Wav { bits: 16 }, RecFormat::Flac { bits: 16 }] {
+        let path = temp("there-already");
+        std::fs::write(&path, b"someone else's mix").unwrap();
+        assert!(
+            Sink::create(&path, format, 2, 48_000).is_err(),
+            "{format:?}"
+        );
+        let kept = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(kept, b"someone else's mix", "{format:?}: as it was");
+    }
+}
+
 /// A WAV file cut off right after a hole (the app going down, the file never finished):
 /// as long as its header says, as one with the zeros written would be.
 #[test]

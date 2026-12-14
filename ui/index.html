@@ -49,7 +49,6 @@
         <section class="card action-card" aria-labelledby="join-title">
           <div class="card-head">
             <h2 id="join-title" data-i18n="home.join">Join</h2>
-            <p class="note" data-i18n="home.enter_code_host">Enter the 6-character room code from the host.</p>
           </div>
           <div class="code-wrap" id="code-wrap">
             <div class="code-boxes" aria-hidden="true">
@@ -74,7 +73,6 @@
         <section class="card action-card" aria-labelledby="create-title">
           <div class="card-head">
             <h2 id="create-title" data-i18n="home.create_room">Create room</h2>
-            <p class="note" data-i18n="home.room_makes_code">A room gets a code. Send it to the people you play with.</p>
           </div>
           <label class="field"><span data-i18n="home.room_name">Room name</span>
             <input class="input" id="create-name" placeholder="e.g. Friday jam" maxlength="24" autocomplete="off" spellcheck="false" data-i18n-placeholder="home.e_g_friday"></label>
@@ -151,7 +149,7 @@
           </div>
           <div class="hr"></div>
           <div class="menu-row"><span class="label" data-i18n="room.my_click_volume">My click volume</span><input type="range" id="metro-vol" min="0" max="100" step="1" style="flex:1"><span class="num" id="metro-vol-menu-val" style="width:36px;text-align:right;font-size:12px"></span></div>
-          <p class="note" data-i18n="room.off_bpm_time">On/off, BPM, time and count-in apply to the whole room. The volume is yours alone.</p>
+          <p class="note" data-i18n="room.off_bpm_time">Everything but the volume applies to everyone.</p>
         </div>
       </div>
       <span class="vsep"></span>
@@ -165,7 +163,6 @@
           <label class="menu-switch"><span data-i18n="room.also_save_full">Also save a mix (you included)</span><input type="checkbox" class="switch" id="rec-mix"></label>
           <p class="note" id="rec-mix-note"></p>
           <p class="note" id="rec-note"></p>
-          <p class="note" id="rec-locked" hidden data-i18n="room.format_cant_change">The format can't change while recording.</p>
           <button class="btn" id="rec-open" data-i18n="room.open_recordings_folder">Open recordings folder</button>
         </div>
       </div>
@@ -234,7 +231,7 @@
   <div class="modal sm" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="pw-title">
     <div class="modal-head"><h3 id="pw-title" data-i18n="home.password">Password</h3><button class="ibtn sm" data-close data-icon="x" title="Close" data-i18n-title="room.close" data-i18n-aria="room.close"></button></div>
     <form class="modal-body" id="pw-form">
-      <p class="note" id="pw-note" data-i18n="dialog.room_has_password">This room has a password. Enter the one the host gave you.</p>
+      <p class="note" id="pw-note" data-i18n="dialog.room_has_password">Enter the room's password.</p>
       <input class="input" id="pw-input" data-first type="password" autocomplete="new-password" maxlength="64" placeholder="Password" data-i18n-placeholder="home.password">
       <button class="btn primary lg" type="submit" data-i18n="home.join_2">Join</button>
     </form>
@@ -303,7 +300,7 @@
       <div class="hr"></div>
       <div class="safety-head"><span class="label" data-i18n="dialog.security_check_code">Security check code</span><span class="safety-code mono" id="safety-code"></span></div>
       <p class="note warn" id="safety-behind" hidden></p>
-      <p class="note faint" data-i18n="dialog.if_everyone_sees">If everyone sees the same numbers, no one is listening in between.</p>
+      <p class="note faint" data-i18n="dialog.if_everyone_sees">The same numbers for everyone: no one is listening in.</p>
     </div>
   </div>
 </div>
@@ -342,7 +339,6 @@
             <div class="v"><select class="select grow" id="set-input" aria-label="Input channel" data-i18n-aria="settings.input_channel"></select></div>
             <span class="k top" id="ch-k" data-i18n="settings.channel_signal">Channel signal</span>
             <div class="v"><div class="ch-meters" id="ch-meters"></div></div>
-            <p class="note" id="ch-note" data-i18n-html="settings.make_sound_bar">Make a sound and a bar rises on the channel the signal comes in on.</p>
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_listen">Listening</h4>
@@ -350,7 +346,6 @@
             <div class="v" data-device-only><select class="select grow" id="set-output" aria-label="Output channel" data-i18n-aria="settings.output_channel"></select></div>
             <span class="k" data-i18n="settings.metronome_volume">Metronome volume</span>
             <div class="v"><input type="range" id="set-metro-vol" min="0" max="100" step="1" class="grow" aria-label="Metronome volume" data-i18n-aria="settings.metronome_volume"><span class="num" id="metro-vol-val" style="width:40px;text-align:right;font-size:12px"></span></div>
-            <p class="note" data-i18n="settings.only_hear_click">Only you hear the click; it isn't sent to the others.</p>
             <span class="k" data-i18n="settings.test">Test</span>
             <div class="v"><div class="test-meter" id="set-meter"><i></i></div><button class="btn" id="test-tone"><span data-icon="headphones"></span><span data-i18n="settings.test_tone">Test tone</span></button></div>
           </div>
@@ -374,13 +369,12 @@
             <h4 data-i18n="card.sending">Sending</h4>
             <span class="k" data-i18n="settings.sound_quality">Sound quality</span>
             <div class="v"><div class="seg mono" data-key="quality"><button data-v="pcm16">16bit</button><button data-v="pcm24">24bit</button></div><span class="num note" id="q-bw"></span></div>
-            <p class="note" id="q-note"></p>
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_my_room">My room</h4>
             <span class="k" data-i18n="settings.show_nearby">Show nearby</span>
             <div class="v"><input type="checkbox" class="switch" id="set-nearby" aria-label="Show my room on the same network" data-i18n-aria="settings.show_my_room"></div>
-            <p class="note" data-i18n="settings.when_host_room">When you host, your room appears on the home screen of people on the same router.</p>
+            <p class="note" data-i18n="settings.when_host_room">People on the same router see your room.</p>
           </div>
           <details class="fold" id="net-advanced">
             <summary><span class="fold-title" data-i18n="settings.advanced">Advanced</span><span class="fold-hint"><span data-i18n="settings.jitter_buffer">Jitter buffer</span> · <span data-i18n="settings.packet_size">Packet size</span> · <span data-i18n="settings.encryption">Encryption</span> · <span data-i18n="settings.fixed_port">Fixed port</span></span><span class="fold-chev" data-icon="chevron-down"></span></summary>
@@ -394,16 +388,16 @@
             <p class="note" id="jb-note"></p>
             <span class="k" data-i18n="settings.packet_size">Packet size</span>
             <div class="v"><div class="seg" data-key="packetSize" data-num><button data-v="0" data-i18n="settings.auto_recommended">Auto (recommended)</button><button class="mono" data-v="16">16</button><button class="mono" data-v="32">32</button><button class="mono" data-v="64">64</button></div><span class="num note" id="pkt-ms"></span></div>
-            <p class="note" data-i18n="settings.auto_sends_one">Auto sends one packet per device buffer.</p>
+            <p class="note" data-i18n="settings.auto_sends_one">Auto follows the device buffer.</p>
             <span class="k" data-i18n="settings.encryption">Encryption</span>
             <div class="v"><div class="seg" data-key="cipher"><button data-v="hardware" data-i18n="settings.enc_hardware">Hardware (recommended)</button><button data-v="software" data-i18n="settings.enc_software">Software</button></div></div>
-            <p class="note" data-i18n="settings.enc_note">Hardware uses the processor's AES (AES-256), software ChaCha20. Both are as strong.</p>
+            <p class="note" data-i18n="settings.enc_note">Both are as strong.</p>
             <span class="k" data-i18n="settings.fixed_port">Fixed port</span>
             <div class="v">
               <input type="checkbox" class="switch" id="set-fixed-port" aria-label="Fixed port for direct connections" data-i18n-aria="settings.fixed_port_direct">
               <input class="input num" id="set-port" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" style="width:84px" aria-label="UDP port (1024–65535)" data-i18n-aria="settings.udp_port_1024" hidden>
             </div>
-            <p class="note" data-i18n-html="settings.turn_when_router">Turn this on when your router has no UPnP or it's off.</p>
+            <p class="note" data-i18n-html="settings.turn_when_router">Turn this on when your router has no UPnP.</p>
           </div>
           </details>
         </div>
@@ -427,21 +421,20 @@
             <h4 data-i18n="settings.g_recording">Recording</h4>
             <span class="k" data-i18n="settings.rec_folder">Save to</span>
             <div class="v"><input class="input grow rec-dir" id="set-rec-dir" readonly aria-label="Save to" data-i18n-aria="settings.rec_folder"><button class="btn sm" id="rec-dir-pick" data-i18n="settings.rec_folder_change">Change…</button><button class="btn sm" id="rec-dir-open" data-i18n="settings.rec_folder_open">Open</button></div>
-            <p class="note"><span data-i18n="settings.rec_folder_note">Each recording gets its own date-and-time folder inside this one.</span> <button class="link-btn" type="button" id="rec-dir-reset" hidden data-i18n="settings.rec_folder_default">Use the default folder</button></p>
+            <p class="note" hidden><button class="link-btn" type="button" id="rec-dir-reset" data-i18n="settings.rec_folder_default">Use the default folder</button></p>
             <p class="note" id="rec-dir-missing" hidden data-i18n="settings.rec_folder_missing_note">This folder isn't there right now. It'll be made when you start recording.</p>
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_performance">Performance</h4>
             <span class="k" data-i18n="settings.hardware_acceleration">Hardware acceleration</span>
             <div class="v"><input type="checkbox" class="switch" id="set-gpu" aria-label="Hardware acceleration (GPU)" data-i18n-aria="settings.hardware_acceleration_gpu"></div>
-            <p class="note" data-i18n="settings.draws_window_graphics">Draws the window with the graphics card.</p>
+            <p class="note" data-i18n="settings.draws_window_graphics">Turn it off if the screen flickers or breaks up.</p>
             <div class="restart-box" id="gpu-restart" hidden><span data-i18n="settings.applies_after_restart">Applies after a restart.</span><button class="btn primary sm" id="gpu-restart-btn" data-i18n="settings.restart_now">Restart now</button></div>
           </div>
           <div class="form">
             <h4 data-i18n="settings.g_updates">Updates and troubleshooting</h4>
             <span class="k" data-i18n="settings.check_updates">Check for updates</span>
             <div class="v"><input type="checkbox" class="switch" id="set-updates" aria-label="Check for a new version at start" data-i18n-aria="settings.check_new_version"></div>
-            <p class="note" data-i18n="settings.start_app_asks">At start, the app asks GitHub once whether a new version is out.</p>
             <span class="k" data-i18n="settings.diag_log">Diagnostic log</span>
             <div class="v"><input type="checkbox" class="switch" id="set-verbose" aria-label="Detailed diagnostic log" data-i18n-aria="settings.detailed_diagnostic_log"><span class="spacer"></span><button class="btn sm" id="open-logs" data-i18n="settings.open_log_folder">Open log folder</button></div>
             <p class="note" data-i18n="settings.turn_only_when">Turn on only when looking into a problem.</p>
@@ -481,13 +474,13 @@
             <div><div class="about-name">gachi</div><div class="about-ver"><span data-i18n="settings.version">Version</span> <span id="about-version"></span></div></div>
           </div>
           <p class="note" data-i18n="settings.tagline">Play together with friends over the internet, peer to peer.</p>
+          <button class="btn" id="open-features" type="button" data-i18n="settings.feature_guide">Feature guide</button>
           <div class="hr"></div>
           <button class="btn" id="update-check" type="button" data-i18n="settings.check_updates">Check for updates</button>
           <p class="note" id="update-result" role="status" hidden></p>
         </aside>
       </div>
     </div>
-    <div class="modal-foot" data-i18n="settings.changes_apply_right">Changes apply right away</div>
   </div>
 </div>
 

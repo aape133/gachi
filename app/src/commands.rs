@@ -82,6 +82,28 @@ pub fn open_repo() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Opens the feature guide in the browser: FEATURES.md on GitHub, in the app's language
+/// (one of these addresses only: the page cannot ask for another).
+#[tauri::command]
+pub fn open_features() -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(features_url(gachi_lang::get()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The feature guide in `lang` (a language code, "ko-KR"): FEATURES.md is Korean, the
+/// others FEATURES_en.md, FEATURES_ja.md; English for any other.
+fn features_url(lang: &str) -> String {
+    let file = match lang.get(..2) {
+        Some("ko") => "FEATURES.md",
+        Some("ja") => "FEATURES_ja.md",
+        _ => "FEATURES_en.md",
+    };
+    format!("{REPOSITORY}/blob/main/{file}")
+}
+
 /// Is a newer version out? (asks GitHub for the latest release; see `update`)
 #[tauri::command]
 pub async fn check_update() -> Result<Option<crate::update::Update>, String> {
@@ -167,4 +189,21 @@ pub fn open_logs() -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The feature guide opens in the app's language: Korean, Japanese, English for
+    /// the rest; always on the project's own page.
+    #[test]
+    fn the_feature_guide_is_in_the_app_s_language() {
+        let at = |f: &str| format!("https://github.com/aape133/gachi/blob/main/{f}");
+        assert_eq!(features_url("ko-KR"), at("FEATURES.md"));
+        assert_eq!(features_url("ja-JP"), at("FEATURES_ja.md"));
+        assert_eq!(features_url("en-US"), at("FEATURES_en.md"));
+        assert_eq!(features_url("de"), at("FEATURES_en.md"));
+        assert_eq!(features_url(""), at("FEATURES_en.md"));
+    }
 }

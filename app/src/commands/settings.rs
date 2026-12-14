@@ -119,8 +119,8 @@ pub(super) async fn reopen_in_room(
     // (with the session let go: the room can be used while the driver closes
     // and opens; see `session::reopen`)
     let (rec, opened) = session::reopen(app, s.clone(), self_ui).await;
-    if let Some(rec) = rec {
-        let _ = app.emit("recording", recording_json(rec));
+    if let Some((session, rec)) = rec {
+        let _ = app.emit("recording", recording_event(rec, session));
     }
     match opened {
         Ok(summary) => session::notice(app, gachi_lang::tr!("app.audio_settings_applied", summary)),

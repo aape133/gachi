@@ -361,6 +361,7 @@ fn main() {
             commands::take_levels,
             commands::open_logs,
             commands::open_repo,
+            commands::open_features,
             commands::window_ready,
             commands::app_version,
             commands::check_update,

@@ -106,7 +106,7 @@ pub async fn reopen(
     settings: Settings,
     self_ui: SelfUi,
 ) -> (
-    Option<Result<RecordingResult, String>>,
+    Option<(u64, Result<RecordingResult, String>)>,
     Result<String, String>,
 ) {
     let state = app.state::<AppState>();
@@ -143,6 +143,8 @@ pub async fn reopen(
     })
     .await
     .unwrap_or_else(|e| (None, Err(e.to_string())));
+    // (said with its room: see `recording_event`)
+    let rec = rec.map(|r| (id, r));
     let mut guard = state.session.lock().await;
     match guard.as_mut() {
         Some(s) if s.id == id => {
@@ -187,8 +189,8 @@ pub(super) async fn reopen_after_check(app: AppHandle, changed: bool) {
     };
     let (rec, opened) = reopen(&app, settings, self_ui).await;
     let recorded = rec.is_some();
-    if let Some(rec) = rec {
-        let _ = app.emit("recording", crate::commands::recording_json(rec));
+    if let Some((session, rec)) = rec {
+        let _ = app.emit("recording", crate::commands::recording_event(rec, session));
     }
     match opened {
         Ok(summary) => {
@@ -396,36 +398,33 @@ impl Session {
     /// `recording_names`), of the tracks picked on the cards.
     pub fn start_recording(
         &mut self,
-        base: PathBuf,
+        dir: PathBuf,
+        prefix: String,
         format: gachi_engine::RecFormat,
         mix: bool,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(), String> {
         let engine = self
             .engine
             .as_mut()
             .ok_or_else(|| gachi_lang::tr!("room.audio_device_not"))?;
-        let (folder, prefix) = recording_names(
-            &self.room_state.name,
-            &self.room_state.code,
-            crate::clock::LocalTime::now(),
-        );
-        // (a second recording in the same minute)
-        let mut dir = base.join(&folder);
-        let mut n = 2;
-        while dir.exists() && n < 100 {
-            dir = base.join(format!("{folder} ({n})"));
-            n += 1;
-        }
         engine.start_recording(
-            dir.clone(),
+            dir,
             gachi_engine::RecOptions {
                 prefix,
                 format,
                 mix,
             },
             self.rec_names.clone(),
-        )?;
-        Ok(dir)
+        )
+    }
+
+    /// A recording started now: its folder's name and its files' (see `recording_names`).
+    pub fn recording_names_now(&self) -> (String, String) {
+        recording_names(
+            &self.room_state.name,
+            &self.room_state.code,
+            crate::clock::LocalTime::now(),
+        )
     }
 
     pub fn stop_recording(&mut self) -> Option<Result<RecordingResult, String>> {

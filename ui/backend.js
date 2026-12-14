@@ -169,7 +169,9 @@
         // the app may have been opened by an invite link
         invoke('take_pending_join').then((code) => code && window.gachiJoin?.(code));
       });
-      this.refreshDevices();
+      // (none found: asked once more, a moment later, before the home screen says to install
+      // a driver; see `refreshDevices`)
+      this.refreshDevices({ again: true });
       this._pollLevels();
       listen('join-link', (e) => {
         invoke('take_pending_join');
@@ -209,9 +211,18 @@
     getDevices() { return this._devices.devices || []; }
     /** an ASIO driver is installed (else the home screen says how to get one) */
     hasAsio() { return !this.devicesLoaded || this._devices.hasAsio; }
-    /** lists the ASIO drivers again (after installing one) */
-    async refreshDevices() {
-      this._devices = await this._invoke('list_devices');
+    /** lists the ASIO drivers again (after installing one). `again`: none found, asked once
+     *  more 2 s later first. Right after an install, the gachi the installer had just closed
+     *  could still hold the driver: the first listing found nothing, the device opened fine
+     *  a moment later, and the home screen asked to install a driver (and the settings had
+     *  no device) until "check again" was pressed. */
+    async refreshDevices({ again = false } = {}) {
+      let found = await this._invoke('list_devices');
+      if (again && !found?.hasAsio) {
+        await wait(2000);
+        found = await this._invoke('list_devices');
+      }
+      this._devices = found;
       this.devicesLoaded = true;
       this.emit('settings', this.getSettings());
       return this._devices.hasAsio;
@@ -267,15 +278,20 @@
     stayOpen() { return this.call('stay_open'); }
     /** the ASIO driver's own settings window */
     openControlPanel() { return this.call('open_control_panel'); }
-    setRecording(on) { return this.call('set_recording', { on }); }
+    /** `session`: only that room (`room.session`), not one entered since */
+    setRecording(on, session) { return this.call('set_recording', { on, session: session ?? null }); }
     playTestTone() { return this.call('play_test_tone'); }
-    openRecordings() { return this.call('open_recordings'); }
+    /** `dir`: a recording's own folder, as its "saved" message says it (else the
+     *  recordings folder of the settings) */
+    openRecordings(dir) { return this.call('open_recordings', { dir: dir ?? null }); }
     /** the recordings' folder: { path, picked, missing, defaultPath } */
     recordingsFolder() { return this.call('recordings_folder'); }
     /** Windows' folder picker: → the folder picked (kept already), or null (cancelled) */
     pickRecordingsFolder() { return this.call('pick_recordings_folder'); }
     openLogs() { this.call('open_logs').catch(() => {}); }
     openRepo() { this.call('open_repo').catch(() => {}); }
+    /** the feature guide (FEATURES.md on GitHub, in the app's language) */
+    openFeatures() { this.call('open_features').catch(() => {}); }
     appVersion() { return this.call('app_version'); }
     /** a newer version, if one is out: { version } or null */
     checkUpdate() { return this.call('check_update'); }
@@ -472,13 +488,13 @@
     setMaster(db) { this.master = db; }
     sendChat(_text) { /* would go over the data channel */ }
     setMetronome(m) { this.metronome = m; }
-    async setRecording(on) {
+    async setRecording(on, _session) {
       this.recording = on;
       if (on) { this._recStart = Date.now(); return { recording: true }; }
       return { recording: false, files: this.peers.size + 1, seconds: (Date.now() - this._recStart) / 1000, dir: WORDS.recDir };
     }
     async playTestTone() { /* native: plays a 1 kHz sine on the output */ }
-    async openRecordings() {}
+    async openRecordings(_dir) {}
     async recordingsFolder() {
       const def = 'C:\\Users\\me\\Documents\\gachi\\Recordings';
       const picked = this.settings.recDir || '';
@@ -492,7 +508,8 @@
     }
     openLogs() {}
     openRepo() {}
-    async appVersion() { return '0.12.7'; }
+    openFeatures() {}
+    async appVersion() { return '0.12.8'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

@@ -12,7 +12,7 @@ Free and open source (GPLv3).
 
 **[Download](https://github.com/aape133/gachi/releases/latest)** &nbsp;·&nbsp; [Website](https://gachi.band/en/)
 
-[한국어](README.md) &nbsp;|&nbsp; **English** &nbsp;|&nbsp; [日本語](README.ja.md)
+[한국어](README.md) &nbsp;|&nbsp; **English** &nbsp;|&nbsp; [日本語](README_ja.md)
 
 <br>
 
@@ -37,7 +37,7 @@ Free and open source (GPLv3).
 - **Updates in the app**: when a new version is out, one button downloads and installs it. Only files carrying gachi's signature are installed.
 - **한국어 · English · 日本語**
 
-How it all works in detail is in [FEATURES.md](FEATURES.md) (in Korean).
+How it all works in detail is in [FEATURES_en.md](FEATURES_en.md).
 
 ## Getting started
 
@@ -79,7 +79,7 @@ The installer is not code-signed.
 
 ## Building from source
 
-The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.7` and so on) is the source that release was built from.
+The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.12.8` and so on) is the source that release was built from.
 
 **What you need** (Windows 10 / 11, 64-bit)
 

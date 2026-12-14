@@ -12,7 +12,7 @@
 
 **[내려받기](https://github.com/aape133/gachi/releases/latest)** &nbsp;·&nbsp; [홈페이지](https://gachi.band)
 
-**한국어** &nbsp;|&nbsp; [English](README.en.md) &nbsp;|&nbsp; [日本語](README.ja.md)
+**한국어** &nbsp;|&nbsp; [English](README_en.md) &nbsp;|&nbsp; [日本語](README_ja.md)
 
 <br>
 
@@ -79,7 +79,7 @@
 
 ## 소스에서 빌드하기
 
-앱, VST3 플러그인, 연결 서버의 소스가 모두 이 저장소에 있어요. 릴리스마다 같은 이름의 태그(`v0.12.7` 등)가 그 릴리스를 만든 소스예요.
+앱, VST3 플러그인, 연결 서버의 소스가 모두 이 저장소에 있어요. 릴리스마다 같은 이름의 태그(`v0.12.8` 등)가 그 릴리스를 만든 소스예요.
 
 **준비물** (Windows 10 / 11, 64비트)
 

@@ -54,16 +54,28 @@ static LISTED: std::sync::Mutex<Option<(Vec<DeviceInfo>, u16)>> = std::sync::Mut
 fn asio_listing() -> Option<(Vec<DeviceInfo>, u16)> {
     crate::host_thread::run(crate::host_thread::SLOW, |kept| {
         let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
-        if !kept.busy() {
-            let first = asio_host()
-                .and_then(|h| h.default_input_device())
-                .map(|d| input_channels(&d))
-                .unwrap_or(0);
-            *listed = Some((list_on_this_thread(), first));
+        if kept.busy() {
+            return while_open(&listed);
         }
+        let first = asio_host()
+            .and_then(|h| h.default_input_device())
+            .map(|d| input_channels(&d))
+            .unwrap_or(0);
+        let found = list_on_this_thread();
+        let names: Vec<&str> = found.iter().map(|d| d.label.as_str()).collect();
+        tracing::info!(?names, first_inputs = first, "ASIO drivers listed");
+        *listed = Some((found, first));
         listed.clone()
     })
     .flatten()
+}
+
+/// What is given out while an engine of ours has a driver open (no driver may be loaded to
+/// ask then): the last listing, unless it found none. It could not be so, with one open:
+/// it was taken while the driver was held elsewhere (by the gachi an installer had just
+/// closed). `None`: to be asked again once the engine has closed.
+fn while_open(listed: &Option<(Vec<DeviceInfo>, u16)>) -> Option<(Vec<DeviceInfo>, u16)> {
+    listed.clone().filter(|(found, _)| !found.is_empty())
 }
 
 /// (waits out an engine that is open for a moment: the home screen's reading of the device
@@ -75,6 +87,7 @@ fn asio_listing_soon() -> (Vec<DeviceInfo>, u16) {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    tracing::warn!("ASIO drivers: one stayed open for 3 s with none listed before it; none given");
     Default::default()
 }
 
@@ -434,5 +447,31 @@ mod name_tests {
         );
         // a driver that writes UTF-8 after all
         assert_eq!(driver_text("마이크".as_bytes(), 949), "마이크");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// While an engine of ours has a driver open, a listing that found none is not given out
+    /// again (there is the one open): asked anew once it has closed. One that found drivers
+    /// is, as it was.
+    #[test]
+    fn a_listing_of_none_is_not_given_out_while_a_driver_is_open() {
+        let driver = DeviceInfo {
+            id: "Interface".into(),
+            label: "Interface".into(),
+            has_input: true,
+            has_output: true,
+            inputs: 2,
+            input_names: Vec::new(),
+            outputs: 2,
+            output_names: Vec::new(),
+        };
+        assert!(while_open(&None).is_none(), "never listed");
+        assert!(while_open(&Some((Vec::new(), 0))).is_none(), "listed none");
+        let found = while_open(&Some((vec![driver], 2))).expect("listed one");
+        assert_eq!((found.0.len(), found.1), (1, 2));
     }
 }

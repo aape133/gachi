@@ -470,6 +470,8 @@
     if (metroEarly) { const ev = metroEarly; metroEarly = null; onMetronome(ev); }
   }
 
+  /** the leaving under way (or the last one): a window closed meanwhile waits for it */
+  let leaving = null;
   /** `keepRecent`: offer the room on the home screen, to go back in with one click: when
    *  the room goes on without us (our connection dropped, or we left with others still in
    *  it), not when we were the last one out or were put out */
@@ -483,6 +485,7 @@
     // answered yet)
     const quiet = Promise.resolve(backend.stopSending(session)).then((ok) => ok === true, () => false);
     const left = Promise.resolve(backend.leaveRoom(session));
+    leaving = left.catch(() => null);
     const gone = new Promise((res) => {
       quiet.then((ok) => { if (ok) res(true); });
       left.then(() => res(true), () => quiet.then((ok) => { if (!ok) res(false); }));
@@ -500,12 +503,13 @@
     // (the room's own window: its buttons speak of a room that is no more)
     closeModal($('#modal-invite'));
     setMetro(false, { send: false });
-    // (said once the files are written out, or what went wrong)
+    // (said once the files are written out, or what went wrong; also of one being started
+    // as the room was left: the leaving ended it)
     if (rec.on) {
       setRecUi(false);
       toast(tr('app.recording_saving_left'));
-      left.then((r) => recSaved(r, true), (e) => toast(e.message));
     }
+    if (rec.on || rec.busy) left.then((r) => recSaved(r, true), (e) => toast(e.message));
     closeMenus();
     $('#screen-room').classList.remove('chat-open');
     unread = 0; updateBadge();
@@ -543,7 +547,9 @@
   backend.on('close-wait', async () => {
     toast(tr('app.closing_after_saving'), { kind: 'warn' });
     try {
+      // (a leaving under way: its recording is written out by it, and only then waited for)
       if (room) await leaveRoom();
+      else if (leaving) await leaving;
       if (await backend.waitSaving()) { backend.closeApp(); return; }
     } catch { /* (said where it went wrong) */ }
     backend.stayOpen();
@@ -1504,7 +1510,6 @@
     $('#rec-mix-note').hidden = s.recMix === false;
     $('#rec-mix-note').textContent = tr('rec.mix_holds') + (backend.self.muted ? ' ' + tr('rec.mix_holds_muted') : '');
     $('#rec-menu').classList.toggle('locked', rec.on);
-    $('#rec-locked').hidden = !rec.on;
     // what an hour of one stereo track comes to (a mono one: half)
     const rate = s.sampleRate || 48000;
     const wav = rate * 2 * (bits / 8) * 3600;
@@ -1555,7 +1560,8 @@
       return;
     }
     const el = h(`<div class="msg sys">${esc(tr('rec.recording_saved_n_files', { n: r.files, dir: r.dir || '' }))} <button class="link-btn" type="button">${tr('rec.open_folder')}</button></div>`);
-    $('button', el).addEventListener('click', () => backend.openRecordings?.().catch((e) => toast(e.message)));
+    // (that recording's folder: where it was saved, whatever the settings say now)
+    $('button', el).addEventListener('click', () => Promise.resolve(backend.openRecordings?.(r.dir)).catch((e) => toast(e.message)));
     pushMsg(el);
     if (r.dropped) sysMsg(tr('rec.disk_too_slow', { n: r.dropped }));
   }
@@ -1566,8 +1572,16 @@
     const picked = (backend.self.rec !== false ? 1 : 0) + [...peers.values()].filter((p) => p.rec !== false).length;
     if (want && !picked) { toast(tr('rec.no_one_record')); return; }
     rec.busy = true;
+    // (the room it is for: one left meanwhile is not the room on the screen when it answers)
+    const at = room?.session;
     try {
-      const r = await backend.setRecording(want);
+      const r = await backend.setRecording(want, at);
+      if (room?.session !== at) {
+        // the room was left meanwhile (another one entered, maybe): a stop's files are that
+        // room's, told in a toast; a start, the leaving ended it and tells it
+        if (!want) recSaved(r, true);
+        return;
+      }
       setRecUi(want);
       // the tracks picked, and the mix: what is heard here, picked or not, and our own
       // sound as it is sent (muted: not)
@@ -1576,6 +1590,8 @@
       if (want) toast(tr('rec.recording') + ` · ${recFormatText()} · ` + tracks + mix);
       else recSaved(r);
     } catch (e) {
+      // (a start the leaving overtook: there is nothing to say of it)
+      if (want && room?.session !== at) return;
       toast(e.message);
       if (!want) setRecUi(false);
     } finally {
@@ -1584,7 +1600,12 @@
   }
   // the recording ended on its own: the engine restarted (settings changed), or the files
   // could not be written (a full disk)
-  backend.on('recording', (r) => { setRecUi(false); recSaved(r); });
+  backend.on('recording', (r) => {
+    // (one of a room left meanwhile: told in a toast, the room on the screen left as it is)
+    if (r?.session != null && r.session !== room?.session) { recSaved(r, true); return; }
+    setRecUi(false);
+    recSaved(r);
+  });
   $('#rec-btn').addEventListener('click', toggleRec);
 
   /* ── chat ── */
@@ -1903,7 +1924,7 @@
   function buildChannelMeters(s) {
     const n = inputCount(s);
     const box = $('#ch-meters');
-    box.parentElement.hidden = $('#ch-note').hidden = $('#ch-k').hidden = n <= 2;
+    box.parentElement.hidden = $('#ch-k').hidden = n <= 2;
     const names = inputNames(s);
     const key = `${n}|${names.join(',')}`;
     if (box.dataset.n !== key) {
@@ -2201,6 +2222,7 @@
   $('#set-verbose').addEventListener('change', (e) => backend.updateSettings({ verboseLog: e.target.checked }));
   $('#open-logs').addEventListener('click', () => backend.openLogs());
   $('#open-repo').addEventListener('click', () => backend.openRepo());
+  $('#open-features').addEventListener('click', () => backend.openFeatures());
   $('#gpu-restart-btn').addEventListener('click', () => {
     Promise.resolve(backend.restartApp?.()).catch((e) => toast(e.message));
   });
@@ -2274,15 +2296,11 @@
     const pps = s.sampleRate / frames;
     const payload = frames * ch * (s.quality === 'pcm16' ? 2 : 3);
     const bw = (payload + 68) * 8 * pps;
-    $('#q-bw').textContent = tr('settings.bw_per_person', { bw: bw >= 1e6 ? f1(bw / 1e6) + ' Mbps' : Math.round(bw / 1000) + ' kbps' });
-    // upload grows with the room: everyone sends to everyone (and twice to whoever told of
-    // loss, for as long as the copies are on)
-    const mb = (n) => f1((bw * (n - 1)) / 1e6);
-    const { others, copies, links } = uploadLinks();
-    const here = !room ? ''
-      : copies ? tr('settings.about_mb_mbps_copies', { n: others + 1, k: copies, mb: f1((bw * links) / 1e6) })
-      : tr('settings.about_mb_mbps', { n: others + 1, mb: mb(others + 1) });
-    $('#q-note').textContent = tr('settings.sent_uncompressed_0', { here, a: mb(8), b: mb(16) }) + ' ' + (s.quality === 'pcm16' ? tr('settings.higher_quality_pick') : tr('settings.short_upload_try'));
+    // in a room, also the whole upload: everyone sends to everyone (and twice to whoever
+    // told of loss, for as long as the copies are on)
+    const { links } = uploadLinks();
+    $('#q-bw').textContent = tr('settings.bw_per_person', { bw: bw >= 1e6 ? f1(bw / 1e6) + ' Mbps' : Math.round(bw / 1000) + ' kbps' })
+      + (room && links ? ' · ' + tr('settings.bw_now', { mb: f1((bw * links) / 1e6) }) : '');
     $('#jb-val').textContent = `${s.jitterPackets} · ${f1(s.jitterPackets * pkt)}ms`;
   }
 
@@ -2351,12 +2369,15 @@
   // documents folder). Asked again when it changed, and each time the settings open (a
   // picked one may have gone: its drive taken out)
   let recDirShown = null;
+  let recDirAsked = 0;
   async function syncRecDir(force = false) {
     const now = backend.getSettings().recDir || '';
     if (!force && recDirShown === now) return;
     recDirShown = now;
+    // (only the newest answer is shown: two asked at once may answer in either order)
+    const asked = ++recDirAsked;
     const f = await Promise.resolve(backend.recordingsFolder?.()).catch(() => null);
-    if (!f) return;
+    if (!f || asked !== recDirAsked) return;
     const field = $('#set-rec-dir');
     field.value = f.path || '';
     field.title = f.path || '';
@@ -2369,7 +2390,7 @@
     note.textContent = tr(note.dataset.i18n);
     note.classList.toggle('warn', !!f.driveMissing);
     note.hidden = !f.missing;
-    $('#rec-dir-reset').hidden = !f.picked;
+    $('#rec-dir-reset').parentElement.hidden = !f.picked;
     $('#rec-dir-reset').title = f.defaultPath || '';
   }
   // (a long path, in a narrow window: its end shows, the folder's own name; the whole of it

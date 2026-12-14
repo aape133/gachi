@@ -12,7 +12,7 @@
 
 **[ダウンロード](https://github.com/aape133/gachi/releases/latest)** &nbsp;·&nbsp; [ホームページ](https://gachi.band/ja/)
 
-[한국어](README.md) &nbsp;|&nbsp; [English](README.en.md) &nbsp;|&nbsp; **日本語**
+[한국어](README.md) &nbsp;|&nbsp; [English](README_en.md) &nbsp;|&nbsp; **日本語**
 
 <br>
 
@@ -37,7 +37,7 @@
 - **アプリ内でアップデート**：新しいバージョンが出たら、ボタン一つでダウンロードしてインストールします。gachiの署名が正しいファイルだけをインストールします。
 - **한국어 · English · 日本語**
 
-詳しい動作は [FEATURES.md](FEATURES.md)（韓国語）にあります。
+詳しい動作は [FEATURES_ja.md](FEATURES_ja.md) にあります。
 
 ## はじめかた
 
@@ -79,7 +79,7 @@
 
 ## ソースからビルドする
 
-アプリ、VST3プラグイン、接続サーバーのソースはすべてこのリポジトリにあります。リリースごとの同じ名前のタグ（`v0.12.7` など）が、そのリリースをビルドしたソースです。
+アプリ、VST3プラグイン、接続サーバーのソースはすべてこのリポジトリにあります。リリースごとの同じ名前のタグ（`v0.12.8` など）が、そのリリースをビルドしたソースです。
 
 **必要なもの**（Windows 10 / 11、64ビット）
 

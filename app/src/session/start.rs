@@ -611,7 +611,7 @@ pub(super) async fn ticker(app: AppHandle) {
         }
         if n.is_multiple_of(15) {
             if let Some(r) = tokio::task::block_in_place(|| s.recording_failed()) {
-                let _ = app.emit("recording", crate::commands::recording_json(r));
+                let _ = app.emit("recording", crate::commands::recording_event(r, s.id()));
             }
         }
         if changed || n.is_multiple_of(15) {

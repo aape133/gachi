@@ -163,7 +163,8 @@ fn a_recording_ended_in_a_stop_keeps_its_end_whenever_the_daw_goes_on() {
             let mut b = Bridge::new();
             let t0 = Instant::now();
             let last = blocks(&mut b, t0, 10, 0.1);
-            let rec = b.record(&dir, last);
+            // (a folder each: a recording's files are made new, never written over)
+            let rec = b.record(&dir.join(format!("{go_on:?} {waited}")), last);
             let next = last + Duration::from_secs_f64(BLOCK as f64 / RATE as f64);
             let last = blocks(&mut b, next, 11, 0.1);
             let end = last + Duration::from_millis(315);
@@ -200,7 +201,8 @@ fn a_recording_started_in_a_stop_takes_its_part_whenever_the_daw_goes_on() {
         let mut b = Bridge::new();
         let last = blocks(&mut b, Instant::now(), 10, 0.1);
         let asked = last + Duration::from_millis(400);
-        let rec = b.record(&dir, asked);
+        // (a folder each: a recording's files are made new, never written over)
+        let rec = b.record(&dir.join(format!("{waited}")), asked);
         if waited {
             b.none_came();
         }

@@ -154,6 +154,17 @@ pub(crate) struct WavSink {
 /// it is empty, and players open it as such).
 const WAV_HEADER_EVERY_S: usize = 10;
 
+/// A recording's file, made new: one there already is never written over (another PC
+/// recording into the same shared folder at the same moment; see the app's
+/// `new_recording_folder`, which keeps them apart before it comes to this).
+fn new_file(path: &Path) -> Result<File, String> {
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| e.to_string())
+}
+
 /// Silence at least this long (bytes) is a hole in a sparse file, not zeros written: the
 /// file system's own unit (64 KB on NTFS), below which a hole saves nothing.
 const HOLE_MIN: u64 = 1 << 16;
@@ -193,7 +204,7 @@ fn make_sparse(_: &File) -> bool {
 
 impl WavSink {
     fn create(path: &Path, bits: u8, channels: usize, sample_rate: u32) -> Result<Self, String> {
-        let file = File::create(path).map_err(|e| e.to_string())?;
+        let file = new_file(path)?;
         let sparse = make_sparse(&file);
         let mut out = BufWriter::new(file);
         out.write_all(&wav_header(bits, channels, sample_rate, 0, false))
@@ -565,7 +576,7 @@ unsafe impl Send for FlacSink {}
 
 impl FlacSink {
     fn create(path: &Path, bits: u8, channels: usize, sample_rate: u32) -> Result<Self, String> {
-        let file = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
+        let file = BufWriter::new(new_file(path)?);
         // SAFETY: plain calls into libFLAC; a null back means it had no memory
         let enc = unsafe { flac::FLAC__stream_encoder_new() };
         if enc.is_null() {
