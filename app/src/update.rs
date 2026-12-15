@@ -325,6 +325,9 @@ fn assemble(raw: &[u8], max: usize) -> Result<Reply, String> {
     })
 }
 
+/// The chunks of a body joined. None for a body cut short, for one of more than `max`
+/// bytes, and for a chunk whose length is no number, or one too large to add to (it is
+/// the server's word).
 fn dechunk(mut b: &[u8], max: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     loop {
@@ -335,11 +338,13 @@ fn dechunk(mut b: &[u8], max: usize) -> Option<Vec<u8>> {
         if len == 0 {
             return Some(out);
         }
-        if b.len() < len + 2 || out.len() + len > max {
+        // (with its line end; `out` never holds more than `max`)
+        let whole = len.checked_add(2)?;
+        if b.len() < whole || len > max.saturating_sub(out.len()) {
             return None;
         }
         out.extend_from_slice(&b[..len]);
-        b = &b[len + 2..];
+        b = &b[whole..];
     }
 }
 
@@ -540,6 +545,30 @@ mod tests {
         .is_err());
         assert!(assemble(b"HTTP/1.1 200 OK\r\n\r\n0123456789", 5).is_err());
         assert!(assemble(b"garbage", 100).is_err());
+        // a chunk as long as a number holds, first or after another: an error like one cut
+        // short (2 was added to it unchecked, and the bytes read so far: a panic)
+        let chunks = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for len in [
+            usize::MAX,
+            usize::MAX - 1,
+            usize::MAX - 2,
+            usize::MAX / 2 + 1,
+        ] {
+            let first = format!("{chunks}{len:x}\r\nx\r\n0\r\n\r\n");
+            assert!(assemble(first.as_bytes(), 100).is_err(), "{len:x}");
+            let later = format!("{chunks}1\r\na\r\n{len:x}\r\nx\r\n0\r\n\r\n");
+            assert!(assemble(later.as_bytes(), 100).is_err(), "{len:x}");
+            // (and with as much room as there is)
+            assert!(assemble(later.as_bytes(), usize::MAX).is_err(), "{len:x}");
+        }
+        assert!(assemble(format!("{chunks}fffffffffffffffffff\r\nx").as_bytes(), 100).is_err());
+        // chunks that fill the room to the byte are taken; one more is not
+        let full = format!("{chunks}2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n");
+        assert_eq!(
+            assemble(full.as_bytes(), 5).unwrap().body,
+            b"abcde".to_vec()
+        );
+        assert!(assemble(full.as_bytes(), 4).is_err());
         // a head is not taken before it is all there
         assert_eq!(parse_head(b"HTTP/1.1 200 OK\r\nContent-Len"), None);
     }

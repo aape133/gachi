@@ -26,13 +26,17 @@
 //!   on purpose gets no more than it has today (requests it cannot read now); the host
 //!   says in its answer that it had given one, so the newcomer's log shows it.
 //!
-//! Every key is used once (a fresh one-time key per request), so a zero nonce is safe.
+//! Every key is used once (a fresh one-time key per request), so a zero nonce is safe. The
+//! host sees to its side of that: a request it has opened is not opened again
+//! ([`JoinKey::open`]), so no second answer is ever sealed with the first one's key.
 
 use crate::crypto::{encapsulate, hkdf64, new_x25519, public_of, sha256, x25519, KemPair};
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use aws_lc_rs::agreement::PrivateKey;
 use aws_lc_rs::pbkdf2;
 use gachi_proto::audio::{KEM_CT_LEN, KEM_KEY_LEN};
+use std::collections::{HashSet, VecDeque};
+use std::sync::Mutex;
 
 /// PBKDF2 rounds for the room password (~0.05 s in a release build; paid once per join):
 /// what OWASP gives for PBKDF2-HMAC-SHA256. The versions up to 0.8 did 100,000, which a
@@ -185,12 +189,51 @@ fn keys(
     )
 }
 
+/// Why [`JoinKey::open`] gave no request back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unopened {
+    /// it does not open: a wrong password, or tampered with
+    Wrong,
+    /// it opens, and was opened before: the same request, passed on once more
+    Again,
+}
+
+/// How many opened requests a join key remembers (see [`Opened`]).
+const OPENED_KEPT: usize = 4096;
+
+/// The one-time keys of the requests a join key has opened: the newest [`OPENED_KEPT`]. A
+/// room sees a few newcomers an hour. To push one out of here takes that many requests
+/// that open (made with the password, where the room has one), and the connection server
+/// lets one address try 40 a minute.
+#[derive(Default)]
+struct Opened {
+    keys: HashSet<[u8; 32]>,
+    oldest_first: VecDeque<[u8; 32]>,
+}
+
+impl Opened {
+    /// Notes `eph`; whether it is the first time.
+    fn first(&mut self, eph: &[u8; 32]) -> bool {
+        if !self.keys.insert(*eph) {
+            return false;
+        }
+        self.oldest_first.push_back(*eph);
+        if self.oldest_first.len() > OPENED_KEPT {
+            if let Some(old) = self.oldest_first.pop_front() {
+                self.keys.remove(&old);
+            }
+        }
+        true
+    }
+}
+
 /// The host's join key pairs (X25519 and ML-KEM-768). Live in memory only, for as long
 /// as the app runs.
 pub struct JoinKey {
     secret: PrivateKey,
     pub public: [u8; 32],
     kem: Box<KemPair>,
+    opened: Mutex<Opened>,
 }
 
 impl JoinKey {
@@ -200,6 +243,7 @@ impl JoinKey {
             public: public_of(&secret),
             secret,
             kem: Box::new(KemPair::generate()),
+            opened: Mutex::default(),
         }
     }
 
@@ -209,9 +253,31 @@ impl JoinKey {
     }
 
     /// Host: opens a newcomer's request. `password`: the room's [`password_key`], if the
-    /// room has one. Returns the request and the key to seal the answer with; `None` if it
-    /// does not open (wrong password, or tampered with).
+    /// room has one. Returns the request and the key to seal the answer with, or why not.
+    ///
+    /// Once per request. The answer's key is good for one answer (its nonce is zero): two
+    /// answers sealed with it would give away what they say to whoever passed them on, and
+    /// let that one change them. A connection server (or whoever sits in its place) that
+    /// hands the host a request a second time must not get a second answer, so the request's
+    /// one-time key is remembered once it has opened, and refused from then on
+    /// ([`Unopened::Again`]). A request that did not open is not remembered: nothing is
+    /// sealed for it.
     pub fn open(
+        &self,
+        eph: &[u8; 32],
+        password: Option<&[u8; 32]>,
+        sealed: &[u8],
+    ) -> Result<(Vec<u8>, OneKey), Unopened> {
+        let opened = self.unseal(eph, password, sealed).ok_or(Unopened::Wrong)?;
+        let mut before = self.opened.lock().unwrap_or_else(|e| e.into_inner());
+        if !before.first(eph) {
+            return Err(Unopened::Again);
+        }
+        Ok(opened)
+    }
+
+    /// The request and the answer's key, if `sealed` opens.
+    fn unseal(
         &self,
         eph: &[u8; 32],
         password: Option<&[u8; 32]>,

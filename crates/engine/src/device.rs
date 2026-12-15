@@ -53,21 +53,39 @@ static LISTED: std::sync::Mutex<Option<(Vec<DeviceInfo>, u16)>> = std::sync::Mut
 /// before (the program just started and is reading its device): to be asked again shortly.
 fn asio_listing() -> Option<(Vec<DeviceInfo>, u16)> {
     crate::host_thread::run(crate::host_thread::SLOW, |kept| {
-        let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.busy() {
-            return while_open(&listed);
-        }
-        let first = asio_host()
-            .and_then(|h| h.default_input_device())
-            .map(|d| input_channels(&d))
-            .unwrap_or(0);
-        let found = list_on_this_thread();
-        let names: Vec<&str> = found.iter().map(|d| d.label.as_str()).collect();
-        tracing::info!(?names, first_inputs = first, "ASIO drivers listed");
-        *listed = Some((found, first));
-        listed.clone()
+        listing_now(&LISTED, kept.busy(), || {
+            let first = asio_host()
+                .and_then(|h| h.default_input_device())
+                .map(|d| input_channels(&d))
+                .unwrap_or(0);
+            let found = list_on_this_thread();
+            let names: Vec<&str> = found.iter().map(|d| d.label.as_str()).collect();
+            tracing::info!(?names, first_inputs = first, "ASIO drivers listed");
+            (found, first)
+        })
     })
     .flatten()
+}
+
+/// One listing, on the ASIO thread: `ask` loads every driver in turn (not while an engine
+/// of ours has one open: `busy`), and what it finds is kept in `last`.
+///
+/// `last` is held to be read or written, and let go while the drivers are asked. A driver
+/// that never answers keeps this thread for good. Whoever waits for the listing gives up
+/// after a while (`host_thread::run`), but `default_input_channels` reads the last listing
+/// from its caller's own thread: with it held here, that one waited for ever, the page's
+/// list of devices never came, and asking again did not bring it either.
+fn listing_now(
+    last: &std::sync::Mutex<Option<(Vec<DeviceInfo>, u16)>>,
+    busy: bool,
+    ask: impl FnOnce() -> (Vec<DeviceInfo>, u16),
+) -> Option<(Vec<DeviceInfo>, u16)> {
+    if busy {
+        return while_open(&last.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    let found = ask();
+    *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
+    Some(found)
 }
 
 /// What is given out while an engine of ours has a driver open (no driver may be loaded to
@@ -473,5 +491,22 @@ mod tests {
         assert!(while_open(&Some((Vec::new(), 0))).is_none(), "listed none");
         let found = while_open(&Some((vec![driver], 2))).expect("listed one");
         assert_eq!((found.0.len(), found.1), (1, 2));
+    }
+
+    /// The last listing is free while the drivers are asked (one that hangs there must not
+    /// keep it: `default_input_channels` reads it from another thread), and holds what was
+    /// found afterwards. With a driver open nothing is asked.
+    #[test]
+    fn the_last_listing_is_not_held_while_the_drivers_are_asked() {
+        let last = std::sync::Mutex::new(None);
+        let found = listing_now(&last, false, || {
+            assert!(last.try_lock().is_ok(), "held while the drivers are asked");
+            (Vec::new(), 2)
+        });
+        assert_eq!(found, Some((Vec::new(), 2)));
+        assert_eq!(*last.lock().unwrap(), Some((Vec::new(), 2)));
+        // (an engine has a driver open: the last listing, which found none, is not given)
+        let asked = listing_now(&last, true, || unreachable!("no driver is asked"));
+        assert_eq!(asked, None);
     }
 }

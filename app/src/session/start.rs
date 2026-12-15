@@ -64,7 +64,7 @@ pub async fn start(
     // one session at a time, and the settings screen's preview must release the device
     let old = state.session.lock().await.take();
     drop(old);
-    drop(state.preview.lock().await.take());
+    crate::commands::close_preview(state.preview.lock().await.take());
     // the cipher, as the settings have it now, for as long as this room lasts (no room of
     // ours is left: what we tell a room of us and what we pick by stay the same in one)
     gachi_net::crypto::set_software_only(settings.cipher == "software");
@@ -403,21 +403,31 @@ async fn join_room(
     if welcome.kem && !sealed_with_kem {
         tracing::warn!("the connection server did not pass on the host's ML-KEM join key: the join request was sealed with X25519 alone");
     }
-    let room_state = RoomState {
+    Ok((welcome.you, joined_room(&welcome.room, code), welcome.peers))
+}
+
+/// The room as a newcomer has it from the host's welcome, until the host's first word of
+/// its state. Nothing in it is taken as it comes: the name is cut to its length, the size
+/// kept to what a room can be, and the code has to be a code. The code is shown on the
+/// page, goes into the invite link and names the recordings' folder, and a host running
+/// something else than this app could put anything there (markup, a path, text that is
+/// cut in the middle of a character). The host may have made a new code since the one we
+/// `came_by`: its code if it is one, else ours.
+pub(super) fn joined_room(room: &RoomInfo, came_by: &str) -> RoomState {
+    use gachi_proto::code::normalize;
+    RoomState {
         banned: Vec::new(),
-        code: welcome.room.code.clone(),
-        name: clip_room_name(&welcome.room.name),
+        code: normalize(&room.code)
+            .or_else(|| normalize(came_by))
+            .unwrap_or_default(),
+        name: clip_room_name(&room.name),
         open: true,
-        max_peers: welcome
-            .room
-            .max_peers
-            .clamp(2, gachi_proto::signal::ROOM_MAX),
+        max_peers: room.max_peers.clamp(2, gachi_proto::signal::ROOM_MAX),
         password: None,
         host_key: None,
         next_id: 0,
         age_ms: None,
-    };
-    Ok((welcome.you, room_state, welcome.peers))
+    }
 }
 
 /// Our join request sealed to the host's keys (the password goes into the key, never on the

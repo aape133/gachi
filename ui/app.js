@@ -468,6 +468,10 @@
     // (the strips' size and labels, now that the room has a size: before it was hidden)
     fitStage();
     if (metroEarly) { const ev = metroEarly; metroEarly = null; onMetronome(ev); }
+    // who is here, as the app has it now: someone who came in (or went) while the answer
+    // was on its way here was told of in events this page took for no room's, having none
+    // yet. The app says the room once more (a 'room' event: the people are set by it)
+    Promise.resolve(backend.roomNow?.(r.session)).catch(() => {});
   }
 
   /** the leaving under way (or the last one): a window closed meanwhile waits for it */
@@ -894,7 +898,7 @@
     if (slot && !open) { slot.remove(); slot = null; }
     if (open && count < room.maxPeers) {
       if (!slot) {
-        slot = h(`<button class="invite-slot">${icon('user-plus')}<span>${esc(tr('card.invite_friends'))}</span><span class="mono">${fmtCode(room.code)}</span></button>`);
+        slot = h(`<button class="invite-slot">${icon('user-plus')}<span>${esc(tr('card.invite_friends'))}</span><span class="mono">${esc(fmtCode(room.code))}</span></button>`);
         slot.addEventListener('click', openInvite);
         box.append(slot);
       }
@@ -1090,7 +1094,8 @@
   });
   // room-level changes (e.g. the host left and someone else became host)
   backend.on('room', (r) => {
-    if (!room) return;
+    // (another room's: one left, or one whose answer has not come yet)
+    if (!room || (r.session != null && r.session !== room.session)) return;
     room.isHost = r.isHost;
     room.safetyCode = r.safetyCode;
     room.safetyBehind = r.safetyBehind || [];
@@ -1106,8 +1111,14 @@
     if (r.inviteUrl) room.inviteUrl = r.inviteUrl;
     if ($('#modal-invite').classList.contains('open')) fillRoomPanel();
     renderSafety();
+    // the people are the room's as the app has it: a card with nobody to it goes, and
+    // someone without a card gets one (their coming or going was told while this page was
+    // not in the room yet: see `enterRoom`)
+    const here = new Set(r.peers.map((p) => p.id));
+    for (const id of [...peers.keys()]) if (!here.has(id)) removePeer(id);
     r.peers.forEach((p) => {
-      const prev = peers.get(p.id); if (!prev) return;
+      const prev = peers.get(p.id);
+      if (!prev) { addPeer(p, true); adviseQuality(); return; }
       prev.isHost = p.isHost; prev.name = p.name; prev.instrument = p.instrument;
       updatePeer(prev);
     });
@@ -2067,7 +2078,7 @@
     box.innerHTML = `${icon('clock')}
       <span class="rb-text">
         <span class="rb-name">${esc(recent.name || tr('home.unnamed_room'))}</span>
-        <span class="rb-code mono">${fmtCode(recent.code)}</span>
+        <span class="rb-code mono">${esc(fmtCode(recent.code))}</span>
         <span class="rb-ago">${tr('home.last_room')} · ${ago(Date.now() - recent.at)}</span>
       </span>
       ${recent.pw ? '<span class="nr-lock">' + icon('lock') + '</span>' : ''}

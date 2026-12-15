@@ -372,6 +372,7 @@ fn main() {
             commands::restart_app,
             commands::open_control_panel,
             commands::set_room,
+            commands::room_now,
             commands::nearby_rooms,
             deeplink::take_pending_join,
             deeplink::qr_svg,

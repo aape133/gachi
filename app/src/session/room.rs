@@ -297,28 +297,39 @@ pub(super) fn open_join(
             "방장이 아직 준비 중이에요. 다시 시도해 주세요.",
         ));
     }
-    let Some((plain, answer_key)) = join_key.open(&eph, pw.map(|k| &k.now), &sealed) else {
-        // the right password, stretched the way the versions up to 0.8 did: not let in
-        // (that key is the weaker one), and told why. Not a wrong try either.
-        if locked
-            && join_key
-                .open(&eph, pw.map(|k| &k.before), &sealed)
-                .is_some()
-        {
-            tracing::info!("join refused: the newcomer's version stretches passwords the old way");
-            return Err(no(
-                ErrorKind::BadRequest,
-                "앱을 최신 버전으로 업데이트해 주세요.",
-            ));
+    use gachi_net::joinseal::Unopened;
+    let (plain, answer_key) = match join_key.open(&eph, pw.map(|k| &k.now), &sealed) {
+        Ok(opened) => opened,
+        // the request we let in (or refused) before, handed to us once more: no newcomer
+        // sends one twice. It gets no second answer (see `JoinKey::open`), and no second
+        // seat; nor is it a wrong try
+        Err(Unopened::Again) => {
+            tracing::warn!("join refused: the same request came a second time");
+            return Err(no(ErrorKind::BadRequest, "잘못된 요청이에요."));
         }
-        if locked {
-            return Err(NotOpened {
-                kind: ErrorKind::WrongPassword,
-                message: "비밀번호가 맞지 않아요.",
-                wrong_try: true,
-            });
+        Err(Unopened::Wrong) => {
+            // the right password, stretched the way the versions up to 0.8 did: not let in
+            // (that key is the weaker one), and told why. Not a wrong try either (nor is
+            // such a request that comes a second time).
+            let old_way = || join_key.open(&eph, pw.map(|k| &k.before), &sealed);
+            if locked && !matches!(old_way(), Err(Unopened::Wrong)) {
+                tracing::info!(
+                    "join refused: the newcomer's version stretches passwords the old way"
+                );
+                return Err(no(
+                    ErrorKind::BadRequest,
+                    "앱을 최신 버전으로 업데이트해 주세요.",
+                ));
+            }
+            if locked {
+                return Err(NotOpened {
+                    kind: ErrorKind::WrongPassword,
+                    message: "비밀번호가 맞지 않아요.",
+                    wrong_try: true,
+                });
+            }
+            return Err(no(ErrorKind::BadRequest, "잘못된 요청이에요."));
         }
-        return Err(no(ErrorKind::BadRequest, "잘못된 요청이에요."));
     };
     let join = serde_json::from_slice::<JoinRequest>(&plain)
         .map_err(|_| no(ErrorKind::BadRequest, "잘못된 요청이에요."))?;

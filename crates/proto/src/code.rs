@@ -20,9 +20,10 @@ pub fn normalize(input: &str) -> Option<String> {
     (s.len() == LEN && s.bytes().all(|b| ALPHABET.contains(&b))).then_some(s)
 }
 
-/// `K7MQ2X` → `K7M-Q2X`
+/// `K7MQ2X` → `K7M-Q2X` (anything that is not six plain characters: as it is. Six bytes of
+/// other text may not be cut after the third: that is the middle of a character)
 pub fn display(code: &str) -> String {
-    if code.len() == LEN {
+    if code.len() == LEN && code.is_ascii() {
         format!("{}-{}", &code[..3], &code[3..])
     } else {
         code.to_string()
@@ -56,5 +57,13 @@ mod tests {
         assert_eq!(code.len(), LEN);
         assert!(normalize(&code).is_some());
         assert_eq!(display("K7MQ2X"), "K7M-Q2X");
+    }
+
+    #[test]
+    fn display_leaves_what_is_no_code_as_it_is() {
+        assert_eq!(display("K7MQ2"), "K7MQ2");
+        // six bytes, the third in the middle of a character
+        assert_eq!("a가bb".len(), LEN);
+        assert_eq!(display("a가bb"), "a가bb");
     }
 }

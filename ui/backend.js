@@ -259,6 +259,10 @@
     setRoom({ open, maxPeers, newCode } = {}) {
       return this.call('set_room', { open: open ?? null, maxPeers: maxPeers ?? null, newCode: !!newCode });
     }
+    /** the page is in the room: → a 'room' event with the room as it is now (who is in it:
+     *  what was said of them before the page was in the room, it did not hear).
+     *  `session`: only that room (`room.session`) */
+    roomNow(session) { return this.call('room_now', { session: session ?? null }).catch(() => {}); }
     setPeer(id, patch) { this.call('set_peer', { id, patch }); }
     /** host: put a member out of the room (they cannot come back in) */
     kickPeer(id) { this.call('kick_peer', { id }).catch((e) => this.emit('notice', { text: e.message })); }
@@ -509,7 +513,7 @@
     openLogs() {}
     openRepo() {}
     openFeatures() {}
-    async appVersion() { return '0.12.8'; }
+    async appVersion() { return '0.12.9'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {
@@ -536,6 +540,10 @@
     waitSaving() { return Promise.resolve(true); }
     closeApp() { return Promise.resolve(); }
     stayOpen() { return Promise.resolve(); }
+    roomNow(session) {
+      if (this.room && (session == null || this.room.session === session)) this.emit('room', this.getRoom());
+      return Promise.resolve();
+    }
     async setRoom({ open, maxPeers, newCode } = {}) {
       if (!this.room) return;
       const count = this.peers.size + 1;

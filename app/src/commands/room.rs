@@ -313,6 +313,26 @@ pub async fn set_room(
     crate::gate::configure(app, open, max_peers, new_code.unwrap_or(false)).await
 }
 
+/// The page is in the room (it has the answer to `create_room` or `join_room`, and its
+/// screen is the room's): tell it the room as it is now, as a `room` event. The page sets
+/// its list of people by it.
+///
+/// An answer and the events travel to the page on their own ways, in no order between
+/// them, and an event of a room the page is not in yet is nothing to it. Someone
+/// introduced while the answer was on its way (two people coming in at the same moment;
+/// everyone coming back after a room was lost) was heard and had no card, for as long as
+/// the room lasted; someone gone in that moment kept one. Events among themselves do
+/// arrive in order, and this one is sent with the room held: whatever happened before it
+/// is in it, whatever happens after it follows it. `session`: only that room.
+#[tauri::command]
+pub async fn room_now(app: AppHandle, session: Option<u64>) {
+    let state = app.state::<AppState>();
+    let room = state.session.lock().await;
+    if let Some(s) = room.as_ref().filter(|s| is_it(s, session)) {
+        let _ = app.emit("room", s.room_view());
+    }
+}
+
 #[tauri::command]
 pub async fn send_chat(app: AppHandle, text: String) -> Result<(), String> {
     let state = app.state::<AppState>();

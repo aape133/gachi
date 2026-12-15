@@ -28,6 +28,9 @@ pub(super) fn recording_names(
     at: crate::clock::LocalTime,
 ) -> (String, String) {
     let room = gachi_engine::safe_name(room);
+    // (a code is six plain characters: see `joined_room`, `clean_room_state`. Whatever
+    // else it were, it names no folder but the recording's own)
+    let code = gachi_engine::safe_name(code);
     (
         format!("{} {} {room} [{code}]", at.date(), at.hhmm()),
         format!("{room} {} - ", at.hhmm()),

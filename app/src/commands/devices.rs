@@ -67,12 +67,18 @@ impl gachi_engine::PacketSink for Nowhere {
     fn send(&mut self, _: &gachi_engine::Frame) {}
 }
 
+/// Opening the device, closing it (see `close_preview`) and asking its driver wait on the
+/// driver: seconds with some, and for as long as one hangs. The runtime is told each time
+/// (as for a room's device), so that its other tasks are not held up on this thread
+/// meanwhile. The preview stays held by whoever does it: nothing else opens the device.
 pub(super) fn open_preview(app: &AppHandle, settings: &Settings) -> Result<Preview, String> {
-    let engine =
-        gachi_engine::Engine::start(settings.engine_config(), Box::new(Nowhere)).map_err(|e| {
-            tracing::warn!(device = %settings.device, "audio device (settings preview): {e}");
-            session::open_error(settings, &e)
-        })?;
+    let engine = tokio::task::block_in_place(|| {
+        gachi_engine::Engine::start(settings.engine_config(), Box::new(Nowhere))
+    })
+    .map_err(|e| {
+        tracing::warn!(device = %settings.device, "audio device (settings preview): {e}");
+        session::open_error(settings, &e)
+    })?;
     if let Some(n) = crate::session::device_note(settings, &engine.info) {
         session::notice(app, n);
     }
@@ -122,7 +128,7 @@ pub(super) fn open_preview(app: &AppHandle, settings: &Settings) -> Result<Previ
             }
             // a new rate/buffer in the driver panel, or the device stopped: reopen
             if n.is_multiple_of(4) || n == 2 {
-                match e.driver_check() {
+                match tokio::task::block_in_place(|| e.driver_check()) {
                     // the driver hangs: reopening would hang too. Say so once
                     gachi_engine::DriverCheck::NoAnswer => {
                         if !hung {
@@ -151,6 +157,13 @@ pub(super) fn open_preview(app: &AppHandle, settings: &Settings) -> Result<Previ
         task,
         probe: false,
     })
+}
+
+/// Lets go of the preview's device, if there is one (see `open_preview`).
+pub(crate) fn close_preview(preview: Option<Preview>) {
+    if let Some(p) = preview {
+        tokio::task::block_in_place(|| drop(p));
+    }
 }
 
 /// Opens the ASIO driver's own control panel (buffer size, sample rate). The settings screen
@@ -182,7 +195,7 @@ pub async fn set_preview(app: AppHandle, on: bool) -> Result<(), String> {
     if !on && preview.as_ref().is_some_and(|p| p.probe) {
         return Ok(());
     }
-    drop(preview.take()); // close first: ASIO devices open only once
+    close_preview(preview.take()); // close first: ASIO devices open only once
     if on && state.session.lock().await.is_none() && !state.entering() {
         let settings = state.settings.lock().unwrap().clone();
         *preview = Some(open_preview(&app, &settings)?);
@@ -224,7 +237,7 @@ pub async fn probe_device(app: AppHandle) -> Result<(), String> {
     tokio::time::sleep(std::time::Duration::from_millis(1700)).await;
     let mut preview = state.preview.lock().await;
     if preview.as_ref().is_some_and(|p| p.probe) {
-        drop(preview.take());
+        close_preview(preview.take());
     }
     Ok(())
 }
@@ -239,7 +252,9 @@ pub(super) async fn restart_preview_after_change(app: AppHandle, settings: Setti
 pub(super) async fn restart_preview(app: &AppHandle, settings: &Settings) {
     let state = app.state::<AppState>();
     let mut preview = state.preview.lock().await;
-    if preview.take().is_some() {
+    let old = preview.take();
+    if old.is_some() {
+        close_preview(old);
         match open_preview(app, settings) {
             Ok(p) => *preview = Some(p),
             Err(e) => session::notice(app, e),

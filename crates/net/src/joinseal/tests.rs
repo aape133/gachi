@@ -23,9 +23,9 @@ fn with_the_hosts_ml_kem_key_request_and_answer_round_trip() {
             b"welcome"
         );
         // not with the wrong password, or none where there is one, or one where none
-        assert!(host.open(&eph, Some(&pw("guess")), &sealed).is_none());
+        assert!(host.open(&eph, Some(&pw("guess")), &sealed).is_err());
         if password.is_some() {
-            assert!(host.open(&eph, None, &sealed).is_none());
+            assert!(host.open(&eph, None, &sealed).is_err());
         }
     }
 }
@@ -65,12 +65,12 @@ fn a_ciphertext_or_an_ml_kem_key_changed_on_the_way_opens_nothing() {
     let (eph, mut sealed, _) =
         seal_to(&host.public, Some(host.kem_public()), None, b"hello").unwrap();
     sealed[100] ^= 1;
-    assert!(host.open(&eph, None, &sealed).is_none());
+    assert!(host.open(&eph, None, &sealed).is_err());
     // the server hands the newcomer another ML-KEM key (its own): the host, who opens
     // with its own, gets other keys
     let other = JoinKey::generate();
     let (eph, sealed, _) = seal_to(&host.public, Some(other.kem_public()), None, b"hello").unwrap();
-    assert!(host.open(&eph, None, &sealed).is_none());
+    assert!(host.open(&eph, None, &sealed).is_err());
     // a key that is none is not sealed to
     let mut bad = *host.kem_public();
     bad[..3].fill(0xFF);
@@ -101,7 +101,7 @@ fn request_and_answer_round_trip() {
     let welcome = reply.seal(b"welcome");
     assert_eq!(answer_key.open(&welcome).unwrap(), b"welcome");
     // the answer key is not the request key
-    assert!(host.open(&eph, None, &welcome).is_none());
+    assert!(host.open(&eph, None, &welcome).is_err());
 }
 
 #[test]
@@ -110,11 +110,11 @@ fn the_password_is_part_of_the_key() {
     let right = pw("secret");
     let (eph, sealed, answer_key) = seal(&host.public, Some(&right), b"req").unwrap();
     assert!(
-        host.open(&eph, Some(&pw("wrong")), &sealed).is_none(),
+        host.open(&eph, Some(&pw("wrong")), &sealed).is_err(),
         "wrong password"
     );
     assert!(
-        host.open(&eph, None, &sealed).is_none(),
+        host.open(&eph, None, &sealed).is_err(),
         "room without the password"
     );
     let (_, reply) = host.open(&eph, Some(&right), &sealed).unwrap();
@@ -131,11 +131,11 @@ fn a_swapped_host_key_cannot_open_a_password_request() {
     let mitm = JoinKey::generate();
     let (eph, sealed, _) = seal(&mitm.public, Some(&pw("secret")), b"req").unwrap();
     assert!(
-        mitm.open(&eph, None, &sealed).is_none(),
+        mitm.open(&eph, None, &sealed).is_err(),
         "the server does not know the password"
     );
     assert!(
-        host.open(&eph, Some(&pw("secret")), &sealed).is_none(),
+        host.open(&eph, Some(&pw("secret")), &sealed).is_err(),
         "and it was not for the host"
     );
 }
@@ -145,13 +145,66 @@ fn tampering_and_junk_are_refused() {
     let host = JoinKey::generate();
     let (eph, mut sealed, _) = seal(&host.public, None, b"req").unwrap();
     sealed[3] ^= 1;
-    assert!(host.open(&eph, None, &sealed).is_none());
-    assert!(
-        host.open(&[0; 32], None, &sealed).is_none(),
-        "low-order key"
-    );
-    assert!(host.open(&eph, None, &[]).is_none());
+    assert!(host.open(&eph, None, &sealed).is_err());
+    assert!(host.open(&[0; 32], None, &sealed).is_err(), "low-order key");
+    assert!(host.open(&eph, None, &[]).is_err());
     assert!(seal(&[0; 32], None, b"x").is_none());
+}
+
+/// A request opens once. Handed to the host again (by the connection server, or whoever
+/// sits in its place), it gets no second answer: that one would be sealed with the first
+/// one's key. Tries that did not open (a wrong password) use nothing up.
+#[test]
+fn a_request_is_opened_once() {
+    let host = JoinKey::generate();
+    for kem in [None, Some(host.kem_public().to_vec())] {
+        let right = pw("secret");
+        let (eph, sealed, answer_key) =
+            seal_to(&host.public, kem.as_deref(), Some(&right), b"req").unwrap();
+        assert_eq!(
+            host.open(&eph, Some(&pw("guess")), &sealed).err(),
+            Some(Unopened::Wrong)
+        );
+        let (plain, reply) = host.open(&eph, Some(&right), &sealed).unwrap();
+        assert_eq!(plain, b"req");
+        assert!(answer_key.open(&reply.seal(b"welcome")).is_some());
+        for _ in 0..2 {
+            assert_eq!(
+                host.open(&eph, Some(&right), &sealed).err(),
+                Some(Unopened::Again)
+            );
+        }
+        // (told apart from one that does not open: a wrong password stays a wrong password)
+        assert_eq!(
+            host.open(&eph, Some(&pw("guess")), &sealed).err(),
+            Some(Unopened::Wrong)
+        );
+        // (the next request is a new one)
+        let (eph2, sealed2, _) =
+            seal_to(&host.public, kem.as_deref(), Some(&right), b"req").unwrap();
+        assert!(host.open(&eph2, Some(&right), &sealed2).is_ok());
+    }
+}
+
+/// What is remembered of the requests opened has an end: the newest `OPENED_KEPT`.
+#[test]
+fn the_opened_requests_remembered_are_the_newest() {
+    let mut opened = Opened::default();
+    let key = |n: usize| {
+        let mut k = [0u8; 32];
+        k[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        k
+    };
+    for n in 0..OPENED_KEPT {
+        assert!(opened.first(&key(n)));
+    }
+    assert!(!opened.first(&key(0)) && !opened.first(&key(OPENED_KEPT - 1)));
+    // one more: the oldest is let go, and nothing else
+    assert!(opened.first(&key(OPENED_KEPT)));
+    assert_eq!(opened.keys.len(), OPENED_KEPT);
+    assert_eq!(opened.oldest_first.len(), OPENED_KEPT);
+    assert!(!opened.first(&key(1)) && !opened.first(&key(OPENED_KEPT)));
+    assert!(opened.first(&key(0)));
 }
 
 /// The password's key and a sealed request, to the byte, for inputs given: what a host
@@ -245,6 +298,6 @@ fn the_earlier_key_is_unchanged_and_another() {
     // a request sealed the earlier way opens with the earlier key only
     let host = JoinKey::generate();
     let (eph, sealed, _) = seal(&host.public, Some(&before), b"req").unwrap();
-    assert!(host.open(&eph, Some(&keys.now), &sealed).is_none());
-    assert!(host.open(&eph, Some(&keys.before), &sealed).is_some());
+    assert!(host.open(&eph, Some(&keys.now), &sealed).is_err());
+    assert!(host.open(&eph, Some(&keys.before), &sealed).is_ok());
 }

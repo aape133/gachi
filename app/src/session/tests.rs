@@ -14,6 +14,9 @@ fn a_recording_is_named_by_date_room_and_code() {
     // a room name with characters a file name cannot have
     let (folder, _) = super::recording_names("A/B: 합주?", "2N4FW8", at);
     assert_eq!(folder, "2026-11-16 0903 A_B_ 합주_ [2N4FW8]");
+    // nor does anything in the code's place lead out of the recordings' folder
+    let (folder, _) = super::recording_names("합주", r"X]\..\../Y", at);
+    assert_eq!(folder, "2026-11-16 0903 합주 [X]_.._.._Y]");
     let p = |name: &str, inst: &str| gachi_proto::signal::Profile {
         name: name.into(),
         instrument: inst.into(),
@@ -21,6 +24,40 @@ fn a_recording_is_named_by_date_room_and_code() {
     };
     assert_eq!(super::track_label(&p("지민", "보컬")), "지민 (보컬)");
     assert_eq!(super::track_label(&p("지민", " ")), "지민");
+}
+
+/// What a newcomer takes for the room's code from the host's welcome: a code (the host's,
+/// however it is written; else the one it came in by), never markup, a path, or text that
+/// showing it would cut in the middle of a character.
+#[test]
+fn a_newcomer_takes_only_a_code_for_the_rooms_code() {
+    let room = |code: &str| gachi_proto::signal::RoomInfo {
+        code: code.into(),
+        name: "합주".into(),
+        max_peers: 200,
+        has_password: false,
+    };
+    assert_eq!(
+        super::joined_room(&room("k7m-q2x"), "2N4FW8").code,
+        "K7MQ2X"
+    );
+    for bad in [
+        "",
+        "<img src=x onerror=1>",
+        r"X]\..\..\Y",
+        "a가bb",
+        "K7MQ2O",
+        "K7MQ2XX",
+    ] {
+        let state = super::joined_room(&room(bad), "2n4-fw8");
+        assert_eq!(state.code, "2N4FW8", "{bad:?}");
+        // (what the page is told of the room is made without a hitch)
+        assert_eq!(gachi_proto::code::display(&state.code), "2N4-FW8");
+    }
+    // (and the size is one a room can have)
+    let state = super::joined_room(&room("K7MQ2X"), "2N4FW8");
+    assert_eq!(state.max_peers, gachi_proto::signal::ROOM_MAX);
+    assert_eq!(state.name, "합주");
 }
 
 #[test]
@@ -439,6 +476,14 @@ fn a_join_request_is_let_in_or_told_why_not() {
     assert_eq!(
         open(&sealed_join(&host, Some(&keys.now)), true, Some(&keys)),
         Ok("newcomer".to_string())
+    );
+    // a request that was let in, handed to the host once more (by the connection server):
+    // not let in twice, and not counted as a wrong try
+    let once = sealed_join(&host, Some(&keys.now));
+    assert_eq!(open(&once, true, Some(&keys)), Ok("newcomer".to_string()));
+    assert_eq!(
+        open(&once, true, Some(&keys)),
+        Err((ErrorKind::BadRequest, "잘못된 요청이에요.", false))
     );
     // none given where one is asked for
     assert_eq!(

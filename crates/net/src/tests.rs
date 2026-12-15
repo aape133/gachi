@@ -480,7 +480,7 @@ fn parsers_survive_random_input() {
         let _ = stun::parse_response(&b, &[0; 12]);
         if b.len() >= 32 && i % 25 == 0 {
             let eph: [u8; 32] = b[..32].try_into().unwrap();
-            assert!(join.open(&eph, None, &b[32..]).is_none());
+            assert!(join.open(&eph, None, &b[32..]).is_err());
         }
     }
     // JSON-shaped junk for the room messages
@@ -664,7 +664,7 @@ fn parsers_survive_mutated_packets() {
         let _ = stun::parse_response(&m, &txid);
         if round % 50 == 0 && m.len() >= 32 {
             let eph: [u8; 32] = m[..32].try_into().unwrap();
-            assert!(join.open(&eph, None, &m[32..]).is_none());
+            assert!(join.open(&eph, None, &m[32..]).is_err());
         }
     }
     // (an unchanged sealed packet is among them now and then: the opening itself works)
