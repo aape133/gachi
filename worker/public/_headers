@@ -1,12 +1,13 @@
 # the landing page's files: not to be framed by another site, sniffed as another type, or
 # told where a visitor came from beyond the site itself; and a browser that has been here
-# comes back over HTTPS only (for a year)
+# comes back over HTTPS only (for a year). Scripts: the site's own file and the few lines
+# written in the pages, each named by its hash (filled in by scripts/pages.mjs); no others run
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-35OOJ7JGeHuiVZB1Jh7iRr5v4HkGWMwXzd9AY0DdH20=' 'sha256-D5rK4wVdm0Y6NqNT1J0/Xy8EjGsLTzp41t5zLzBfhQo=' 'sha256-YfBdoCSsAhwDIu4B24CzVmX1shyLpwEKG1H98dQUADA='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
 
 # the page's own files: kept a year by browsers. The pages (asked for anew each visit)
 # refer to them with a version stamp (scripts/stamp.mjs), so a changed file gets a new

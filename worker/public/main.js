@@ -68,19 +68,6 @@ function showBar() {
 }
 addEventListener('scroll', () => { asked ||= requestAnimationFrame(showBar); }, { passive: true });
 
-// ── the moving parts can be stopped (and stay so in this browser) ──
-function wireMotion() {
-  const b = document.querySelector('[data-act="motion"]');
-  if (!b) return;
-  const root = document.documentElement;
-  const show = () => { b.title = root.dataset.motion === 'off' ? b.dataset.on : b.dataset.off; b.setAttribute('aria-label', b.title); };
-  b.addEventListener('click', () => {
-    if (root.dataset.motion === 'off') delete root.dataset.motion; else root.dataset.motion = 'off';
-    try { localStorage.setItem('site-motion', root.dataset.motion || 'on'); } catch { /* private window */ }
-    show();
-  });
-  show();
-}
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', showTheme);
 
 // ── the download buttons point at the latest release's files (else the release page, as
@@ -92,31 +79,15 @@ const release = fetch('https://api.github.com/repos/aape133/gachi/releases/lates
 async function showRelease() {
   const rel = await release;
   if (!rel) return;
-  const file = (re) => (rel.assets || []).find((a) => re.test(a.name))?.browser_download_url;
+  // (only an address in this project's own releases is put on a button, whatever the answer says)
+  const file = (re) => {
+    const url = String((rel.assets || []).find((a) => re.test(a.name))?.browser_download_url || '');
+    return url.startsWith('https://github.com/aape133/gachi/releases/download/') ? url : null;
+  };
   const href = { app: file(/_x64-setup\.exe$/), vst: file(/_vst3\.zip$/) };
   for (const a of document.querySelectorAll('[data-dl]')) if (href[a.dataset.dl]) a.href = href[a.dataset.dl];
   const v = String(rel.tag_name || '').replace(/^v/, '');
   if (/^\d+(\.\d+){1,3}$/.test(v)) for (const el of document.querySelectorAll('[data-ver]')) el.textContent = `v${v}`;
-}
-
-// ── on a phone the app cannot be used (it is for Windows): in place of the download buttons,
-//    one that sends the page's address on, to be opened on the PC (the phone's own share
-//    sheet; where there is none, the address is copied) ──
-const PHONE = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-function wirePhone() {
-  if (!PHONE) return;
-  for (const el of document.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== 'phone';
-  for (const b of document.querySelectorAll('[data-act="send"]')) {
-    b.addEventListener('click', async () => {
-      const url = location.origin + location.pathname;
-      if (navigator.share) { try { await navigator.share({ title: document.title, url }); } catch { /* closed without sending */ } return; }
-      try { await navigator.clipboard.writeText(url); } catch { return; }
-      const words = b.querySelector('span'), was = words.textContent;
-      if (was === b.dataset.done) return;
-      words.textContent = b.dataset.done;
-      setTimeout(() => { words.textContent = was; }, 2000);
-    });
-  }
 }
 
 // ── the app's views in the hero: tabs (a click, or the arrow keys) ──
@@ -214,8 +185,6 @@ function wire() {
   document.body.dataset.path = location.pathname;
   showRelease();
   wireViews();
-  wirePhone();
-  wireMotion();
   wireToc();
   showBar();
   showTheme();

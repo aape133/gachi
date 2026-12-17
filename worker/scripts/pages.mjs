@@ -1,9 +1,11 @@
 // Makes the site's pages: the front page and the documentation, in three languages, from
-// site/ (the pages' parts and words) and the repository's FEATURES and README files.
+// site/ (the pages' parts and words) and the repository's FEATURES and README files. Also
+// keeps public/_headers naming the scripts written in those pages: a browser runs no others.
 //
 //   node scripts/pages.mjs           writes the pages into public/, stamps and all
 //   node scripts/pages.mjs --check   only says whether they are current (exit 1 if not)
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +33,23 @@ ${PAGES.flatMap((p) => LANGS.map((l) => url(p, l))).join('\n')}
 `;
 }
 
+/** What the content security policy calls each script written in `pages` (the ones with an
+ *  address of their own are 'self'; JSON-LD is data and never runs): its hash. */
+export function scriptHashes(pages) {
+  const own = pages.flatMap((text) => [...text.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)])
+    .filter(([, attrs]) => !/\bsrc=|application\/ld\+json/.test(attrs))
+    .map(([, , body]) => `'sha256-${createHash('sha256').update(body).digest('base64')}'`);
+  return [...new Set(own)].sort();
+}
+
+/** public/_headers with the scripts in `pages` as the only ones written in a page that run. */
+function headers(pages) {
+  const now = readFileSync(join(PUBLIC, '_headers'), 'utf8').replace(/\r\n/g, '\n');
+  const rule = /script-src [^;]*;/;
+  if (!rule.test(now)) throw new Error('public/_headers: no script-src to fill in');
+  return now.replace(rule, `script-src 'self' ${scriptHashes(pages).join(' ')};`);
+}
+
 /** Every file made here: its path in public/ and its text. */
 export function made() {
   const out = [['sitemap.xml', sitemap()]];
@@ -39,6 +58,7 @@ export function made() {
     out.push([`${dir}index.html`, stamped(landing(t, d.features))]);
     out.push([`${dir}docs/index.html`, stamped(docs(t, d))]);
   }
+  out.push(['_headers', headers(out.filter(([p]) => p.endsWith('.html')).map(([, text]) => text))]);
   return out;
 }
 

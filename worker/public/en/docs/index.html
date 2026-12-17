@@ -32,7 +32,6 @@
     var d = document.documentElement;
     try {
       var t = localStorage.getItem('site-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t;
-      if (localStorage.getItem('site-motion') === 'off') d.dataset.motion = 'off';
     } catch (e) {}
     if (!document.fonts || !document.fonts.load) return;
     d.classList.add('fonts-wait');
@@ -40,8 +39,8 @@
   })();
 </script>
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=ab0789d566">
-<script src="/main.js?v=39fcd00abd" defer></script>
+<link rel="stylesheet" href="/style.css?v=a5f73797ce">
+<script src="/main.js?v=a797955b26" defer></script>
 </head>
 <body class="doc">
 <a class="skip" href="#main">Skip to the content</a>
@@ -63,7 +62,7 @@
         <li><a href="/ja/docs/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
       </ul>
     </details>
-    <a class="btn small" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">Download</a>
+    <a class="btn small" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">Download</a>
   </div>
 </header>
 
@@ -281,12 +280,8 @@
     <div class="foot-call">
       <h2>This week, rehearse from home</h2>
       <p>Create a room and send your friends the code. That’s all it takes.</p>
-      <div class="actions" data-for="pc">
+      <div class="actions">
         <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Download for Windows</a>
-        <a class="btn glass" href="/en/docs/">Read the docs</a>
-      </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="Link copied"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>Send the link to your PC</span></button>
         <a class="btn glass" href="/en/docs/">Read the docs</a>
       </div>
     </div>

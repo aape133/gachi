@@ -107,8 +107,7 @@ ${nav(t, '')}
       <h1>${t.h1.map((l) => `<span>${l}</span>`).join(' ')}</h1>
       <p class="lead">${t.lead}</p>
       ${getApp(t, `<a class="btn glass" href="${t.base}docs/">${icon.book}${t.openDocs}</a>`)}
-      <p class="meta" data-for="pc"><span data-ver>${t.latest}</span>${t.needs.map((n) => `<span>${n}</span>`).join('')}</p>
-      <p class="meta" data-for="phone" hidden>${t.phone}</p>
+      <p class="meta"><span data-ver>${t.latest}</span>${t.needs.map((n) => `<span>${n}</span>`).join('')}</p>
     </div>
     <div class="wrap stage">
       <div class="tabs" role="tablist" aria-label="${esc(t.viewsLabel)}">
@@ -117,7 +116,6 @@ ${nav(t, '')}
       <div class="window">
         ${views.map((v, i) => view(t, v, i === 0)).join('\n        ')}
       </div>
-      <button class="still" type="button" data-act="motion" data-off="${esc(t.motion)}" data-on="${esc(t.motionOn)}" aria-label="${esc(t.motion)}" title="${esc(t.motion)}">${icon.pause}${icon.play}</button>
     </div>
   </section>
 
@@ -151,7 +149,7 @@ ${nav(t, '')}
         <h2>${t.dawTitle}</h2>
         <p>${t.dawText}</p>
         <div class="actions">
-          <a class="btn main" data-dl="vst" data-for="pc" href="${LATEST}">${icon.down}${t.getVst}</a>
+          <a class="btn main" data-dl="vst" href="${LATEST}">${icon.down}${t.getVst}</a>
           <a class="btn glass" href="${t.base}docs/#vst3">${t.howVst}</a>
         </div>
       </div>
@@ -159,8 +157,10 @@ ${nav(t, '')}
         <div class="strip">
           <p class="strip-name">${t.dawTrack}</p>
           <ol>${t.dawSlots.map((s) => `<li>${s}</li>`).join('')}<li class="on">gachi</li></ol>
-          <p class="go out">${t.dawOut}${icon.arrow}</p>
-          <p class="go in">${icon.arrow}${t.dawIn}</p>
+        </div>
+        <div class="ways">
+          <p class="go out"><span>${t.dawOut}</span>${icon.arrow}</p>
+          <p class="go in">${icon.arrow}<span>${t.dawIn}</span></p>
         </div>
         <img class="side" src="/img/tracks-${t.lang}-dark.webp" width="1240" height="1560" alt="${esc(t.dawAlt)}" loading="lazy" decoding="async">
       </div>

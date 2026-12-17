@@ -18,9 +18,6 @@ export default {
   lead: 'gachiは、インターネットで一緒に演奏できるセッションアプリです。あなたの演奏はサーバーを通らず、仲間のヘッドホンに直接届きます。',
   downloadWin: 'Windows版をダウンロード', openDocs: '説明書を見る',
   latest: '最新バージョン', needs: ['Windows 10 / 11（64ビット）', 'ASIO®オーディオインターフェイス'],
-  send: 'PCにリンクを送る', sent: 'リンクをコピーしました',
-  phone: 'gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。',
-  motion: '動きを止める', motionOn: '動きを再開する',
 
   viewsLabel: 'アプリの画面を選ぶ',
   views: {

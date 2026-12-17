@@ -20,12 +20,9 @@ export const icon = {
   down: line('<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/>'),
   arrow: line('<path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/>'),
   book: line('<path d="M12 6.5C10 5 7.5 4.5 4 4.5v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2Zm0 0v13"/>'),
-  send: line('<path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/>'),
   sun: '<svg class="ic sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2m0 15v2M5.3 5.3l1.4 1.4m10.6 10.6 1.4 1.4M2.5 12h2m15 0h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>',
   moon: '<svg class="ic moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.3 8.3 0 0 1 9.5 4a8.3 8.3 0 1 0 10.5 10.5Z"/></svg>',
   globe: line('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/>'),
-  pause: '<svg class="ic pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11M15 6.5v11"/></svg>',
-  play: '<svg class="ic play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5v11l9-5.5Z"/></svg>',
   github: '<svg class="ic fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 0 0-3.1 19.1c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.3-1.3-3.3-1.3-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.2-4.5-1.1-4.5-4.8 0-1.1.4-1.9 1-2.6-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.3 9.3 0 0 1 4.9 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.5 1 2.6 0 3.7-2.3 4.6-4.5 4.8.4.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A9.8 9.8 0 0 0 12 2.2Z"/></svg>',
   check: line('<path d="m5.5 12.5 4.3 4.3 8.7-9.3"/>'),
   plus: line('<path d="M12 5.5v13M5.5 12h13"/>'),
@@ -86,7 +83,6 @@ ${alternates}
     var d = document.documentElement;
     try {
       var t = localStorage.getItem('site-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t;
-      if (localStorage.getItem('site-motion') === 'off') d.dataset.motion = 'off';
     } catch (e) {}
     if (!document.fonts || !document.fonts.load) return;
     d.classList.add('fonts-wait');
@@ -121,20 +117,16 @@ export function nav(t, page) {
 ${LANGS.map((l) => `        <li><a href="${at(l.base, page)}" hreflang="${l.lang}" lang="${l.lang}" data-lang="${l.lang}"${l.lang === t.lang ? ' aria-current="page"' : ''}>${l.name}${l.lang === t.lang ? icon.check : ''}</a></li>`).join('\n')}
       </ul>
     </details>
-    <a class="btn small" data-dl="app" data-for="pc" href="${LATEST}">${t.download}</a>
+    <a class="btn small" data-dl="app" href="${LATEST}">${t.download}</a>
   </div>
 </header>
 `;
 }
 
-/** The buttons that fetch the app; on a phone, the one that sends the page on to a PC. */
+/** The button that fetches the app, and a second one beside it. */
 export function getApp(t, second) {
-  return `<div class="actions" data-for="pc">
+  return `<div class="actions">
         <a class="btn main" data-dl="app" href="${LATEST}">${icon.down}${t.downloadWin}</a>
-        ${second}
-      </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="${esc(t.sent)}">${icon.send}<span>${t.send}</span></button>
         ${second}
       </div>`;
 }

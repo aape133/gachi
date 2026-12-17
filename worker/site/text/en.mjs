@@ -18,9 +18,6 @@ export default {
   lead: 'gachi is an app for jamming with others over the internet. What you play goes straight to your friends’ headphones, never through a server.',
   downloadWin: 'Download for Windows', openDocs: 'Read the docs',
   latest: 'Latest version', needs: ['Windows 10 / 11 (64-bit)', 'ASIO® audio interface'],
-  send: 'Send the link to your PC', sent: 'Link copied',
-  phone: 'gachi runs on a Windows PC. Send yourself the link and download it there.',
-  motion: 'Pause the motion', motionOn: 'Resume the motion',
 
   viewsLabel: 'Choose a view of the app',
   views: {

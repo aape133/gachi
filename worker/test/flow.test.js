@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const PORT = 8799;
 const BASE = `127.0.0.1:${PORT}`;
@@ -495,6 +496,14 @@ test("invite page and health", async () => {
   assert.equal((await fetch(`http://${BASE}/favicon.svg`)).status, 200);
   assert.equal(ok.headers.get("referrer-policy"), "no-referrer");
   assert.equal(await (await fetch(`http://${BASE}/health`)).text(), "ok");
+});
+
+test("the invite page runs its own script and no other", async () => {
+  const r = await fetch(`http://${BASE}/j/k7m-q2x`);
+  const scripts = [...(await r.text()).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.equal(scripts.length, 1);
+  const hash = createHash("sha256").update(scripts[0]).digest("base64");
+  assert.ok(r.headers.get("content-security-policy").includes(`script-src 'sha256-${hash}';`), hash);
 });
 
 test("the invite page speaks the reader's language: Korean, English, Japanese, else English", async () => {

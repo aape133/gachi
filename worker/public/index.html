@@ -44,7 +44,6 @@
     var d = document.documentElement;
     try {
       var t = localStorage.getItem('site-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t;
-      if (localStorage.getItem('site-motion') === 'off') d.dataset.motion = 'off';
     } catch (e) {}
     if (!document.fonts || !document.fonts.load) return;
     d.classList.add('fonts-wait');
@@ -84,8 +83,8 @@
 }
 </script>
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=ab0789d566">
-<script src="/main.js?v=39fcd00abd" defer></script>
+<link rel="stylesheet" href="/style.css?v=a5f73797ce">
+<script src="/main.js?v=a797955b26" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -107,7 +106,7 @@
         <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
       </ul>
     </details>
-    <a class="btn small" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">내려받기</a>
+    <a class="btn small" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">내려받기</a>
   </div>
 </header>
 
@@ -117,16 +116,11 @@
     <div class="wrap hero-in">
       <h1><span>각자의 방에서,</span> <span>하나의 밴드로</span></h1>
       <p class="lead">gachi(가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 내 연주는 서버를 거치지 않고 친구들의 헤드폰으로 바로 가요.</p>
-      <div class="actions" data-for="pc">
+      <div class="actions">
         <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Windows용 내려받기</a>
         <a class="btn glass" href="/docs/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7.5 4.5 4 4.5v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2Zm0 0v13"/></svg>설명서 보기</a>
       </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="링크를 복사했어요"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>PC로 링크 보내기</span></button>
-        <a class="btn glass" href="/docs/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7.5 4.5 4 4.5v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2Zm0 0v13"/></svg>설명서 보기</a>
-      </div>
-      <p class="meta" data-for="pc"><span data-ver>최신 버전</span><span>Windows 10 / 11 (64비트)</span><span>ASIO® 오디오 인터페이스</span></p>
-      <p class="meta" data-for="phone" hidden>gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.</p>
+      <p class="meta"><span data-ver>최신 버전</span><span>Windows 10 / 11 (64비트)</span><span>ASIO® 오디오 인터페이스</span></p>
     </div>
     <div class="wrap stage">
       <div class="tabs" role="tablist" aria-label="앱 화면 고르기">
@@ -137,7 +131,6 @@
         <div class="view" role="tabpanel" id="view-mixer" aria-labelledby="tab-mixer"><img class="on-dark" src="/img/mixer-ko-dark-1280.webp?v=3d0a75498b" srcset="/img/mixer-ko-dark-1280.webp?v=3d0a75498b 1280w, /img/mixer-ko-dark.webp?v=3a5e66f8ac 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachi 합주방의 믹서 보기: 여덟 사람이 세로줄로 나란히 있고, 사람마다 지연 시간, 레벨 미터, 볼륨이 보여요" loading="lazy" decoding="async" fetchpriority="high"><img class="on-light" src="/img/mixer-ko-light-1280.webp?v=44968af280" srcset="/img/mixer-ko-light-1280.webp?v=44968af280 1280w, /img/mixer-ko-light.webp?v=3ddce67306 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachi 합주방의 믹서 보기: 여덟 사람이 세로줄로 나란히 있고, 사람마다 지연 시간, 레벨 미터, 볼륨이 보여요" loading="lazy" decoding="async" fetchpriority="high"></div>
         <div class="view" role="tabpanel" id="view-list" aria-labelledby="tab-list" hidden><img class="on-dark" src="/img/list-ko-dark-1280.webp?v=c695f89b49" srcset="/img/list-ko-dark-1280.webp?v=c695f89b49 1280w, /img/list-ko-dark.webp?v=0e432eed27 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachi 합주방의 목록 보기: 여덟 사람이 가로줄로 쌓여 있고, 줄마다 이름표, 레벨 미터, 볼륨이 보여요" loading="lazy" decoding="async"><img class="on-light" src="/img/list-ko-light-1280.webp?v=fabecab20f" srcset="/img/list-ko-light-1280.webp?v=fabecab20f 1280w, /img/list-ko-light.webp?v=e16b8bec16 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachi 합주방의 목록 보기: 여덟 사람이 가로줄로 쌓여 있고, 줄마다 이름표, 레벨 미터, 볼륨이 보여요" loading="lazy" decoding="async"></div>
       </div>
-      <button class="still" type="button" data-act="motion" data-off="움직임 멈추기" data-on="움직임 다시 켜기" aria-label="움직임 멈추기" title="움직임 멈추기"><svg class="ic pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11M15 6.5v11"/></svg><svg class="ic play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5v11l9-5.5Z"/></svg></button>
     </div>
   </section>
 
@@ -227,7 +220,7 @@
         <h2>쓰던 DAW에서 그대로</h2>
         <p>트랙 맨 끝에 gachi VST®3 플러그인을 넣으면 앰프와 이펙트를 거친 소리로 합주해요. 친구들 소리도 그 자리로 들어오고, DAW에는 지연을 더하지 않아요.</p>
         <div class="actions">
-          <a class="btn main" data-dl="vst" data-for="pc" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>VST3 플러그인 받기</a>
+          <a class="btn main" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>VST3 플러그인 받기</a>
           <a class="btn glass" href="/docs/#vst3">쓰는 방법</a>
         </div>
       </div>
@@ -235,8 +228,10 @@
         <div class="strip">
           <p class="strip-name">기타 트랙</p>
           <ol><li>앰프</li><li>딜레이</li><li>리버브</li><li class="on">gachi</li></ol>
-          <p class="go out">내 연주가 방으로<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg></p>
-          <p class="go in"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg>친구들 소리가 DAW로</p>
+        </div>
+        <div class="ways">
+          <p class="go out"><span>내 연주가 방으로</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg></p>
+          <p class="go in"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg><span>친구들 소리가 DAW로</span></p>
         </div>
         <img class="side" src="/img/tracks-ko-dark.webp?v=3536fcd036" width="1240" height="1560" alt="gachi를 좁은 창으로 줄인 목록 보기: 여섯 사람이 한 줄씩 있고, 줄마다 레벨 미터와 볼륨이 보여요" loading="lazy" decoding="async">
       </div>
@@ -290,12 +285,8 @@
     <div class="foot-call">
       <h2>이번 주 합주는 각자 집에서</h2>
       <p>방을 만들고 친구에게 코드만 보내면 돼요.</p>
-      <div class="actions" data-for="pc">
+      <div class="actions">
         <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Windows용 내려받기</a>
-        <a class="btn glass" href="/docs/">설명서 보기</a>
-      </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="링크를 복사했어요"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>PC로 링크 보내기</span></button>
         <a class="btn glass" href="/docs/">설명서 보기</a>
       </div>
     </div>

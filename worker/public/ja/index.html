@@ -32,7 +32,6 @@
     var d = document.documentElement;
     try {
       var t = localStorage.getItem('site-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t;
-      if (localStorage.getItem('site-motion') === 'off') d.dataset.motion = 'off';
     } catch (e) {}
     if (!document.fonts || !document.fonts.load) return;
     d.classList.add('fonts-wait');
@@ -72,8 +71,8 @@
 }
 </script>
 <link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
-<link rel="stylesheet" href="/style.css?v=ab0789d566">
-<script src="/main.js?v=39fcd00abd" defer></script>
+<link rel="stylesheet" href="/style.css?v=a5f73797ce">
+<script src="/main.js?v=a797955b26" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">本文へ移動</a>
@@ -95,7 +94,7 @@
         <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja" aria-current="page">日本語<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4.3 4.3 8.7-9.3"/></svg></a></li>
       </ul>
     </details>
-    <a class="btn small" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">ダウンロード</a>
+    <a class="btn small" data-dl="app" href="https://github.com/aape133/gachi/releases/latest">ダウンロード</a>
   </div>
 </header>
 
@@ -105,16 +104,11 @@
     <div class="wrap hero-in">
       <h1><span>それぞれの部屋から、</span> <span>ひとつのバンドに</span></h1>
       <p class="lead">gachiは、インターネットで一緒に演奏できるセッションアプリです。あなたの演奏はサーバーを通らず、仲間のヘッドホンに直接届きます。</p>
-      <div class="actions" data-for="pc">
+      <div class="actions">
         <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Windows版をダウンロード</a>
         <a class="btn glass" href="/ja/docs/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7.5 4.5 4 4.5v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2Zm0 0v13"/></svg>説明書を見る</a>
       </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="リンクをコピーしました"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>PCにリンクを送る</span></button>
-        <a class="btn glass" href="/ja/docs/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7.5 4.5 4 4.5v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2Zm0 0v13"/></svg>説明書を見る</a>
-      </div>
-      <p class="meta" data-for="pc"><span data-ver>最新バージョン</span><span>Windows 10 / 11（64ビット）</span><span>ASIO®オーディオインターフェイス</span></p>
-      <p class="meta" data-for="phone" hidden>gachiはWindows PC用のアプリです。リンクを送って、PCでダウンロードしてください。</p>
+      <p class="meta"><span data-ver>最新バージョン</span><span>Windows 10 / 11（64ビット）</span><span>ASIO®オーディオインターフェイス</span></p>
     </div>
     <div class="wrap stage">
       <div class="tabs" role="tablist" aria-label="アプリの画面を選ぶ">
@@ -125,7 +119,6 @@
         <div class="view" role="tabpanel" id="view-mixer" aria-labelledby="tab-mixer"><img class="on-dark" src="/img/mixer-ja-dark-1280.webp?v=f459e84806" srcset="/img/mixer-ja-dark-1280.webp?v=f459e84806 1280w, /img/mixer-ja-dark.webp?v=d62de95051 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人が縦の列で並び、人ごとに遅延時間、レベルメーター、音量フェーダーが見えます" loading="lazy" decoding="async" fetchpriority="high"><img class="on-light" src="/img/mixer-ja-light-1280.webp?v=18a42c95e1" srcset="/img/mixer-ja-light-1280.webp?v=18a42c95e1 1280w, /img/mixer-ja-light.webp?v=84da3add1e 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachiのルームのミキサー表示：8人が縦の列で並び、人ごとに遅延時間、レベルメーター、音量フェーダーが見えます" loading="lazy" decoding="async" fetchpriority="high"></div>
         <div class="view" role="tabpanel" id="view-list" aria-labelledby="tab-list" hidden><img class="on-dark" src="/img/list-ja-dark-1280.webp?v=79d100130e" srcset="/img/list-ja-dark-1280.webp?v=79d100130e 1280w, /img/list-ja-dark.webp?v=4959c3fd93 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachiのルームのリスト表示：8人が横の行で並び、行ごとに名札、レベルメーター、音量スライダーが見えます" loading="lazy" decoding="async"><img class="on-light" src="/img/list-ja-light-1280.webp?v=f3a6b13d7e" srcset="/img/list-ja-light-1280.webp?v=f3a6b13d7e 1280w, /img/list-ja-light.webp?v=4286445003 2560w" sizes="(max-width: 1176px) calc(100vw - 56px), 1120px" width="2560" height="1600" alt="gachiのルームのリスト表示：8人が横の行で並び、行ごとに名札、レベルメーター、音量スライダーが見えます" loading="lazy" decoding="async"></div>
       </div>
-      <button class="still" type="button" data-act="motion" data-off="動きを止める" data-on="動きを再開する" aria-label="動きを止める" title="動きを止める"><svg class="ic pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11M15 6.5v11"/></svg><svg class="ic play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5v11l9-5.5Z"/></svg></button>
     </div>
   </section>
 
@@ -215,7 +208,7 @@
         <h2>いつものDAWのままで</h2>
         <p>トラックのいちばん最後にgachiのVST®3プラグインを挿せば、アンプやエフェクトを通した音でセッションできます。仲間の音も同じ場所に入ってきます。DAWの遅延は増えません。</p>
         <div class="actions">
-          <a class="btn main" data-dl="vst" data-for="pc" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>VST3プラグインを入手</a>
+          <a class="btn main" data-dl="vst" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>VST3プラグインを入手</a>
           <a class="btn glass" href="/ja/docs/#vst3">使いかた</a>
         </div>
       </div>
@@ -223,8 +216,10 @@
         <div class="strip">
           <p class="strip-name">ギタートラック</p>
           <ol><li>アンプ</li><li>ディレイ</li><li>リバーブ</li><li class="on">gachi</li></ol>
-          <p class="go out">自分の演奏がルームへ<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg></p>
-          <p class="go in"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg>仲間の音がDAWへ</p>
+        </div>
+        <div class="ways">
+          <p class="go out"><span>自分の演奏がルームへ</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg></p>
+          <p class="go in"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg><span>仲間の音がDAWへ</span></p>
         </div>
         <img class="side" src="/img/tracks-ja-dark.webp?v=e906bce136" width="1240" height="1560" alt="gachiを細いウィンドウにしたリスト表示：6人が1行ずつ並び、行ごとにレベルメーターと音量スライダーが見えます" loading="lazy" decoding="async">
       </div>
@@ -278,12 +273,8 @@
     <div class="foot-call">
       <h2>今週の練習は、それぞれの家から</h2>
       <p>ルームを作って、友だちにコードを送るだけです。</p>
-      <div class="actions" data-for="pc">
+      <div class="actions">
         <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Windows版をダウンロード</a>
-        <a class="btn glass" href="/ja/docs/">説明書を見る</a>
-      </div>
-      <div class="actions" data-for="phone" hidden>
-        <button class="btn main" type="button" data-act="send" data-done="リンクをコピーしました"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>PCにリンクを送る</span></button>
         <a class="btn glass" href="/ja/docs/">説明書を見る</a>
       </div>
     </div>

@@ -18,9 +18,6 @@ export default {
   lead: 'gachi(가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 내 연주는 서버를 거치지 않고 친구들의 헤드폰으로 바로 가요.',
   downloadWin: 'Windows용 내려받기', openDocs: '설명서 보기',
   latest: '최신 버전', needs: ['Windows 10 / 11 (64비트)', 'ASIO® 오디오 인터페이스'],
-  send: 'PC로 링크 보내기', sent: '링크를 복사했어요',
-  phone: 'gachi는 Windows PC에서 쓰는 앱이에요. 링크를 보내 두고 PC에서 받아 주세요.',
-  motion: '움직임 멈추기', motionOn: '움직임 다시 켜기',
 
   viewsLabel: '앱 화면 고르기',
   views: {

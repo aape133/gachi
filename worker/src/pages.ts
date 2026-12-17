@@ -28,6 +28,13 @@ const INVITE = {
   },
 };
 
+/** The invite page's one script: opens the app. */
+const OPEN_APP = "setTimeout(function () { location.href = document.getElementById('open').href; }, 300);";
+
+/** …and its hash, by which the page's policy lets it, and no other script, run (change one,
+ *  change both: a test compares them). */
+const OPEN_APP_HASH = "sha256-pZVEkosqcg933IXXnJGZ7bNl56pB9iRxKVl3SMVj/s4=";
+
 type InviteLang = keyof typeof INVITE;
 
 /** The first language in the browser's list that the page has ("ko-KR,ko;q=0.9,en;q=0.8"
@@ -54,9 +61,9 @@ export function invitePage(raw: string, accept: string | null): Response {
     "content-language": lang,
     // (one address, a page in the reader's language: a cache keeps them apart)
     vary: "Accept-Language",
-    // the page runs its own few lines and loads nothing but the site's icon; no other site
+    // the page runs its own line and loads nothing but the site's icon; no other site
     // may frame it (it opens the app) or learn the code from a referrer
-    "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "content-security-policy": `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src '${OPEN_APP_HASH}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "strict-transport-security": HSTS,
@@ -136,7 +143,7 @@ const PAGE = `<!doctype html>
   <a class="btn" id="open" href="gachi://join/{CODE}">{OPEN}</a>
   <p>{HELP}</p>
 </main>
-<script>setTimeout(function () { location.href = document.getElementById('open').href; }, 300);</script>
+<script>${OPEN_APP}</script>
 </body>
 </html>
 `;
