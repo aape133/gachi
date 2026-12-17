@@ -169,6 +169,13 @@ pub enum EngineError {
     Device(#[from] cpal::Error),
     #[error("audio thread failed: {0}")]
     Thread(String),
+    /// the driver chosen has outputs only (a DAC's): nothing of ours to send (see
+    /// `device::one_driver`)
+    #[error("the driver has no inputs")]
+    NoInputs,
+    /// the driver chosen has inputs only: nothing to play the others on
+    #[error("the driver has no outputs")]
+    NoOutputs,
     /// an engine of this program has the ASIO driver open (see `host_thread::Kept::busy`)
     #[error("the audio device is still open here: try again in a moment")]
     Busy,
@@ -287,6 +294,9 @@ pub struct SharedJitterStats {
     pub drift_ppm: AtomicI32,
     /// µs between the sender's deliveries (see `JitterStats::delivery_us`); 0 until known
     pub delivery_us: AtomicU32,
+    /// the packets that wait, averaged, in hundredths (see `JitterStats::fill_centi`); 0
+    /// while nothing plays
+    pub fill_centi: AtomicU32,
 }
 
 /// Gains move to where the faders (and mute, solo) put them over a few ms instead of
@@ -510,10 +520,12 @@ impl Engine {
             meter: Arc::new(Meter::default()),
             stats: Arc::new(SharedJitterStats::default()),
         };
+        let mut jitter = JitterBuffer::new(3);
+        jitter.set_output_rate(self.info.sample_rate);
         let slot = Box::new(PeerSlot {
             id,
             rx,
-            jitter: JitterBuffer::new(3),
+            jitter,
             handle: handle.clone(),
             gains: (f32::NAN, f32::NAN),
             channels: 2,

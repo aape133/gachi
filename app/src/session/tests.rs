@@ -660,6 +660,7 @@ fn entry(now: Instant) -> PeerEntry {
         auto_ms: START_MS,
         raised_at: now,
         lowered_at: now,
+        waiting: None,
         settled: true,
         restarts_seen: 0,
         copies_since: None,
@@ -725,4 +726,70 @@ fn a_link_seen_twice_in_a_row_is_taken() {
     assert_eq!(look(Wifi), Wifi);
     assert_eq!(look(Wired), Wifi);
     assert_eq!(look(Wired), Wired);
+}
+
+/// The fixed port could not be had: the user is told which of the three it was, with the
+/// port's number (a sentence no language file has comes out as its key, without one).
+#[test]
+fn the_notice_says_why_the_fixed_port_could_not_be_had() {
+    use std::io::ErrorKind::{AddrInUse, NetworkDown, PermissionDenied};
+    let say = |why| super::start::fixed_port_notice(24620, why);
+    let (in_use, kept, other) = (say(AddrInUse), say(PermissionDenied), say(NetworkDown));
+    assert!(in_use != kept && kept != other && other != in_use);
+    for text in [&in_use, &kept, &other] {
+        assert!(text.contains("24620"), "{text}");
+    }
+}
+
+/// The delay shown is of the target while what waits is near it, and of what waits
+/// while it is not: until it is back near.
+#[test]
+fn the_delay_shown_is_of_what_waits_when_that_is_not_the_target() {
+    // nothing plays: the target's
+    assert_eq!(shown_waiting(None, 4.0, 0), None);
+    assert_eq!(shown_waiting(Some(2.0), 4.0, 0), None);
+    // near the target (the measure rests anywhere in the control's band)
+    assert_eq!(shown_waiting(None, 4.0, 420), None);
+    assert_eq!(shown_waiting(None, 4.0, 352), None);
+    // a raise not there yet, a stop being caught up with: what waits, in quarter packets
+    assert_eq!(shown_waiting(None, 12.0, 262), Some(2.5));
+    assert_eq!(shown_waiting(None, 4.0, 1010), Some(10.0));
+    // …until it is back within a quarter packet
+    assert_eq!(shown_waiting(Some(10.0), 4.0, 440), Some(4.5));
+    assert_eq!(shown_waiting(Some(4.5), 4.0, 424), None);
+    assert_eq!(shown_waiting(None, 4.0, 440), None);
+}
+
+/// What someone says of where they are reached is kept as far as a peer can be there, and
+/// no longer than the list we knock through.
+#[test]
+fn addresses_that_are_no_peers_are_not_kept() {
+    use super::clip_candidates;
+    let a =
+        |list: &[&str]| -> Vec<SocketAddr> { list.iter().map(|s| s.parse().unwrap()).collect() };
+    assert_eq!(
+        clip_candidates(a(&[
+            "239.255.255.250:1900",
+            "192.168.0.20:40000",
+            "255.255.255.255:40000",
+            "[ff02::1]:40000",
+            "203.0.113.9:40000",
+            "0.0.0.0:40000",
+            "203.0.113.9:0",
+            "[2001:db8::9]:40000",
+            "127.0.0.1:40000",
+        ])),
+        a(&[
+            "192.168.0.20:40000",
+            "203.0.113.9:40000",
+            "[2001:db8::9]:40000",
+            "127.0.0.1:40000",
+        ])
+    );
+    // (the ones that are no peers take no place among the twelve)
+    let mut many = a(&["224.0.0.251:5353"; 12]);
+    many.extend((1..=20u16).map(|k| SocketAddr::from(([203, 0, 113, 9], 40_000 + k))));
+    let kept = clip_candidates(many);
+    assert_eq!(kept.len(), super::MAX_CANDIDATES);
+    assert_eq!(kept[0], "203.0.113.9:40001".parse().unwrap());
 }

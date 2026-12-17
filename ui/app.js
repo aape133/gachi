@@ -122,19 +122,50 @@
   /** peak → bar height, on the faders' own scale (see FADER_MIN): a meter and the fader
    *  beside it read off the same marks, and a level is where its fader's cap would be */
   const meterPos = (p, cut = 1) => (p > 0.001 ? Math.min(1, dbToPos(20 * Math.log10(p)) / cut) : 0);
-  /** rises at once, falls smoothly (about 30 dB a second) instead of flickering */
-  function meterBar(el, peak) {
-    // (30 times a second for every bar: the page is touched only when the bar moves, so
-    // silent channels and people cost nothing to draw)
-    const was = el._v || 0;
-    const v = Math.max(meterPos(peak, el._cut), was - 0.03);
-    if (v !== was) { el._v = v; el.style.setProperty('--v', v.toFixed(3)); }
+  /** How fast a bar falls: this much of its length a second (from 0 dB to nothing in a
+   *  little under a second; about 36 dB a second near the top of the scale). */
+  const METER_FALL = 0.9;
+  /** This many levels in a row under the falling bar, and the rest of the fall is one move
+   *  of the styles' (see `.meter i` there): about a tenth of a second. */
+  const METER_GLIDE_AFTER = 3;
+  // (not for those who asked for less motion, nor in the browser preview's pictures, which
+  // are taken with every move of the styles' switched off: the bar goes down in steps there)
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const STILL = new URLSearchParams(location.search).has('shot');
+  /** rises at once, falls evenly instead of flickering. `now`: the time of this level
+   *  (`performance.now()`). The fall goes by the clock, not by the count of levels: they
+   *  come about 30 times a second but not always on time, and one late made the bar wait.
+   *  (`el._v`: where the bar stood at `el._at`, a move of the styles' from there on if
+   *  `el._glide`; `el._shown`: what the styles were last told.) */
+  function meterBar(el, peak, now) {
+    // (30 times a second for every bar: the page is touched only when the bar is to move,
+    // so silent channels and people cost nothing to draw, nor does a bar on its way down)
+    const pos = meterPos(peak, el._cut), was = el._v || 0, dt = now - (el._at ?? now);
+    // where it is now (after a pause, the window hidden for one, it goes on from where it stood)
+    const cur = Math.max(0, was - (METER_FALL * (el._glide ? dt : Math.min(100, dt))) / 1000);
+    const show = (v) => { if (v !== (el._shown || 0)) { el._shown = v; el.style.setProperty('--v', v.toFixed(3)); } };
+    if (pos >= cur) {
+      // the level holds the bar up or lifts it: there at once
+      if (el._glide) { el._glide = false; el.style.setProperty('--t', '0s'); }
+      show(pos);
+      el._v = pos; el._at = now; el._falls = 0;
+    } else if (el._glide) {
+      // on its way down, by the styles: nothing to do
+    } else if ((el._falls = (el._falls || 0) + 1) >= METER_GLIDE_AFTER && !calm.matches && !STILL) {
+      // it goes on falling: the rest of the way in one move, from where it is drawn (`was`)
+      el._glide = true; el._at = now;
+      el.style.setProperty('--t', (was / METER_FALL).toFixed(3) + 's');
+      show(0);
+    } else {
+      show(cur);
+      el._v = cur; el._at = now;
+    }
     // (at full scale: shown for a second, a single block of it is over before it is seen)
-    if (peak >= 0.99) el._clipAt = performance.now();
-    const clip = !!el._clipAt && performance.now() - el._clipAt < 1000;
+    if (peak >= 0.99) el._clipAt = now;
+    const clip = !!el._clipAt && now - el._clipAt < 1000;
     if (clip !== !!el._clip) { el._clip = clip; el.classList.toggle('clip', clip); }
   }
-  const setMeter = (el, lv) => { if (!el) return; meterBar(el.children[0], lv[0]); if (el.children[1]) meterBar(el.children[1], lv[1]); };
+  const setMeter = (el, lv, now) => { if (!el) return; meterBar(el.children[0], lv[0], now); if (el.children[1]) meterBar(el.children[1], lv[1], now); };
 
   /* a slider clicked once follows the mouse wheel while the pointer is on it (until
      something else is clicked; the wheel scrolls as usual everywhere else): a notch moves
@@ -216,6 +247,7 @@
     $$('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
     // (the toasts sit above the room's bottom bar, in the corner elsewhere)
     document.body.classList.toggle('screen-home-on', name !== 'room');
+    if (name === 'home' && netStale) { netStale = false; runNetCheck(); }
   }
 
   /* ─────────────── latency segments ─────────────── */
@@ -235,7 +267,12 @@
 
   /* ═══════════════════════ HOME ═══════════════════════ */
   let createMax = 8;
-  let netInfo = null, netChecking = false;
+  let netInfo = null, netChecking = false, netChecks = 0;
+  // the PC's network is another (a cable out, another Wi-Fi, a VPN on): what the home
+  // screen says of it is looked at again. It was looked at once, as the app started. In a
+  // room nothing shows it (and the room looks after its own network): once back home
+  let netStale = false;
+  backend.on('network-changed', () => { if (room) netStale = true; else runNetCheck(); });
 
   $('#create-max').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -647,7 +684,8 @@
     const p = Math.max(lv[0] || 0, lv[1] || 0);
     if (!st || !(p > (st.peak || 0))) return;
     st.peak = p;
-    const db = 20 * Math.log10(p);
+    // (to a tenth; a level just under 0 is "0.0", not "-0.0")
+    const db = Math.round(200 * Math.log10(p)) / 10 || 0;
     put(st.pk, db < FADER_MIN ? '-∞' : (db > 0 ? '+' : '') + db.toFixed(1));
     st.pk.classList.toggle('over', p >= 0.999);
   }
@@ -1063,26 +1101,30 @@
     updateDim();
     if (popFor) updatePop();
   });
-  const setMeterEl = $('#set-meter'), settingsModal = $('#modal-settings');
+  const setMeterEl = $('#set-meter'), settingsModal = $('#modal-settings'), masterMeter = $('#master-meter');
+  // (the settings' bars end at 0 dB, as my own strip does: an input at full scale fills them)
+  setMeterEl.children[0]._cut = SELF_CUT;
   // the meters are asked for only while some are on screen: a room, or the settings
   backend.levelsWanted = () => !!room || settingsModal.classList.contains('open');
   backend.on('levels', (lv) => {
     // nobody is looking (minimized): nothing to draw
     if (document.hidden) return;
+    const now = performance.now();
     if (room) {
-      setMeter(strips.get('self')?.meter, lv.self);
-      notePeak(strips.get('self'), lv.self);
+      const me = strips.get('self');
+      setMeter(me?.meter, lv.self, now);
+      notePeak(me, lv.self);
       for (const id in lv.peers) {
         const st = strips.get(id); if (!st) continue;
-        setMeter(st.meter, lv.peers[id]);
+        setMeter(st.meter, lv.peers[id], now);
         notePeak(st, lv.peers[id]);
       }
-      if (lv.master) setMeter($('#master-meter'), lv.master);
+      if (lv.master) setMeter(masterMeter, lv.master, now);
     }
     if (settingsModal.classList.contains('open')) {
-      meterBar(setMeterEl.children[0], Math.max(lv.self[0], lv.self[1]));
+      meterBar(setMeterEl.children[0], Math.max(lv.self[0], lv.self[1]), now);
       // by channel number
-      (lv.inputs || []).forEach((v, i) => { const bar = chBars.get(i + 1); if (bar) meterBar(bar, v); });
+      (lv.inputs || []).forEach((v, i) => { const bar = chBars.get(i + 1); if (bar) meterBar(bar, v, now); });
     }
   });
   backend.on('chat', (m) => addMsg(m));
@@ -1246,7 +1288,7 @@
     $('[data-f=kick]', pop).hidden = !room?.isHost;
   }
   // (the app's MAX_TARGET_PACKETS)
-  const MAX_PEER_PACKETS = 128;
+  const MAX_PEER_PACKETS = 512;
   function closePop() {
     pop.classList.remove('open');
     popAnchor?.classList.remove('active');
@@ -1528,7 +1570,7 @@
     $('#rec-note').textContent = format === 'flac'
       ? tr('rec.one_stereo_track', { size: size(wav * 0.55) })
       : tr('rec.one_stereo_track_about', { size: size(wav) });
-    $('#rec-btn').title = rec.on ? tr('rec.stop_recording') : tr('rec.recording') + ` · ${recFormatText(s)}`;
+    $('#rec-btn').title = rec.on ? tr('rec.stop_recording') : tr('rec.start_recording') + ` · ${recFormatText(s)}`;
   }
   $('#rec-formats').addEventListener('click', async (e) => {
     const b = e.target.closest('.radio-row'); if (!b || rec.on) return;
@@ -1853,9 +1895,17 @@
   });
 
   /* ── input routing: every channel, pair, and mic + pair (e.g. loopback) ── */
+  /* The channels of an interface that can be chosen, each with its meter (the engine's
+     MAX_INPUT_METERS): more than the biggest have (64 on a MADI or Dante card, near 200 on
+     the largest). It was 32 inputs and 64 outputs: on an interface with 56 inputs, those
+     from the 33rd on (its digital and virtual ones) were not in the list. Not without end:
+     a driver that claimed thousands would make lists of thousands. */
+  const MAX_CHANNELS = 256;
+  /* (more inputs than this: their meters in a box that scrolls, see `.ch-meters.many`) */
+  const METERS_SHOWN = 32;
   function inputCount(s) {
     const dev = backend.getDevices().find((d) => d.id === s.device);
-    return Math.max(2, Math.min(32, dev?.inputs || 2));
+    return Math.max(2, Math.min(MAX_CHANNELS, dev?.inputs || 2));
   }
   /** the driver's channel names (ASIO), e.g. ['Analogue 1', …, 'Loopback 6'] */
   function inputNames(s) {
@@ -1868,6 +1918,10 @@
     if (!a || !b) return tr(unnamed, { n: `${c}/${c + 1}` });
     const ma = a.match(/^(.*?)(\d+)\s*([LR]?)$/i), mb = b.match(/^(.*?)(\d+)\s*([LR]?)$/i);
     if (ma && mb && ma[1] === mb[1]) return ma[3] && mb[3] ? `${ma[1]}${ma[2]}` : `${ma[1]}${ma[2]}/${mb[2]}`;
+    // a pair named by its sides alone ("MON L", "MON R": a big interface's monitor and
+    // digital pairs): "MON L/R", not both names in full
+    const la = a.match(/^(.+)\s+L$/i), rb = b.match(/^(.+)\s+R$/i);
+    if (la && rb && la[1] === rb[1]) return `${a}/${b.slice(-1)}`;
     // outputs named for two things at once ("Out 1/SPDIF 1", "Out 2/SPDIF 2"): by
     // what they begin with, "Out 1/2" (the picker beside the master fader is narrow)
     if (unnamed !== 'input.input_n') {
@@ -1905,7 +1959,7 @@
   /* ── where the mix is played: a stereo pair of the device's outputs ── */
   function outputCount(s) {
     const dev = backend.getDevices().find((d) => d.id === s.device);
-    return Math.max(2, Math.min(64, dev?.outputs || 2));
+    return Math.max(2, Math.min(MAX_CHANNELS, dev?.outputs || 2));
   }
   /* (`short`: the numbers alone, "3/4": the room's own picker in a narrow window, where the
      driver's names would leave the master fader no room) */
@@ -1936,6 +1990,7 @@
     const n = inputCount(s);
     const box = $('#ch-meters');
     box.parentElement.hidden = $('#ch-k').hidden = n <= 2;
+    box.classList.toggle('many', n > METERS_SHOWN);
     const names = inputNames(s);
     const key = `${n}|${names.join(',')}`;
     if (box.dataset.n !== key) {
@@ -1945,7 +2000,17 @@
     const used = usedChannels(s.inputChannel);
     $$('.ch-row', box).forEach((el) => el.classList.toggle('used', used.has(+el.dataset.c)));
     chBars.clear();
-    $$('.ch-row', box).forEach((el) => chBars.set(+el.dataset.c, $('i', el)));
+    $$('.ch-row', box).forEach((el) => { const bar = $('i', el); bar._cut = SELF_CUT; chBars.set(+el.dataset.c, bar); });
+    if (box.dataset.used !== s.inputChannel) { box.dataset.used = s.inputChannel; revealUsedMeter(); }
+  }
+  /** Many inputs, their rows in a box that scrolls: the chosen input's row is brought into
+      sight (another one chosen, the settings opened), so its level is seen without looking
+      for it. Where the box was scrolled to by hand it stays, until then. */
+  function revealUsedMeter() {
+    const box = $('#ch-meters'), row = $('.ch-row.used', box);
+    if (!row || !box.offsetParent) return;
+    const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
   }
 
   /* ── theme: one button flips light/dark ("system" until first flipped) ── */
@@ -2163,15 +2228,20 @@
   // (folded until opened, except while one of them is changed from what it comes as; once
   // opened or closed by hand, left so)
   let advByHand = false;
-  const advChanged = (s) => s.jitterMode !== 'auto' || s.jitterStyle !== 'balanced' || +s.packetSize !== 0 || s.cipher !== 'hardware' || !!s.fixedPort;
+  const advChanged = (s) => s.jitterMode !== 'auto' || s.jitterStyle !== 'balanced' || +s.packetSize !== 0 || s.cipher !== 'hardware' || !!s.fixedPort || (s.adaptersOff || []).length > 0;
   $('#net-advanced > summary').addEventListener('click', () => { advByHand = true; });
-  $('#net-advanced').addEventListener('toggle', () => i18n.fit($('#net-advanced')));
+  $('#net-advanced').addEventListener('toggle', () => {
+    i18n.fit($('#net-advanced'));
+    if ($('#net-advanced').open) loadAdapters();
+  });
   function openSettings(tab = 'audio') {
     if (!advByHand) $('#net-advanced').open = advChanged(backend.getSettings());
     selectTab(tab);
     syncSettings();
     syncRecDir(true);
+    loadAdapters();
     openModal('modal-settings');
+    revealUsedMeter();
     // outside a room, open the audio device so the input meter and test tone work
     if (!room) { idleAsked = true; Promise.resolve(backend.setPreview?.(true)).catch((e) => { idleAsked = null; toast(e.message); }); }
   }
@@ -2241,7 +2311,101 @@
     toast(tr('settings.playing_test_tone'));
     Promise.resolve(backend.playTestTone()).catch((e) => toast(e.message));
   });
-  $('#net-recheck').addEventListener('click', runNetCheck);
+  $('#net-recheck').addEventListener('click', () => { runNetCheck(); loadAdapters(); });
+
+  // network adapters (advanced): a list in a box, a check box each, checked as it comes.
+  // One unchecked is kept by its name in the settings (adaptersOff) and not connected
+  // through. The list is read when the settings or the advanced fold open, with its
+  // refresh button or "check again", and every few seconds while it is looked at (a VPN
+  // may come up, or an adapter be plugged in, while the app runs): only while the box is
+  // on screen, in a window that is shown. An adapter unchecked that is not there
+  // now (a VPN not running) stays listed, so that it can be checked again; one that is
+  // there without an address (a VPN's, while the VPN is off) is listed as not connected,
+  // so that it can be unchecked before the VPN is turned on.
+  let adapters = null, adaptersDrawn = '', adaptersAsked = 0;
+  async function loadAdapters() {
+    const asked = ++adaptersAsked;
+    let list;
+    // (a reading that failed: the list as it was)
+    try { list = (await backend.listAdapters?.()) || []; } catch { list = adapters || []; }
+    if (asked !== adaptersAsked) return; // (asked again since: that answer is the one drawn)
+    adapters = list;
+    drawAdapters();
+  }
+  // (on screen: the settings open, on the network tab, the fold open and the box not
+  // scrolled away; the observer says so for all four)
+  const ADAPTERS_EVERY = 3000;
+  let adaptersOnScreen = false, adaptersReading = false;
+  new IntersectionObserver((seen) => { adaptersOnScreen = seen[seen.length - 1].isIntersecting; })
+    .observe($('#set-adapters'));
+  const adaptersShown = () => adaptersOnScreen && !document.hidden
+    && $('#modal-settings').classList.contains('open') && $('#net-advanced').open;
+  setInterval(async () => {
+    // (one reading at a time: a slow one is not asked again on top of itself)
+    if (adaptersReading || !adaptersShown()) return;
+    adaptersReading = true;
+    try { await loadAdapters(); } finally { adaptersReading = false; }
+  }, ADAPTERS_EVERY);
+  function drawAdapters() {
+    const box = $('#set-adapters');
+    const off = backend.getSettings().adaptersOff || [];
+    if (!adapters) {
+      adaptersDrawn = '';
+      box.innerHTML = `<span class="note">${tr('home.checking')}</span>`;
+      $('#adapters-warn').hidden = true;
+      return;
+    }
+    // (the one the internet goes through first, then the others as the system lists them,
+    // then the ones without an address, then the ones unchecked that are not there now)
+    const here = adapters.map((a) => a.name);
+    const rows = [
+      ...adapters.filter((a) => a.internet), ...adapters.filter((a) => !a.internet && !a.idle),
+      ...adapters.filter((a) => !a.internet && a.idle),
+      ...off.filter((n) => !here.includes(n)).map((name) => ({ name, gone: true })),
+    ];
+    // (the same rows as drawn: only the boxes are set. Other rows: the one in use keeps
+    // the focus, by its name)
+    const key = JSON.stringify([i18n.lang, rows.map((a) => [a.name, a.description, a.internet, a.idle, a.gone])]);
+    if (key !== adaptersDrawn) {
+      adaptersDrawn = key;
+      const held = box.contains(document.activeElement) ? document.activeElement.dataset.name : null;
+      box.innerHTML = rows.length ? rows.map((a) => {
+        const what = a.gone ? tr('settings.adapter_gone')
+          : a.idle ? [tr('settings.adapter_gone'), a.description].filter(Boolean).join(' · ') : a.description || '';
+        const tag = a.internet ? `<span class="adapter-tag">${tr('settings.adapter_internet')}</span>` : '';
+        return `<label class="adapter${a.gone ? ' gone' : a.idle ? ' idle' : ''}" title="${esc(what ? `${a.name} · ${what}` : a.name)}"><input type="checkbox" class="cbox" data-name="${esc(a.name)}"><span class="adapter-name">${esc(a.name)}</span><span class="adapter-desc">${esc(what)}</span>${tag}</label>`;
+      }).join('') : `<span class="note">${tr('settings.adapters_none')}</span>`;
+      if (held != null) $$('.cbox', box).find((c) => c.dataset.name === held)?.focus({ preventScroll: true });
+    }
+    $$('.cbox', box).forEach((c) => { c.checked = !off.includes(c.dataset.name); });
+    // (the adapter the internet goes through is unticked: the app goes out through
+    // another ticked one that leads out as well, or, with none, reaches nobody out there)
+    const warn = $('#adapters-warn');
+    const instead = adapters.find((a) => a.instead && !off.includes(a.name));
+    warn.hidden = !adapters.some((a) => a.internet && off.includes(a.name));
+    warn.classList.toggle('warn', !instead);
+    warn.textContent = instead ? tr('settings.adapters_instead', { name: instead.name }) : tr('settings.adapters_warn');
+  }
+  let adaptersTicked = 0;
+  $('#set-adapters').addEventListener('change', (e) => {
+    const name = e.target.dataset?.name;
+    if (name == null) return;
+    const off = (backend.getSettings().adaptersOff || []).filter((n) => n !== name);
+    if (!e.target.checked) off.push(name);
+    const saved = Promise.resolve(backend.updateSettings({ adaptersOff: off }));
+    // the connection status is looked at through the ticked ones only: once more, when
+    // the ticking has stopped and the settings have it
+    clearTimeout(adaptersTicked);
+    adaptersTicked = setTimeout(() => saved.then(runNetCheck), 500);
+  });
+  $('#adapters-refresh').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    // (the reading takes a few ms: the button turns long enough to be seen)
+    await Promise.all([loadAdapters(), new Promise((r) => setTimeout(r, 500))]);
+    btn.classList.remove('busy');
+  });
 
   /** DAW mode: whether the gachi plugin is connected (from the engine, every ~0.5 s). */
   function syncPluginStatus() {
@@ -2368,6 +2532,7 @@
     $('#set-language').value = !s.language || s.language === 'auto' ? 'auto' : i18n.lang;
     $('#set-fixed-port').checked = !!s.fixedPort;
     $('#set-port').hidden = !s.fixedPort;
+    drawAdapters();
     if (document.activeElement !== $('#set-port')) $('#set-port').value = s.port ?? 24620;
     $('#set-gpu').checked = s.gpu !== false;
     $('#set-verbose').checked = s.verboseLog === true;
@@ -2421,11 +2586,19 @@
   });
 
   /** Looks at the network again (a few requests to the connection server) and shows it. */
+  // (asked again while one is under way, as after an adapter is unticked: the last one
+  // asked is the one shown)
   async function runNetCheck() {
+    const mine = ++netChecks;
     netChecking = true;
     drawNetCheck();
-    try { netInfo = await backend.checkNetwork(); } finally { netChecking = false; }
-    drawNetCheck();
+    try {
+      const info = await backend.checkNetwork();
+      if (mine === netChecks) netInfo = info;
+    } finally {
+      if (mine === netChecks) netChecking = false;
+    }
+    if (mine === netChecks) drawNetCheck();
   }
 
   /** The last check as it came out (or that one is under way), in the language in use. */
@@ -2443,9 +2616,17 @@
       symmetric: [tr('netcheck.hard_direct_connections'), 'warn'],
       unknown: [tr('netcheck.cant_tell_whether'), 'warn'],
       offline: [tr('netcheck.cant_reach_server'), 'bad'],
+      // the internet is reached through an adapter unticked in the settings: a room
+      // gets no public address (people on the ticked ones still connect)
+      adapter_off: [tr('netcheck.adapter_off'), 'warn'],
     };
     // straight on the modem / wall jack: no port to open
     const port = n.nat === 'none' ? [tr('netcheck.not_needed_no'), '']
+      : n.nat === 'adapter_off' ? [tr('netcheck.cant_tell'), 'warn']
+      // the router has another router above it, or a carrier's shared addresses: what
+      // it opens is not open to the internet (see `Above` in the app)
+      : n.above === 'router' ? [tr('netcheck.two_routers'), 'warn']
+      : n.above === 'carrier' ? [tr('netcheck.carrier_shared'), 'warn']
       : n.upnp ? [tr('netcheck.opens_automatically_upnp'), '']
       : backend.getSettings().fixedPort ? [tr('netcheck.fixed_port_port', { port: backend.getSettings().port }), '']
       : [tr('netcheck.not_automatically_forward'), 'warn'];
@@ -2455,7 +2636,10 @@
       ['NAT', ...(NAT[n.nat] || NAT.unknown)],
       [tr('netcheck.port_opening'), ...port],
     ];
-    box.innerHTML = items.map(([k, v, c]) => `<div class="check"><span class="dot ${c}"></span><span>${k}</span><span class="v ${c}">${v}</span></div>`).join('');
+    // (what that means, and what helps)
+    const above = { router: 'netcheck.two_routers_note', carrier: 'netcheck.carrier_shared_note' }[n.nat === 'none' || n.nat === 'adapter_off' ? '' : n.above];
+    box.innerHTML = items.map(([k, v, c]) => `<div class="check"><span class="dot ${c}"></span><span>${k}</span><span class="v ${c}">${v}</span></div>`).join('')
+      + (above ? `<p class="note">${tr(above)}</p>` : '');
     renderHomeStatus();
   }
 
@@ -2478,6 +2662,11 @@
       if (n.nat === 'offline') {
         $('#st-net').textContent = tr('netcheck.cant_reach_server');
         $('#st-net-dot').className = 'dot bad';
+        return;
+      }
+      if (n.nat === 'adapter_off') {
+        $('#st-net').textContent = tr('netcheck.adapter_off');
+        $('#st-net-dot').className = 'dot warn';
         return;
       }
       const link = { wired: tr('latency.wired'), wifi: 'Wi-Fi' }[n.link];
@@ -2610,8 +2799,9 @@
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveActive(e.key === 'ArrowDown' ? 1 : -1); }
       else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); openList.active = e.key === 'Home' ? -1 : sel.options.length; moveActive(e.key === 'Home' ? 1 : -1); }
-      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickOption(openList.active); }
+      else if (e.key === 'Enter' || (e.key === ' ' && !typing())) { e.preventDefault(); pickOption(openList.active); }
       else if (e.key === 'Tab') closeList();
+      else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) { e.preventDefault(); typeToFind(e.key); }
     });
     refresh();
   }
@@ -2679,6 +2869,27 @@
     }
     openList.active = i;
     markList();
+  }
+
+  /* Typed while a list is open: to the next choice that has it. A list can be long (an
+     interface with 56 inputs: some 140 choices), and the arrows went through it one by one.
+     What is typed within a second of the last key adds to it ("4", "3": input 43); a
+     number is looked for as a whole one ("4" is not in "14"); one key again goes on to the
+     next choice with it. */
+  const typing = () => !!openList?.typed && performance.now() - openList.typedAt < 1000;
+  function typeToFind(ch) {
+    const o = openList;
+    o.typed = (typing() ? o.typed : '') + ch.toLowerCase();
+    o.typedAt = performance.now();
+    const whole = /^\d+$/.test(o.typed) && new RegExp(`(^|\\D)${o.typed}(\\D|$)`);
+    const has = (t) => (whole ? whole.test(t) : t.includes(o.typed));
+    const opts = o.sel.options;
+    // (from the one the arrows are on; a first key: from the one after it)
+    const from = Math.max(0, o.active) + (o.typed.length === 1 ? 1 : 0);
+    for (let k = 0; k < opts.length; k++) {
+      const i = (from + k) % opts.length;
+      if (!opts[i].disabled && has(opts[i].text.toLowerCase())) { o.active = i; markList(); return; }
+    }
   }
 
   /** below the button, or above it where there is more room (the bottom bar's list) */

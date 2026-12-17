@@ -6,9 +6,13 @@ impl Receiver {
     /// The peer's keys were just made or replaced (`had`: there were keys before): the
     /// audio thread gets them, and the app hears of the peer if this is what it waited for.
     pub(super) fn keys_made(&mut self, id: PeerId, had: bool) {
-        let Some(p) = self.peers.get(&id) else {
+        let Some(p) = self.peers.get_mut(&id) else {
             return;
         };
+        // (its first keys: the way is listened on from here, nothing sealed came before)
+        if !had && p.route.is_some() {
+            p.route_heard = Some(Instant::now());
+        }
         if let (Some(keys), Some(addr)) = (p.keys.as_ref(), p.route) {
             tracing::info!(
                 id,
@@ -46,6 +50,10 @@ impl Receiver {
         };
         // from the peer the room named, and its part to send: the higher id offers
         if p.token != Some(token) || (sender > me) != offer {
+            return;
+        }
+        // (through a network adapter turned off: see `crate::adapters`)
+        if !self.paths.allows(via) {
             return;
         }
         let Some(key) = p.key else { return };

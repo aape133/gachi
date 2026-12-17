@@ -41,6 +41,7 @@ impl PeerSlot {
         s.late.store(st.late, Relaxed);
         s.drift_ppm.store(st.drift_ppm, Relaxed);
         s.delivery_us.store(st.delivery_us, Relaxed);
+        s.fill_centi.store(st.fill_centi, Relaxed);
     }
 
     /// Adds this peer's block (`sound`) to `mix` at its volume and pan, and shows its level.
@@ -123,6 +124,9 @@ pub(super) struct OutputProcessor {
     pub(super) cb: Arc<CallbackStats>,
     /// software monitoring may be mixed in (not in DAW mode)
     pub(super) local_monitor: bool,
+    /// how much of your own sound is mixed in: 1 with the monitor on, 0 with it off, and on
+    /// its way from one to the other for a few ms after the switch (see `glide`)
+    pub(super) monitor_level: f32,
     /// tap for the feedback check (the others' mix we play, 12 kHz mono)
     pub(super) fb: (crate::feedback::Decimator, rtrb::Producer<f32>),
 }
@@ -341,9 +345,26 @@ impl OutputProcessor {
                 scratch,
             );
         }
-        if self.local_monitor && self.params.monitor.load(Relaxed) {
-            for (m, s) in mix.iter_mut().zip(scratch.iter()) {
-                *m += *s;
+        // (switched, it comes and goes like every other level: cut in or out in the middle
+        // of a note it was a click)
+        let heard = self.local_monitor && self.params.monitor.load(Relaxed);
+        let level = if heard { 1.0 } else { 0.0 };
+        if settled(&mut self.monitor_level, level) {
+            if heard {
+                for (m, s) in mix.iter_mut().zip(scratch.iter()) {
+                    *m += *s;
+                }
+            }
+        } else {
+            for (m, s) in mix
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(scratch.as_chunks::<2>().0)
+            {
+                let g = glide(&mut self.monitor_level, level, step);
+                m[0] += s[0] * g;
+                m[1] += s[1] * g;
             }
         }
 

@@ -67,6 +67,29 @@ impl Side {
     }
 }
 
+/// The port two PCs behind one router both use on their own network, if they do (`mine`
+/// and `theirs`: the addresses each gave the room). That is the fixed port of the settings
+/// left at the same number on both: ports picked by the system do not meet. The router
+/// shows only one PC to the outside at that port; the other gets another one for each
+/// place it sends to, and people elsewhere, told the port a STUN server saw, do not find
+/// it: as behind a router that makes direct connections hard.
+pub fn shared_port_behind_one_router(mine: &[SocketAddr], theirs: &[SocketAddr]) -> Option<u16> {
+    if !Side::new(None, mine).same_router(&Side::new(None, theirs)) {
+        return None;
+    }
+    let home = |a: &&SocketAddr| matches!(a.ip(), IpAddr::V4(ip) if ip.is_private());
+    let net = |a: &SocketAddr| match a.ip() {
+        IpAddr::V4(ip) => ip.octets()[..3].to_vec(),
+        IpAddr::V6(_) => Vec::new(),
+    };
+    (mine.iter().filter(home))
+        .find(|a| {
+            (theirs.iter().filter(home))
+                .any(|b| net(a) == net(b) && a.ip() != b.ip() && a.port() == b.port())
+        })
+        .map(|a| a.port())
+}
+
 /// What to tell when no direct connection to `name` came about: why, and what helps.
 pub fn no_direct_path(me: &Side, them: &Side, name: &str) -> String {
     let head = gachi_lang::tr!("direct.cant_connect_directly", name);
@@ -103,6 +126,52 @@ mod tests {
     fn side(nat: Option<NatKind>, addrs: &[&str]) -> Side {
         let addrs: Vec<SocketAddr> = addrs.iter().map(|a| a.parse().unwrap()).collect();
         Side::new(nat, &addrs)
+    }
+
+    /// Two PCs behind one router with the fixed port at the same number are told so; not
+    /// two that only look alike.
+    #[test]
+    fn the_same_port_behind_one_router_is_found() {
+        let at = |addrs: &[&str]| -> Vec<SocketAddr> {
+            addrs.iter().map(|a| a.parse().unwrap()).collect()
+        };
+        let me = at(&[
+            "192.168.0.7:24620",
+            "203.0.113.7:24620",
+            "[2001:db8::7]:24620",
+        ]);
+        // the same router, the same port (the router shows this one at another)
+        let twin = at(&["192.168.0.9:24620", "203.0.113.7:31544"]);
+        assert_eq!(shared_port_behind_one_router(&me, &twin), Some(24620));
+        assert_eq!(shared_port_behind_one_router(&twin, &me), Some(24620));
+        // the same router, a port of its own
+        let other_port = at(&["192.168.0.9:24621", "203.0.113.7:24621"]);
+        assert_eq!(shared_port_behind_one_router(&me, &other_port), None);
+        // another home with the same port: each has its own router
+        let elsewhere = at(&["192.168.0.9:24620", "198.51.100.3:24620"]);
+        assert_eq!(shared_port_behind_one_router(&me, &elsewhere), None);
+        // one public address for a whole building: not one router's network
+        let neighbour = at(&["192.168.35.9:24620", "203.0.113.7:40001"]);
+        assert_eq!(shared_port_behind_one_router(&me, &neighbour), None);
+        // nothing known of where either is
+        let lan_only = at(&["192.168.0.9:24620"]);
+        assert_eq!(shared_port_behind_one_router(&me, &lan_only), None);
+        // (the same port on a mesh VPN's adapter says nothing of the router)
+        let me_vpn = at(&["192.168.0.7:5000", "100.72.1.9:5000", "203.0.113.7:5000"]);
+        let twin_vpn = at(&["192.168.0.9:6000", "100.72.1.9:5000", "203.0.113.7:6000"]);
+        assert_eq!(shared_port_behind_one_router(&me_vpn, &twin_vpn), None);
+
+        // what the room is told names who and which port, in every language
+        for lang in ["ko-KR", "en-US", "ja-JP"] {
+            let (name, port) = ("지민", 24620);
+            let text = gachi_lang::with(lang, || {
+                gachi_lang::tr!("room.same_port_one_router", name, port)
+            });
+            assert!(
+                text.contains("지민") && text.contains("24620"),
+                "{lang}: {text}"
+            );
+        }
     }
 
     #[test]

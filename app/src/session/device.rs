@@ -75,10 +75,16 @@ pub fn open_error(settings: &Settings, e: &gachi_engine::EngineError) -> String 
     if settings.daw_mode() {
         return gachi_lang::tr!("room.cant_open_vst", e);
     }
-    // the driver hands out samples in a format we cannot read (3-byte 24 bit, 64 bit float:
-    // some older drivers): closing other programs would not help, so that is not the advice
+    // the driver hands out samples in a format we cannot read (64 bit float: few drivers
+    // do): closing other programs would not help, so that is not the advice
     if e.format_not_readable() {
         return gachi_lang::tr!("room.asio_format_not");
+    }
+    // a driver with one direction only (a DAC's): nor would it there
+    match e {
+        gachi_engine::EngineError::NoInputs => return gachi_lang::tr!("room.asio_no_inputs"),
+        gachi_engine::EngineError::NoOutputs => return gachi_lang::tr!("room.asio_no_outputs"),
+        _ => {}
     }
     gachi_lang::tr!("room.cant_open_asio", e)
 }

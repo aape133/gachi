@@ -233,8 +233,14 @@ mod tests {
         out
     }
 
+    /// The tests set the same card: one at a time. (Side by side, one read "as before"
+    /// while the other held the card quiet, and failed once that one let go. Seen on the
+    /// first day the tests ran on a PC with Wi-Fi connected.)
+    static CARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn quiet_while_held_and_back_after() {
+        let _alone = CARD.lock().unwrap_or_else(|e| e.into_inner());
         let before = scan_on(None);
         let Some(q) = QuietWifi::start() else {
             assert!(before.is_none(), "a connected card, but nothing was set");
@@ -255,6 +261,7 @@ mod tests {
     /// one that is quiet is left alone.
     #[test]
     fn a_card_back_with_the_scan_on_is_quieted_again() {
+        let _alone = CARD.lock().unwrap_or_else(|e| e.into_inner());
         let Some(mut q) = QuietWifi::start() else {
             println!("no connected Wi-Fi card here: nothing to check");
             return;

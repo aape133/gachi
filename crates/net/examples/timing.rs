@@ -24,6 +24,6 @@ fn main() {
         );
     }
     let t = Instant::now();
-    let up = gachi_net::upnp::available();
+    let up = gachi_net::upnp::available(&[]);
     println!("UPnP discovery {:>4} ms ({up})", t.elapsed().as_millis());
 }

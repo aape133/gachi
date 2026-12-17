@@ -23,7 +23,15 @@ type Route = (PeerId, SocketAddr, Arc<PeerCrypto>, bool);
 /// How long a replaced route list is kept before it is freed (see `old_routes`).
 const OLD_ROUTES_KEEP: Duration = Duration::from_secs(1);
 
+/// Not connected yet: the peer's addresses are punched this often,
 const PUNCH_EVERY: Duration = Duration::from_millis(20);
+/// and this often once that has gone on for `PUNCH_FAST_FOR`. Two networks that reach
+/// each other do so in the first moments. To one that is not reached, a punch every 20 ms
+/// to each of its addresses until the punch timeout was some four hundred packets per
+/// address, where nobody listens. (New addresses for the peer start the fast punches
+/// anew; and whoever starts later punches fast, and is answered at once.)
+const PUNCH_SLOWLY_EVERY: Duration = Duration::from_millis(100);
+const PUNCH_FAST_FOR: Duration = Duration::from_secs(1);
 const PING_EVERY: Duration = Duration::from_millis(500);
 /// A connected peer silent this long: punch again (its address or ours may have changed).
 const REPUNCH_AFTER: Duration = Duration::from_secs(2);
@@ -43,6 +51,11 @@ const OFFLINE_AFTER: Duration = Duration::from_secs(5);
 /// the first address that gets through is not always the shortest path.
 const UPGRADE_FOR: Duration = Duration::from_secs(3);
 const UPGRADE_EVERY: Duration = Duration::from_millis(100);
+/// Of two players the one with the lower id leads: it says which way the two talk (see
+/// `packets::roams`). A way that has brought it nothing for this long, while the other's
+/// packets come from another of its addresses, it leaves for that one. Longer than a round
+/// trip on any link worth playing over: the one who follows takes one to come over.
+const ROAM_AFTER: Duration = Duration::from_millis(500);
 /// The ML-KEM offer (see `Pq`) is sent again this often until the peer's first sealed
 /// packet opens: for `KEM_FAST_FOR`, then (and to a peer gone silent) every
 /// `KEM_SLOW_EVERY`. It is the largest packet there is (1192 bytes).
@@ -76,6 +89,9 @@ const RETIRED_KEEP: Duration = if cfg!(test) {
 /// home it even goes out to the router and back, "hairpin").
 fn path_rank(addr: SocketAddr) -> u8 {
     match addr.ip() {
+        // (tests have this PC alone: its 127.100.x.x stands for an address out on the
+        // internet, so that one way there can be more direct than another)
+        IpAddr::V4(v4) if cfg!(test) && v4.octets()[..2] == [127, 100] => 2,
         IpAddr::V4(v4) if v4.is_private() || v4.is_loopback() || v4.is_link_local() => 0,
         IpAddr::V6(_) => 1,
         IpAddr::V4(_) => 2,
@@ -152,10 +168,17 @@ struct Pq {
 
 struct Peer {
     tx: rtrb::Producer<Frame>,
+    /// the addresses the room named for it
+    offered: Vec<SocketAddr>,
+    /// those of them we punch: all, but for the ones the system would reach through a
+    /// network adapter turned off (see `crate::adapters`)
     candidates: Vec<SocketAddr>,
     token: Option<u32>,
     /// the address that got through (punching); `None` until connected
     route: Option<SocketAddr>,
+    /// when the route last brought a sealed packet (or was taken, or got its keys): what
+    /// tells the one who leads that its way went quiet (see `ROAM_AFTER`)
+    route_heard: Option<Instant>,
     punch_started: Option<Instant>,
     last_punch: Instant,
     tracker: StreamTracker,
@@ -252,9 +275,11 @@ impl Peer {
     fn new(tx: rtrb::Producer<Frame>, sample_rate: u32) -> Self {
         Self {
             tx,
+            offered: Vec::new(),
             candidates: Vec::new(),
             token: None,
             route: None,
+            route_heard: None,
             punch_started: None,
             last_punch: Instant::now(),
             tracker: StreamTracker::new(sample_rate),
@@ -301,14 +326,29 @@ pub(crate) struct Receiver {
     timers_at: Option<Instant>,
     /// our network as last seen (local IPv4 toward the internet)
     last_lan: Option<IpAddr>,
+    /// our address on the network of the adapter we go out through in place of the
+    /// system's own, that one being turned off (see `lan_around`), as last seen
+    lan_instead: Option<IpAddr>,
+    /// our addresses as the room was told last (as gathered, at the start)
+    told: Vec<SocketAddr>,
+    /// where the router's mapping of our port is to lead: our address on its network
+    /// (the mapping's thread reads it, see `timers::want_router_port`)
+    router_lan: Arc<crate::upnp::Lan>,
+    /// our address as the router maps our port there now, one of those the room is told
+    router: Option<SocketAddr>,
     net_check: Instant,
     /// a STUN server to ask for our new public address (resolved once at the start)
     stun_server: Option<SocketAddr>,
     /// a STUN question in flight: transaction id, when asked
     stun_pending: Option<([u8; 12], Instant)>,
+    /// another STUN server, elsewhere: asked whether we are online when that one does not
+    /// answer (see `timers::ask_whether_online`)
+    stun_spare: Option<SocketAddr>,
     /// while a peer is silent: is it them or us? A STUN server is asked every
     /// `PROBE_EVERY`; `internet_at` is when anything last answered (it, or a peer)
     probe: Option<[u8; 12]>,
+    /// the server the last such question went to
+    probe_to: Option<SocketAddr>,
     last_probe: Instant,
     internet_at: Instant,
     /// our public address as last learned (a STUN answer that differs: see `moved`)
@@ -325,6 +365,9 @@ pub(crate) struct Receiver {
     /// of them the log has been told of (see `timers::check_network`)
     send_failed: Arc<AtomicU64>,
     send_failed_told: u64,
+    /// the network adapters turned off in the settings: nothing is sent toward, or taken
+    /// from, an address the system reaches through one (see `crate::adapters`)
+    paths: crate::adapters::Paths,
     /// keys of removed peers. If one comes back with the same key, its keys (and their
     /// send counter) are taken up again, and its replay window with them: the packets it
     /// sent before are not taken a second time. (Keys derived anew do not reuse a nonce
@@ -369,10 +412,20 @@ impl Receiver {
         ctl_rx: mpsc::Receiver<Ctl>,
         events: mpsc::Sender<NetEvent>,
         stop: Arc<AtomicBool>,
-        stun_server: Option<SocketAddr>,
+        [stun_server, stun_spare]: [Option<SocketAddr>; 2],
         public: Option<SocketAddr>,
         send_failed: Arc<AtomicU64>,
+        mut paths: crate::adapters::Paths,
+        told: Vec<SocketAddr>,
+        router_lan: Arc<crate::upnp::Lan>,
     ) -> Self {
+        let last_lan = crate::lan_ip_now();
+        // (as `lan_around` has it, and as the room was told when the addresses were
+        // gathered)
+        let lan_instead = match last_lan {
+            Some(ip) if paths.tells(ip) => None,
+            _ => (paths.instead(crate::adapters::out_v4())).filter(|ip| ip.is_ipv4()),
+        };
         Self {
             socket,
             cfg,
@@ -390,7 +443,11 @@ impl Receiver {
             ping_nonce: 0,
             done: false,
             timers_at: None,
-            last_lan: crate::lan_ip_now(),
+            last_lan,
+            lan_instead,
+            told,
+            router_lan,
+            router: None,
             net_check: Instant::now(),
             // the server that told us our address (the same one answers the same way while
             // nothing changed), else one of the usual ones
@@ -399,15 +456,18 @@ impl Receiver {
                     .iter()
                     .find_map(|s| crate::stun::resolve(s))
             }),
+            stun_spare,
             public,
             moved: false,
             stun_pending: None,
             probe: None,
+            probe_to: None,
             last_probe: Instant::now(),
             internet_at: Instant::now(),
             repunch_all_until: None,
             send_failed,
             send_failed_told: 0,
+            paths,
         }
     }
 
@@ -482,6 +542,7 @@ impl Receiver {
             p.clock = ClockEstimate::default();
         }
         p.route = Some(addr);
+        p.route_heard = Some(Instant::now());
         // a path, and no keys yet (the ML-KEM exchange goes over it now): the app hears of
         // the peer once there are (`keys_made`), as nothing can be said to it before
         if p.keys.is_none() {
@@ -526,6 +587,8 @@ fn send_sealed(socket: &Sock, cfg: &NetConfig, keys: &PeerCrypto, addr: SocketAd
 
 #[cfg(test)]
 mod cost;
+#[cfg(test)]
+mod router_tests;
 
 #[cfg(test)]
 mod path_tests {
@@ -537,6 +600,8 @@ mod path_tests {
         assert_eq!(r("192.168.0.7:4000"), 0, "same home network");
         assert_eq!(r("192.168.0.14:4000"), 0);
         assert_eq!(r("10.0.0.2:4000"), 0);
+        assert_eq!(r("127.0.0.1:4000"), 0);
+        assert_eq!(r("127.100.0.1:4000"), 2, "in tests: as if on the internet");
         assert_eq!(r("[2001:db8::1]:4000"), 1, "IPv6: no NAT");
         assert_eq!(
             r("203.0.113.5:4000"),

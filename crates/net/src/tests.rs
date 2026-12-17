@@ -181,6 +181,58 @@ fn connected_pair(stun: &str) -> (Net, Net, rtrb::Consumer<Frame>) {
     (a, b, b_rx)
 }
 
+/// The fixed port of the settings: a room opened on a chosen port tells that port in every
+/// address, has it for as long as it lasts (a second socket and a second room on it are
+/// refused: the app then takes any port, which works), is where a peer finds us, and lets
+/// go of it the moment the room is left: one entered again at once is on the same port.
+#[test]
+fn a_chosen_port_is_the_rooms_until_it_is_left() {
+    let stun = spawn_stun();
+    let port = Sock::bind().unwrap().port(); // (free a moment ago)
+    let open = |port, id| {
+        let g = Gathered::gather_on(std::slice::from_ref(&stun), port)?;
+        Net::start(g, cfg(id))
+    };
+    for round in 0..2 {
+        let a =
+            open(port, 1).unwrap_or_else(|e| panic!("round {round}: the port is not free: {e}"));
+        assert!(!a.candidates.is_empty());
+        assert!(
+            a.candidates.iter().all(|c| c.port() == port),
+            "{:?}",
+            a.candidates
+        );
+        let sender = a.sender(); // (as the engine holds one)
+        assert!(Sock::bind_on(port).is_err(), "a second socket on the port");
+        assert!(open(port, 3).is_err(), "a second room on the port");
+        let any = open(0, 3).expect("any port, as the app takes then");
+        assert!(any.candidates.iter().all(|c| c.port() != port));
+        drop(any);
+
+        let b = start(&stun, 2);
+        let (a_tx, _) = rtrb::RingBuffer::<Frame>::new(64);
+        let (b_tx, _b_rx) = rtrb::RingBuffer::<Frame>::new(64);
+        a.add_peer(2, a_tx);
+        b.add_peer(1, b_tx);
+        a.set_candidates(2, b.candidates.clone(), b.token, b.peer_key());
+        b.set_candidates(1, a.candidates.clone(), a.token, a.peer_key());
+        wait_connected(&a, 2);
+        assert_eq!(wait_connected(&b, 1).port(), port);
+
+        // left, the engine first and then the network, as the app lets go of a room
+        let left = Instant::now();
+        drop(sender);
+        drop(a);
+        let again = open(port, 1).expect("the port is free the moment the room is left");
+        println!(
+            "round {round}: port {port} closed and opened again in {:.1?}",
+            left.elapsed()
+        );
+        assert!(again.candidates.iter().all(|c| c.port() == port));
+    }
+    assert_eq!(Sock::bind_on(port).expect("free in the end").port(), port);
+}
+
 /// Memory over a long room: two peers stream audio and room messages to each other while
 /// others come and go many times a second (each with its own keys, punching, stats). What
 /// the process holds must level off, not grow with every one who came and went.
@@ -1137,6 +1189,53 @@ mod behind_routers {
         assert_eq!(b_lost, Some(true), "b's internet is fine: a went away");
     }
 
+    /// The STUN server that told us our address no longer answers (it is down, or not
+    /// reached from where we are), and a peer goes silent: the other server is asked, and
+    /// its answer says that the silence is the peer's. (One server alone was asked: with
+    /// it silent too, we counted as offline.)
+    #[test]
+    fn a_stun_server_gone_silent_does_not_make_us_offline() {
+        let (na, nb) = (home(37), home(38));
+        // (the first of the two: the one that tells both their address; up until told)
+        let up = Arc::new(AtomicBool::new(true));
+        let first = {
+            let sock = UdpSocket::bind((lo(12), 0)).unwrap();
+            let (addr, up) = (sock.local_addr().unwrap(), up.clone());
+            thread::spawn(move || {
+                let mut buf = [0u8; 576];
+                while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                    if n >= 20 && up.load(Ordering::SeqCst) {
+                        let txid: [u8; 12] = buf[8..20].try_into().unwrap();
+                        let _ = sock.send_to(&stun::response(&txid, from), from);
+                    }
+                }
+            });
+            addr
+        };
+        let stuns = [first, stun_at(lo(13))];
+        let (a, b) = (behind(&na, &stuns, 1), behind(&nb, &stuns, 2));
+        let (a_tx, _) = rtrb::RingBuffer::<Frame>::new(64);
+        let (b_tx, _b_rx) = rtrb::RingBuffer::<Frame>::new(64);
+        a.add_peer(2, a_tx);
+        b.add_peer(1, b_tx);
+        a.set_candidates(2, reachable(&b.candidates, &nb, &na), b.token, b.peer_key());
+        b.set_candidates(1, reachable(&a.candidates, &na, &nb), a.token, a.peer_key());
+        assert!(outcome(&a).is_some() && outcome(&b).is_some());
+        thread::sleep(Duration::from_millis(300));
+        // the server goes down, and b's router forgets b: for a, b is gone
+        up.store(false, Ordering::SeqCst);
+        nb.rebind();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut a_lost = None;
+        while Instant::now() < deadline && a_lost.is_none() {
+            if let Some(NetEvent::PeerLost { online, .. }) = a.try_event() {
+                a_lost = Some(online);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(a_lost, Some(true), "a's internet is fine: b went away");
+    }
+
     /// A path that breaks right after connecting, before anything sealed came through: the
     /// peer must still be reported silent (it was never "heard", so it never was).
     #[test]
@@ -1415,4 +1514,719 @@ fn audio_the_system_refuses_is_counted() {
         let want = if copies { 2 * sends } else { sends };
         assert_eq!(failed, want, "copies {copies}");
     }
+}
+
+/* ───────────── network adapters turned off (see `adapters`) ───────────── */
+
+mod adapters_off {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    /// The address of the adapter the tests turn off (a VPN mesh both peers are on).
+    const MESH_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+
+    fn at(port: u16) -> SocketAddr {
+        SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)
+    }
+
+    /// Another way between two peers on this PC, as a second network both are on is: what
+    /// `a` sends to the first address reaches `b` from the second, and the other way
+    /// round. Nothing passes until `open` says so.
+    fn second_way(a: SocketAddr, b: SocketAddr, open: Arc<AtomicBool>) -> (SocketAddr, SocketAddr) {
+        second_way_on(Ipv4Addr::LOCALHOST, a, b, open)
+    }
+
+    /// As [`second_way`], with its two ends at `ip` (another of this PC's own addresses:
+    /// a network of its own, as the system's routes go by address).
+    fn second_way_on(
+        ip: Ipv4Addr,
+        a: SocketAddr,
+        b: SocketAddr,
+        open: Arc<AtomicBool>,
+    ) -> (SocketAddr, SocketAddr) {
+        let for_a = Arc::new(UdpSocket::bind((ip, 0)).unwrap());
+        let for_b = Arc::new(UdpSocket::bind((ip, 0)).unwrap());
+        let ends = (for_a.local_addr().unwrap(), for_b.local_addr().unwrap());
+        for (from, out, to) in [(for_a.clone(), for_b.clone(), b), (for_b, for_a, a)] {
+            let open = open.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                loop {
+                    match from.recv_from(&mut buf) {
+                        Ok((n, _)) if open.load(Ordering::Relaxed) => {
+                            let _ = out.send_to(&buf[..n], to);
+                        }
+                        Ok(_) => {}
+                        // (Windows: an earlier send found nobody there)
+                        Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+        ends
+    }
+
+    fn always() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(true))
+    }
+
+    /// The system's routes as `a` has them: toward `mesh` through the mesh's adapter,
+    /// everywhere else from this PC's own address. `off`: the adapters turned off from the
+    /// start.
+    fn routes_of_a(off: &[&str], mesh: SocketAddr) -> adapters::Paths {
+        let cards = vec![adapters::Adapter {
+            name: "Mesh".into(),
+            description: String::new(),
+            index: 0,
+            ips: vec![MESH_IP],
+            internet: false,
+        }];
+        adapters::Paths::asking(off, cards, move |to| {
+            Some(if to == mesh {
+                MESH_IP
+            } else {
+                Ipv4Addr::LOCALHOST.into()
+            })
+        })
+    }
+
+    fn turn_off(net: &Net, off: &[&str]) {
+        let ips = if off.is_empty() {
+            vec![]
+        } else {
+            vec![MESH_IP]
+        };
+        let off = off.iter().map(|s| s.to_string()).collect();
+        let on = Vec::new();
+        net.ctl_tx.send(Ctl::Adapters { off, ips, on }).unwrap();
+    }
+
+    fn quick(id: PeerId) -> NetConfig {
+        NetConfig {
+            punch_timeout: Duration::from_millis(600),
+            peer_timeout: Duration::from_millis(600),
+            ..cfg(id)
+        }
+    }
+
+    fn route(n: &Net) -> Option<SocketAddr> {
+        n.routes.load().first().map(|r| r.1)
+    }
+
+    fn done(net: &Net) -> NetEvent {
+        wait_event(net, |e| {
+            matches!(e, NetEvent::Connected { .. } | NetEvent::PunchFailed { .. })
+        })
+    }
+
+    /// Two peers, a (1) and b (2), not told of each other yet, with two ways between them:
+    /// "the mesh" (always there) and "the home network" (once the returned switch is on).
+    /// a's system reaches the mesh's addresses through the mesh's adapter. Gives, for each
+    /// way, the address a reaches b at and the one b reaches a at.
+    #[allow(clippy::type_complexity)]
+    fn two_ways(
+        off: &[&str],
+    ) -> (
+        Net,
+        Net,
+        rtrb::Consumer<Frame>,
+        (SocketAddr, SocketAddr),
+        (SocketAddr, SocketAddr),
+        Arc<AtomicBool>,
+    ) {
+        two_ways_with(off, false)
+    }
+
+    /// The mesh's network, where it is one of its own (see [`two_ways_with`]).
+    const MESH_NET: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+
+    /// As [`two_ways`]. `around`: another of a's adapters leads to the mesh's network as
+    /// well, as Wi-Fi does to the router a cable is plugged into: a's system is asked for
+    /// that way, and the socket told where to send from.
+    #[allow(clippy::type_complexity)]
+    fn two_ways_with(
+        off: &[&str],
+        around: bool,
+    ) -> (
+        Net,
+        Net,
+        rtrb::Consumer<Frame>,
+        (SocketAddr, SocketAddr),
+        (SocketAddr, SocketAddr),
+        Arc<AtomicBool>,
+    ) {
+        let stun = spawn_stun();
+        let mut ga = Gathered::gather(std::slice::from_ref(&stun)).unwrap();
+        let b = start_with(&stun, quick(2));
+        let (a_at, b_at) = (at(ga.socket.port()), at(b.socket.port()));
+        let home_open = Arc::new(AtomicBool::new(false));
+        let mesh = match around {
+            true => second_way_on(MESH_NET, a_at, b_at, always()),
+            false => second_way(a_at, b_at, always()),
+        };
+        let home = second_way(a_at, b_at, home_open.clone());
+        ga.paths = routes_of_a(off, mesh.0);
+        if around {
+            let from = crate::sock::Source {
+                ip: Ipv4Addr::LOCALHOST.into(),
+                index: 0,
+            };
+            ga.paths = (ga.paths)
+                .reaching(move |to, _| (to.ip() == IpAddr::V4(MESH_NET)).then_some(from))
+                .telling(ga.socket.sources());
+        }
+        let a = Net::start(ga, quick(1)).unwrap();
+        let (a_tx, _) = rtrb::RingBuffer::<Frame>::new(64);
+        let (b_tx, b_rx) = rtrb::RingBuffer::<Frame>::new(64);
+        a.add_peer(2, a_tx);
+        b.add_peer(1, b_tx);
+        (a, b, b_rx, mesh, home, home_open)
+    }
+
+    /// The mesh's adapter is turned off at a, and the mesh is the only way: neither side
+    /// connects (a does not answer what comes over it either, so b takes it for no way).
+    /// With the home network there as well, they meet on it.
+    #[test]
+    fn nothing_goes_through_an_adapter_turned_off() {
+        let (a, b, mut b_rx, mesh, home, home_open) = two_ways(&["Mesh"]);
+        a.set_candidates(2, vec![mesh.0], b.token, b.peer_key());
+        b.set_candidates(1, vec![mesh.1], a.token, a.peer_key());
+        assert!(matches!(done(&a), NetEvent::PunchFailed { id: 2 }));
+        assert!(matches!(done(&b), NetEvent::PunchFailed { id: 1 }));
+        assert!(route(&a).is_none() && route(&b).is_none());
+        home_open.store(true, Ordering::Relaxed);
+        a.set_candidates(2, vec![mesh.0, home.0], b.token, b.peer_key());
+        b.set_candidates(1, vec![mesh.1, home.1], a.token, a.peer_key());
+        assert_eq!(wait_connected(&a, 2), home.0);
+        assert_eq!(wait_connected(&b, 1), home.1);
+        send_and_check(&a, &mut b_rx);
+        assert_eq!((route(&a), route(&b)), (Some(home.0), Some(home.1)));
+    }
+
+    /// The mesh's adapter is turned off at a, the mesh is the only way, and another of
+    /// a's adapters leads to the mesh's network as well: a goes around through that one,
+    /// and the two meet, where a reached nobody (a cable unticked, with Wi-Fi to the same
+    /// router ticked). What a sends there, audio too, is sent from the address the socket
+    /// is told; with the adapter ticked again it is told none, and the path stays.
+    #[test]
+    fn a_way_turned_off_is_gone_around_through_another_adapter() {
+        let (a, b, mut b_rx, mesh, _home, _open) = two_ways_with(&["Mesh"], true);
+        a.set_candidates(2, vec![mesh.0], b.token, b.peer_key());
+        b.set_candidates(1, vec![mesh.1], a.token, a.peer_key());
+        assert_eq!(wait_connected(&a, 2), mesh.0);
+        assert_eq!(wait_connected(&b, 1), mesh.1);
+        let here: IpAddr = Ipv4Addr::LOCALHOST.into();
+        assert_eq!(a.sends_from(MESH_NET.into()), Some(here));
+        assert_eq!(a.sends_from(here), None, "the system's own way was in use");
+        send_and_check(&a, &mut b_rx);
+
+        turn_off(&a, &[]);
+        let t = Instant::now();
+        while a.sends_from(MESH_NET.into()).is_some() {
+            assert!(
+                t.elapsed() < Duration::from_secs(2),
+                "still told an address"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        // (the path is looked at again with the adapters: it is one in use as it was)
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!((route(&a), route(&b)), (Some(mesh.0), Some(mesh.1)));
+    }
+
+    /// With every adapter on, the same two meet over the mesh (the way that is there
+    /// first), and stay on it when the home network comes: as before there was a list.
+    /// Then the mesh's adapter is turned off at a, in the room: a leaves that path and
+    /// finds b on the home network, and b follows. Turned on again, nothing moves back.
+    #[test]
+    fn an_adapter_turned_off_in_the_room_moves_the_path() {
+        let (a, b, mut b_rx, mesh, home, home_open) = two_ways(&[]);
+        a.set_candidates(2, vec![mesh.0, home.0], b.token, b.peer_key());
+        b.set_candidates(1, vec![mesh.1, home.1], a.token, a.peer_key());
+        assert_eq!(wait_connected(&a, 2), mesh.0);
+        assert_eq!(wait_connected(&b, 1), mesh.1);
+        home_open.store(true, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!((route(&a), route(&b)), (Some(mesh.0), Some(mesh.1)));
+
+        turn_off(&a, &["Mesh"]);
+        assert_eq!(wait_connected(&a, 2), home.0);
+        let t = Instant::now();
+        while route(&b) != Some(home.1) && t.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(route(&b), Some(home.1), "b followed a to the home network");
+        while b_rx.pop().is_ok() {}
+        send_and_check(&a, &mut b_rx);
+        // (neither was told the other is gone: the move took less than the time for that)
+        thread::sleep(Duration::from_millis(700));
+        while let Some(e) = a.try_event().or_else(|| b.try_event()) {
+            assert!(
+                !matches!(e, NetEvent::PeerLost { .. } | NetEvent::PunchFailed { .. }),
+                "{e:?}"
+            );
+        }
+
+        turn_off(&a, &[]);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!((route(&a), route(&b)), (Some(home.0), Some(home.1)));
+    }
+
+    /// Turned off in the room with no other way: a stops talking to b there and takes
+    /// nothing b still sends over it, so both report the other silent (and a, that it found
+    /// no way).
+    #[test]
+    fn an_adapter_turned_off_with_no_other_way_cuts_the_peer_off() {
+        let (a, b, _b_rx, mesh, _home, _) = two_ways(&[]);
+        a.set_candidates(2, vec![mesh.0], b.token, b.peer_key());
+        b.set_candidates(1, vec![mesh.1], a.token, a.peer_key());
+        assert_eq!(wait_connected(&a, 2), mesh.0);
+        assert_eq!(wait_connected(&b, 1), mesh.1);
+        // (a ping round: each has heard the other)
+        let t = Instant::now();
+        while (a.stats(2).unwrap().rtt_ms.is_none() || b.stats(1).unwrap().rtt_ms.is_none())
+            && t.elapsed() < Duration::from_secs(5)
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        turn_off(&a, &["Mesh"]);
+        let lost = |e: &NetEvent| matches!(e, NetEvent::PeerLost { .. });
+        assert!(matches!(
+            wait_event(&b, lost),
+            NetEvent::PeerLost { id: 1, .. }
+        ));
+        assert!(route(&a).is_none(), "a sends b nothing over the mesh");
+        // b goes on sending to a over the mesh (it knows no better): a takes none of it
+        let mut events = Vec::new();
+        let t = Instant::now();
+        while events.len() < 2 && t.elapsed() < Duration::from_secs(5) {
+            match a.try_event() {
+                Some(e @ (NetEvent::PeerLost { .. } | NetEvent::PunchFailed { .. })) => {
+                    events.push(e)
+                }
+                Some(NetEvent::Connected { .. } | NetEvent::PeerBack { .. }) => {
+                    panic!("a took b's packets over the adapter turned off")
+                }
+                _ => thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, NetEvent::PeerLost { id: 2, .. })));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, NetEvent::PunchFailed { id: 2 })));
+    }
+
+    /// Gathering without this PC's own adapters (all of them named): none of their
+    /// addresses is a candidate. With them, as before.
+    #[test]
+    fn addresses_of_adapters_turned_off_are_not_candidates() {
+        let stun = spawn_stun();
+        let cards = adapters::read();
+        let theirs = |g: &Gathered| {
+            (g.candidates.iter())
+                .filter(|c| cards.iter().any(|a| a.ips.contains(&c.ip())))
+                .count()
+        };
+        let names: Vec<String> = cards.iter().map(|c| c.name.clone()).collect();
+        let without = Gathered::gather_with(std::slice::from_ref(&stun), 0, &names).unwrap();
+        assert_eq!(theirs(&without), 0, "{:?}", without.candidates.len());
+        // (the test's own "network" is this PC's loopback address: still there)
+        assert!(without.candidates.iter().any(|c| c.ip().is_loopback()));
+        let with = Gathered::gather(std::slice::from_ref(&stun)).unwrap();
+        let v4 = (cards.iter().flat_map(|c| &c.ips))
+            .filter(|ip| ip.is_ipv4())
+            .count();
+        assert_eq!(theirs(&with), v4.min(adapters::MAX_OTHER));
+    }
+
+    /// The settings' network check, with this PC's own adapters (all of them named): no
+    /// IPv6 internet through any of them. With none named: as the system has it.
+    #[test]
+    fn the_check_finds_no_ipv6_on_adapters_turned_off() {
+        let names: Vec<String> = adapters::read().into_iter().map(|c| c.name).collect();
+        assert!(!crate::has_ipv6(&names));
+        assert_eq!(crate::has_ipv6(&[]), sock::global_ipv6().is_some());
+    }
+}
+
+/// More than one way between two players at once (both on a VPN, say: one way over the
+/// internet and one through the VPN), and which of them the two settle on. The one with
+/// the lower id leads: it keeps its way, and the other goes after it.
+mod ways {
+    use super::*;
+
+    /// A way between two players other than the direct one: what one sends to the address
+    /// that stands for the other reaches the other `delay` later, from the address that
+    /// stands for the sender. Each direction can be shut.
+    struct Way {
+        /// stands for a: b sends here, and sees what a sends come from here
+        a: SocketAddr,
+        /// stands for b
+        b: SocketAddr,
+        a_to_b: Arc<AtomicBool>,
+        b_to_a: Arc<AtomicBool>,
+    }
+
+    impl Way {
+        /// Between the sockets of `a` and `b`, at this PC's `ip`: "127.0.0.1" for a way
+        /// on their network, "127.100.0.1" for one over the internet (see `path_rank`).
+        fn between(a: &Net, b: &Net, ip: &str, delay: Duration) -> Way {
+            let ip: IpAddr = ip.parse().unwrap();
+            let at = |n: &Net| SocketAddr::new("127.0.0.1".parse().unwrap(), n.socket.port());
+            let bind = || Arc::new(UdpSocket::bind(SocketAddr::new(ip, 0)).unwrap());
+            let (for_a, for_b) = (bind(), bind());
+            let way = Way {
+                a: for_a.local_addr().unwrap(),
+                b: for_b.local_addr().unwrap(),
+                a_to_b: Arc::new(AtomicBool::new(true)),
+                b_to_a: Arc::new(AtomicBool::new(true)),
+            };
+            carry(
+                for_b.clone(),
+                for_a.clone(),
+                at(b),
+                delay,
+                way.a_to_b.clone(),
+            );
+            carry(for_a, for_b, at(a), delay, way.b_to_a.clone());
+            way
+        }
+
+        fn open(&self, a_to_b: bool, b_to_a: bool) {
+            self.a_to_b.store(a_to_b, Ordering::Relaxed);
+            self.b_to_a.store(b_to_a, Ordering::Relaxed);
+        }
+    }
+
+    /// One direction of a way: what arrives at `from` goes on from `out` to `to`, `delay`
+    /// later, while `open`. (Its threads end with the tests.)
+    fn carry(
+        from: Arc<UdpSocket>,
+        out: Arc<UdpSocket>,
+        to: SocketAddr,
+        delay: Duration,
+        open: Arc<AtomicBool>,
+    ) {
+        let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+        thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            loop {
+                // (an error: what was sent to a player gone since came back refused)
+                if let Ok((n, _)) = from.recv_from(&mut buf) {
+                    if open.load(Ordering::Relaxed) {
+                        let _ = tx.send((Instant::now() + delay, buf[..n].to_vec()));
+                    }
+                }
+            }
+        });
+        thread::spawn(move || {
+            while let Ok((due, data)) = rx.recv() {
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+                let _ = out.send_to(&data, to);
+            }
+        });
+    }
+
+    /// Two players who know of each other, at the addresses given for each.
+    struct Two {
+        a: Net,
+        b: Net,
+        /// where b's sound comes out at a, and a's at b
+        a_rx: rtrb::Consumer<Frame>,
+        b_rx: rtrb::Consumer<Frame>,
+        playing: Arc<AtomicBool>,
+    }
+
+    impl Two {
+        fn new() -> Two {
+            let stun = spawn_stun();
+            let (a, b) = (start(&stun, 1), start(&stun, 2));
+            let (a_tx, a_rx) = rtrb::RingBuffer::<Frame>::new(4096);
+            let (b_tx, b_rx) = rtrb::RingBuffer::<Frame>::new(4096);
+            a.add_peer(2, a_tx);
+            b.add_peer(1, b_tx);
+            Two {
+                a,
+                b,
+                a_rx,
+                b_rx,
+                playing: Arc::new(AtomicBool::new(false)),
+            }
+        }
+
+        /// What the room says: where each of the two can be found.
+        fn meet(&self, a_at: Vec<SocketAddr>, b_at: Vec<SocketAddr>) {
+            self.a
+                .set_candidates(2, b_at, self.b.token, self.b.peer_key());
+            self.b
+                .set_candidates(1, a_at, self.a.token, self.a.peer_key());
+        }
+
+        /// Both play from here on: a packet about every 1.5 ms each, as in a room.
+        fn play(&self) {
+            self.playing.store(true, Ordering::Relaxed);
+            for net in [&self.a, &self.b] {
+                let mut sender = net.sender();
+                let playing = self.playing.clone();
+                thread::spawn(move || {
+                    let mut seq = 0u32;
+                    while playing.load(Ordering::Relaxed) {
+                        sender.send(&Frame {
+                            seq,
+                            channels: 2,
+                            frames: 32,
+                            ..Frame::EMPTY
+                        });
+                        seq = seq.wrapping_add(1);
+                        thread::sleep(Duration::from_micros(1333));
+                    }
+                });
+            }
+        }
+
+        fn routes(&self) -> (Option<SocketAddr>, Option<SocketAddr>) {
+            let route = |n: &Net| n.routes.load().first().map(|r| r.1);
+            (route(&self.a), route(&self.b))
+        }
+
+        /// What happens in `during`: how often a's route to b was set and b's to a (as the
+        /// app hears of it), and how many packets of sound a took from b and b from a.
+        fn watch(&mut self, during: Duration) -> ((u32, u32), (u32, u32)) {
+            let (mut moves, mut heard) = ((0, 0), (0, 0));
+            let until = Instant::now() + during;
+            while Instant::now() < until {
+                while let Some(ev) = self.a.try_event() {
+                    moves.0 += matches!(ev, NetEvent::Connected { .. }) as u32;
+                }
+                while let Some(ev) = self.b.try_event() {
+                    moves.1 += matches!(ev, NetEvent::Connected { .. }) as u32;
+                }
+                while self.a_rx.pop().is_ok() {
+                    heard.0 += 1;
+                }
+                while self.b_rx.pop().is_ok() {
+                    heard.1 += 1;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            (moves, heard)
+        }
+
+        /// Waits until the routes are as `want` says, `for_` at most; how long it took.
+        /// (What the app heard of it is taken in before this returns: counted by no
+        /// `watch` after it.)
+        fn until(
+            &mut self,
+            for_: Duration,
+            want: impl Fn((Option<SocketAddr>, Option<SocketAddr>)) -> bool,
+        ) -> Option<Duration> {
+            let from = Instant::now();
+            while from.elapsed() < for_ {
+                if want(self.routes()) {
+                    let took = from.elapsed();
+                    self.watch(Duration::from_millis(20));
+                    return Some(took);
+                }
+                self.watch(Duration::from_millis(2));
+            }
+            None
+        }
+    }
+
+    impl Drop for Two {
+        fn drop(&mut self) {
+            self.playing.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Two ways as direct as each other, and each player first hears the other on another
+    /// one. Each took the other for moved with every packet, and went after it: with 20 ms
+    /// between them the routes traded places some 47 times a second, for as long as both
+    /// played (seen in a user's logs too, between the internet and a VPN). Now the one who
+    /// leads keeps its way and the other comes over.
+    #[test]
+    fn two_ways_as_direct_do_not_trade_places() {
+        let mut two = Two::new();
+        let delay = Duration::from_millis(20);
+        let first = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        let second = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        // a hears b on the first way only, b hears a on the second only
+        first.open(false, true);
+        second.open(true, false);
+        two.meet(vec![first.a, second.a], vec![first.b, second.b]);
+        thread::sleep(Duration::from_millis(300));
+        first.open(true, true);
+        second.open(true, true);
+        two.play();
+        // the keys are made, and one way found for both
+        two.watch(Duration::from_secs(1));
+        let (moves, heard) = two.watch(Duration::from_secs(2));
+        assert_eq!(moves, (0, 0), "the routes went on trading places");
+        assert_eq!(
+            two.routes(),
+            (Some(first.b), Some(first.a)),
+            "the way of the one who leads, for both"
+        );
+        assert!(heard.0 > 500 && heard.1 > 500, "both are heard: {heard:?}");
+    }
+
+    /// A more direct way that carries one direction only (what b sends on it reaches a,
+    /// nothing comes back). a took it on b's knock, sent its sound where it did not
+    /// arrive, was brought back by b's next packet, and took it again on the next knock:
+    /// 30 times in the 3 s in which better ways are tried (a user's log). Now a way is
+    /// taken when an answer came back on it, by the one who leads.
+    #[test]
+    fn a_way_that_carries_one_direction_is_not_taken() {
+        let mut two = Two::new();
+        let round = Way::between(&two.a, &two.b, "127.100.0.1", Duration::from_millis(2));
+        let near = Way::between(&two.a, &two.b, "127.0.0.1", Duration::from_millis(1));
+        near.open(false, false);
+        two.meet(vec![round.a, near.a], vec![round.b, near.b]);
+        let met = two.until(Duration::from_secs(5), |r| {
+            r == (Some(round.b), Some(round.a))
+        });
+        assert!(met.is_some(), "the two meet on the way round");
+        two.play();
+        two.watch(Duration::from_millis(100));
+        near.open(false, true);
+        let (moves, heard) = two.watch(Duration::from_millis(3500));
+        assert_eq!(moves, (0, 0), "a way that brings nothing back was taken");
+        assert_eq!(two.routes(), (Some(round.b), Some(round.a)));
+        assert!(heard.1 > 1000, "a's sound went on reaching b: {heard:?}");
+    }
+
+    /// A more direct way that works: the one who leads takes it on the answer that came
+    /// back, and the other goes after it once, while both play.
+    #[test]
+    fn a_more_direct_way_is_taken_once_by_both() {
+        let mut two = Two::new();
+        let round = Way::between(&two.a, &two.b, "127.100.0.1", Duration::from_millis(2));
+        let near = Way::between(&two.a, &two.b, "127.0.0.1", Duration::from_millis(1));
+        near.open(false, false);
+        two.meet(vec![round.a, near.a], vec![round.b, near.b]);
+        let met = two.until(Duration::from_secs(5), |r| {
+            r == (Some(round.b), Some(round.a))
+        });
+        assert!(met.is_some(), "the two meet on the way round");
+        two.play();
+        two.watch(Duration::from_millis(100));
+        near.open(true, true);
+        let (moves, _) = two.watch(Duration::from_millis(1500));
+        assert_eq!(two.routes(), (Some(near.b), Some(near.a)));
+        assert_eq!(moves, (1, 1), "each moved once");
+        let (moves, heard) = two.watch(Duration::from_millis(2500));
+        assert_eq!(moves, (0, 0), "and stays");
+        assert!(heard.0 > 500 && heard.1 > 500, "both are heard: {heard:?}");
+    }
+
+    /// The one who leads found the other on a way that takes nothing there (it heard a
+    /// knock on it). The other's sound comes from another of its addresses: when the way
+    /// has brought nothing for `ROAM_AFTER`, the one who leads goes over.
+    #[test]
+    fn the_one_who_leads_leaves_a_way_that_brings_nothing() {
+        let mut two = Two::new();
+        let delay = Duration::from_millis(2);
+        let first = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        let second = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        first.open(false, true);
+        second.open(false, false);
+        two.meet(vec![first.a, second.a], vec![first.b, second.b]);
+        thread::sleep(Duration::from_millis(200));
+        second.open(true, true);
+        two.play();
+        let over = two.until(Duration::from_secs(4), |r| {
+            r == (Some(second.b), Some(second.a))
+        });
+        assert!(
+            over.is_some(),
+            "both on the way that works: {:?}",
+            two.routes()
+        );
+        let (moves, heard) = two.watch(Duration::from_secs(1));
+        assert_eq!(moves, (0, 0));
+        assert!(heard.0 > 250 && heard.1 > 250, "both are heard: {heard:?}");
+    }
+
+    /// The other player is at an address the room never named all of a sudden (its router
+    /// gave it another port, it went from Wi-Fi to a phone): that is no second way, and
+    /// the one who leads goes after it with the first packet, as before.
+    #[test]
+    fn an_address_never_named_is_gone_after_at_once() {
+        let mut two = Two::new();
+        let delay = Duration::from_millis(2);
+        let first = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        let second = Way::between(&two.a, &two.b, "127.0.0.1", delay);
+        second.open(false, false);
+        two.meet(vec![first.a], vec![first.b]);
+        let met = two.until(Duration::from_secs(5), |r| {
+            r == (Some(first.b), Some(first.a))
+        });
+        assert!(met.is_some(), "the two meet");
+        two.play();
+        two.watch(Duration::from_millis(300));
+        // the first way is gone; b hears where a is now, a hears nothing of b
+        first.open(false, false);
+        second.open(true, true);
+        two.b
+            .set_candidates(1, vec![second.a], two.a.token, two.a.peer_key());
+        let b_over = two.until(Duration::from_secs(4), |r| r.1 == Some(second.a));
+        assert!(b_over.is_some(), "b finds a again");
+        let a_after = two.until(Duration::from_millis(250), |r| r.0 == Some(second.b));
+        assert!(
+            a_after.is_some(),
+            "a goes after b at once: {:?}",
+            two.routes()
+        );
+    }
+}
+
+/// Someone who cannot be reached is punched fast for the first second, and a fifth as
+/// often after it. (Every 20 ms until the punch timeout, it was: hundreds of packets to
+/// each address where nobody listens.) Someone who answers late is still connected to.
+#[test]
+fn a_peer_not_reached_is_punched_less_often_after_the_first_second() {
+    let stun = spawn_stun();
+    let a = start_with(
+        &stun,
+        NetConfig {
+            punch_timeout: Duration::from_secs(3),
+            ..cfg(1)
+        },
+    );
+    let b = Gathered::gather(&[stun]).unwrap();
+    // (the address the room has for b: nobody answers there yet)
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+    silent
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let (a_tx, _) = rtrb::RingBuffer::<Frame>::new(64);
+    a.add_peer(2, a_tx);
+    let start = Instant::now();
+    a.set_candidates(2, vec![silent.local_addr().unwrap()], b.token, b.peer_key());
+    let (mut fast, mut slow) = (0, 0);
+    let mut buf = [0u8; 64];
+    while start.elapsed() < Duration::from_millis(2500) {
+        if silent.recv_from(&mut buf).is_ok() {
+            match start.elapsed().as_millis() {
+                0..=900 => fast += 1,
+                1200..=2200 => slow += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(fast >= 20, "the first second: {fast} punches");
+    assert!(
+        (5..=14).contains(&slow),
+        "a second later on: {slow} punches"
+    );
+
+    // b turns up at last, two seconds in: connected to all the same
+    let b = Net::start(b, cfg(2)).unwrap();
+    let (b_tx, _b_rx) = rtrb::RingBuffer::<Frame>::new(64);
+    b.add_peer(1, b_tx);
+    b.set_candidates(1, a.candidates.clone(), a.token, a.peer_key());
+    wait_connected(&b, 1);
 }

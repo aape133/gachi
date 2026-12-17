@@ -1335,3 +1335,838 @@ fn packets_start_near_the_front_of_the_reads() {
         );
     }
 }
+
+/// A steady link for the tests below: 64-frame packets whose arrivals are timed (each a
+/// millisecond after its last frame, give or take a fifth of one), read 64 frames at a
+/// time, the two clocks the same. The target is told at every read, as the engine does.
+struct Steady {
+    jb: JitterBuffer,
+    seq: u32,
+    reads: u64,
+    rng: u64,
+    /// frames the sender's deliveries are behind (its device stood still that long)
+    late: f64,
+    /// how much faster the sender's clock runs than ours
+    fast_ppm: f64,
+    target: f64,
+    sound: Sound,
+    out: Vec<f32>,
+}
+
+/// The sample at a place in the sender's stream.
+type Sound = fn(u64) -> f32;
+
+fn sine(hz: f32, n: u64) -> f32 {
+    0.5 * (std::f32::consts::TAU * hz * (n % 480_000) as f32 / 48_000.0).sin()
+}
+
+fn two_tones(n: u64) -> f32 {
+    0.6 * sine(220.0, n) + 0.4 * sine(1234.5, n)
+}
+
+impl Steady {
+    fn new(target: f64, sound: Sound) -> Self {
+        let mut jb = JitterBuffer::new(4);
+        jb.set_target_f(target);
+        Steady {
+            jb,
+            seq: 0,
+            reads: 0,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            late: 0.0,
+            fast_ppm: 0.0,
+            target,
+            sound,
+            out: Vec::new(),
+        }
+    }
+
+    fn read(&mut self) {
+        let now = self.reads as f64 * 64.0;
+        loop {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            let wobble = (self.rng >> 11) as f64 % 10.0;
+            let sent = (self.seq as f64 + 1.0) * 64.0 / (1.0 + self.fast_ppm * 1e-6);
+            let at = sent + 48.0 + wobble + self.late;
+            if at > now {
+                break;
+            }
+            let mut f = Frame {
+                seq: self.seq,
+                channels: 1,
+                frames: 64,
+                ..Frame::EMPTY
+            };
+            for (k, v) in f.data[..64].iter_mut().enumerate() {
+                *v = (self.sound)(self.seq as u64 * 64 + k as u64);
+            }
+            self.jb.push_at(f, (at * 1e6 / 48_000.0) as u64 + 1);
+            self.seq += 1;
+        }
+        self.jb.set_target_f(self.target);
+        self.jb.set_clock((now * 1e6 / 48_000.0) as u64 + 1);
+        let mut buf = [0f32; 128];
+        self.jb.read_stereo(&mut buf);
+        self.out.extend(buf.iter().step_by(2));
+        self.reads += 1;
+    }
+
+    /// Runs `secs`: the packets that waited, on average, and the most the control took
+    /// for a clock difference meanwhile (ppm).
+    fn run(&mut self, secs: f64) -> (f64, f64) {
+        let n = (750.0 * secs).round() as u64;
+        let (mut sum, mut learnt) = (0u64, 0f64);
+        for _ in 0..n {
+            self.read();
+            sum += self.jb.buffered() as u64;
+            learnt = learnt.max(self.jb.integral.abs() * 1e6);
+        }
+        (sum as f64 / n as f64, learnt)
+    }
+
+    /// Takes the target down as the app does: halfway a second, in quarter packets.
+    /// Returns the most taken for a clock difference meanwhile (ppm).
+    fn come_down(&mut self, to: f64) -> f64 {
+        let (mut t, mut learnt) = (self.target, 0f64);
+        while t - to > 0.25 {
+            t = to + (t - to) / 2.0;
+            self.target = (t * 4.0).ceil() / 4.0;
+            learnt = learnt.max(self.run(1.0).1);
+        }
+        self.target = to;
+        learnt
+    }
+
+    /// The sharpest bend of the wave (its second difference) from `from` on.
+    fn bend(&self, from: usize) -> f32 {
+        self.out[from..]
+            .windows(3)
+            .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+            .fold(0.0, f32::max)
+    }
+}
+
+/// A much bigger target is there in half a second, however little waits: the period that
+/// is played twice comes from what was played. (With one packet waiting there was never
+/// a whole period in hand: the raise stood owed for seconds, counted as if it were
+/// buffered, and on the way down the control played faster for it until the buffer ran
+/// dry.)
+#[test]
+fn a_big_raise_is_there_at_once_with_little_waiting() {
+    let sounds: [(&str, Sound); 4] = [
+        ("silence", |_| 0.0),
+        ("100 Hz", |n| sine(100.0, n)),
+        ("440 Hz", |n| sine(440.0, n)),
+        ("two tones", two_tones),
+    ];
+    for (name, sound) in sounds {
+        for (low, high) in [(2.25, 12.0), (3.5, 15.0), (1.5, 6.0)] {
+            let mut s = Steady::new(low, sound);
+            s.run(6.0);
+            let usual = s.bend(48_000);
+            let from = s.out.len();
+            s.target = high;
+            s.run(0.5);
+            let (waiting, _) = s.run(0.5);
+            assert!(
+                waiting >= high - 1.5 && s.jb.insert_debt == 0,
+                "{name}, {low} to {high}: {waiting:.2} waiting, {} owed",
+                s.jb.insert_debt
+            );
+            // (the doubled period joins without a click)
+            let bend = s.bend(from);
+            assert!(
+                bend < usual + 0.01,
+                "{name}, {low} to {high}: bend {bend:.4}, {usual:.4} before"
+            );
+            s.run(4.0);
+            s.come_down(low);
+            let (waiting, _) = s.run(10.0);
+            let st = s.jb.stats();
+            assert_eq!(st.underruns, 0, "{name}, {low} to {high} and back");
+            assert!(
+                waiting >= low - 1.3 && waiting <= low + 0.3,
+                "{name}, back at {low}: {waiting:.2} waiting"
+            );
+        }
+    }
+}
+
+/// A raise taken back before it was paid leaves nothing owed.
+#[test]
+fn a_raise_taken_back_is_not_owed() {
+    let mut s = Steady::new(2.25, two_tones);
+    s.run(6.0);
+    s.jb.set_target_f(12.0);
+    assert!(s.jb.insert_debt > 400, "{} owed", s.jb.insert_debt);
+    s.jb.set_target_f(2.25);
+    assert_eq!((s.jb.insert_debt, s.jb.remove_debt), (0, 0));
+    let (waiting, learnt) = s.run(10.0);
+    assert!((1.0..=2.3).contains(&waiting), "{waiting:.2} waiting");
+    assert!(learnt < 30.0, "{learnt:.0} ppm");
+    assert_eq!(s.jb.stats().underruns, 0);
+}
+
+/// Real sound comes back from the made-up sound as smoothly with the read position
+/// between two samples as on one: the interpolation looks ahead into the same blend of
+/// the two that is played next. (It looked at the real packet alone, and the first
+/// samples of the blend were worked out from the wrong wave: a tick, thirty times the
+/// wave's own bend.)
+#[test]
+fn real_sound_comes_back_without_a_tick_between_samples() {
+    let sound = |n: u64| sine(100.0, n) + 0.4 * sine(1234.5, n);
+    for ratio in [1.0f64, 1.0002, 0.9998, 44_100.0 / 48_000.0] {
+        for lost in [1u32, 3] {
+            let (mut usual, mut worst) = (0f32, 0f32);
+            for first in 300u32..340 {
+                let mut jb = JitterBuffer::new(4);
+                jb.set_drift_correction(false);
+                jb.set_base_ratio(ratio);
+                let mut out: Vec<f32> = Vec::new();
+                let (mut seq, mut was, mut back) = (0u32, false, Vec::new());
+                let mut src = 0f64;
+                for n in 0..30_000usize {
+                    src += ratio;
+                    while (seq as f64) * 64.0 < src + 64.0 * 5.0 {
+                        if !(first..first + lost).contains(&seq) {
+                            let mut f = Frame {
+                                seq,
+                                channels: 1,
+                                frames: 64,
+                                ..Frame::EMPTY
+                            };
+                            for (k, v) in f.data[..64].iter_mut().enumerate() {
+                                *v = sound(seq as u64 * 64 + k as u64);
+                            }
+                            jb.push(f);
+                        }
+                        seq += 1;
+                    }
+                    let mut one = [0f32; 2];
+                    jb.read_stereo(&mut one);
+                    out.push(one[0]);
+                    if !jb.concealing && was {
+                        back.push(n);
+                    }
+                    was = jb.concealing;
+                }
+                let bend = |a: usize, b: usize| {
+                    (a..b)
+                        .map(|k| (out[k + 1] - 2.0 * out[k] + out[k - 1]).abs())
+                        .fold(0f32, f32::max)
+                };
+                assert!(
+                    back.len() == 1,
+                    "packet {first} at {ratio}: back at {back:?}"
+                );
+                usual = usual.max(bend(8_000, 12_000));
+                worst = worst.max(bend(back[0] - 40, back[0] + 200));
+            }
+            assert!(
+                worst < usual * 2.0,
+                "{lost} lost at {ratio:.4}: bend {worst:.4} coming back, {usual:.4} usual"
+            );
+        }
+    }
+}
+
+/// What a moment's standstill leaves the fill off its target is made up for within a
+/// second, by folding or doubling periods: ours (all that came meanwhile waits at once,
+/// short of the far-over rule) and the sender's (what waited was played out, and its
+/// deliveries are that much later from then on). Left to the read rate, a millisecond a
+/// second: 8 to 16 s, the margin short all the while.
+#[test]
+fn a_standstill_is_made_up_for_within_a_second() {
+    for (target, still) in [(8.0, 6u64), (16.0, 10), (4.0, 3)] {
+        let mut s = Steady::new(target, two_tones);
+        s.run(15.0);
+        let (usual, _) = s.run(10.0);
+        s.reads += still;
+        let (at_once, _) = s.run(0.1);
+        assert!(at_once > usual + still as f64 - 1.0, "{at_once:.2} waiting");
+        s.run(0.9);
+        let (waiting, _) = s.run(1.0);
+        assert!(
+            (waiting - usual).abs() < 0.75,
+            "ours for {still} at {target}: {waiting:.2} waiting, {usual:.2} before"
+        );
+        let (later, learnt) = s.run(40.0);
+        assert!(
+            (later - usual).abs() < 0.75 && learnt < 80.0,
+            "ours for {still} at {target}: {later:.2} later, {learnt:.0} ppm"
+        );
+        assert_eq!(s.jb.stats().underruns, 0);
+    }
+    for (target, still) in [(8.0, 5.0), (16.0, 10.0), (4.0, 2.0)] {
+        let mut s = Steady::new(target, two_tones);
+        s.run(15.0);
+        let (usual, _) = s.run(10.0);
+        s.late = still * 64.0;
+        s.run(2.0);
+        let (waiting, _) = s.run(1.0);
+        assert!(
+            (waiting - usual).abs() < 0.75,
+            "the sender's for {still} at {target}: {waiting:.2} waiting, {usual:.2} before"
+        );
+        let (later, learnt) = s.run(40.0);
+        assert!(
+            (later - usual).abs() < 0.75 && learnt < 120.0,
+            "the sender's for {still} at {target}: {later:.2} later, {learnt:.0} ppm"
+        );
+        assert_eq!(s.jb.stats().underruns, 0);
+    }
+}
+
+/// A target change is no clock difference: what it takes to get there is not learnt as
+/// one. (The cut was worked off by the read rate over seconds, the control took that
+/// for the clocks: up to 270 ppm, and the fill sat a packet under where it belongs for
+/// 20 to 45 s after, at a target of two.)
+#[test]
+fn a_target_change_is_not_learnt_as_a_clock_difference() {
+    for (from, to) in [(6.0, 4.0), (5.0, 3.0), (4.0, 3.0), (4.0, 5.0), (3.0, 4.0)] {
+        let mut usual = Steady::new(to, two_tones);
+        usual.run(30.0);
+        let (usual, _) = usual.run(30.0);
+        let mut s = Steady::new(from, two_tones);
+        s.run(30.0);
+        s.target = to;
+        let (_, mut learnt) = s.run(5.0);
+        for at in [5, 15, 25, 35] {
+            let (waiting, l) = s.run(10.0);
+            learnt = learnt.max(l);
+            assert!(
+                (waiting - usual).abs() < 0.45,
+                "{from} to {to}, {at} s on: {waiting:.2} waiting, {usual:.2} usual"
+            );
+        }
+        assert!(learnt < 60.0, "{from} to {to}: {learnt:.0} ppm");
+        assert_eq!(s.jb.stats().underruns, 0);
+    }
+    // as the app takes it down after a bad moment
+    for (high, low) in [(12.0, 2.25), (6.0, 1.5), (15.0, 3.5)] {
+        let mut usual = Steady::new(low, two_tones);
+        usual.run(30.0);
+        let (usual, _) = usual.run(30.0);
+        let mut s = Steady::new(low, two_tones);
+        s.run(10.0);
+        s.target = high;
+        let (_, mut learnt) = s.run(20.0);
+        learnt = learnt.max(s.come_down(low));
+        let (_, l) = s.run(10.0);
+        learnt = learnt.max(l);
+        for at in [10, 20, 30] {
+            let (waiting, l) = s.run(10.0);
+            learnt = learnt.max(l);
+            assert!(
+                (waiting - usual).abs() < 0.3,
+                "{high} down to {low}, {at} s on: {waiting:.2} waiting, {usual:.2} usual"
+            );
+        }
+        assert!(learnt < 60.0, "{high} down to {low}: {learnt:.0} ppm");
+        assert_eq!(s.jb.stats().underruns, 0);
+    }
+}
+
+/// A target goes to 40 ms with the shortest packets too: 240 of 16 frames at 96 kHz.
+/// (The buffer held 256 packets, a target half of that: 21 ms.)
+#[test]
+fn a_target_of_40_ms_is_held_with_the_shortest_packets() {
+    let mut jb = JitterBuffer::new(4);
+    jb.set_target_f(240.0);
+    let mut out = [0f32; 32];
+    let (mut seq, mut most) = (0u32, 0u32);
+    // (a delivery of four packets every fourth read)
+    for read in 0..40_000u32 {
+        if read % 4 == 0 {
+            for _ in 0..4 {
+                jb.push(tone(seq, 16));
+                seq += 1;
+            }
+        }
+        jb.read_stereo(&mut out);
+        most = most.max(jb.stats().depth);
+    }
+    let st = jb.stats();
+    assert_eq!((st.target, st.underruns, st.skipped), (240, 0, 0));
+    assert!((236..=244).contains(&st.depth), "{} waiting", st.depth);
+    assert!(most <= 244, "{most} waiting at most");
+    // (and no further than half of what the buffer holds)
+    jb.set_target_f(10_000.0);
+    assert_eq!(jb.stats().target as usize, CAP / 2);
+}
+
+/// What the buffer learnt of the two clocks' difference outlasts a stop of the link, and
+/// our own output standing still: the stream goes on, the clocks are the same two. (A
+/// gap of more packets than the buffer held was taken for a new stream: 85 ms at 16
+/// frames, and the difference was learnt again from nothing.) A new stream's is not kept.
+#[test]
+fn what_was_learnt_of_the_clocks_outlasts_a_gap() {
+    let learnt_of = |s: &Steady| s.jb.integral * 1e6;
+    for gap in [400u32, 3000] {
+        let mut s = Steady::new(4.0, two_tones);
+        s.fast_ppm = -200.0;
+        s.run(90.0);
+        let before = learnt_of(&s);
+        assert!((-250.0..-150.0).contains(&before), "{before:.0} ppm learnt");
+        // the link stops for that many packets
+        s.seq += gap;
+        s.run(gap as f64 / 750.0 + 0.5);
+        let after = learnt_of(&s);
+        assert!(
+            (after - before).abs() < 20.0,
+            "after {gap} packets: {after:.0} ppm, {before:.0} before"
+        );
+        let (waiting, _) = s.run(10.0);
+        assert!((2.5..=4.5).contains(&waiting), "{waiting:.2} waiting");
+    }
+    // our output stood still (a DAW stopped): what waited goes, the stream goes on
+    let mut s = Steady::new(4.0, two_tones);
+    s.fast_ppm = -200.0;
+    s.run(90.0);
+    let before = learnt_of(&s);
+    s.jb.start_over();
+    s.seq += 500;
+    s.reads += 500;
+    s.run(0.5);
+    let after = learnt_of(&s);
+    assert!(
+        (after - before).abs() < 20.0,
+        "{after:.0} ppm, {before:.0} before"
+    );
+    // the sender starts a new stream (another device, another clock): its numbering is
+    // a quarter of the way round behind
+    s.jb.push(tone(s.seq.wrapping_sub(1 << 30), 64));
+    assert_eq!(s.jb.integral, 0.0);
+    // …and so after our output stood still
+    let mut s = Steady::new(4.0, two_tones);
+    s.fast_ppm = -200.0;
+    s.run(90.0);
+    s.jb.start_over();
+    s.jb.push(tone(s.seq.wrapping_sub(1 << 30), 64));
+    assert_eq!(s.jb.integral, 0.0);
+}
+
+/// The buffer tells what waits, not only what should: nothing until it plays, about the
+/// target once steady, and after a raise what is there until the raise is played up to.
+#[test]
+fn what_waits_is_told() {
+    let mut s = Steady::new(4.0, two_tones);
+    assert_eq!(s.jb.stats().fill_centi, 0);
+    s.run(20.0);
+    let fill = s.jb.stats().fill_centi;
+    assert!((350..=450).contains(&fill), "{fill} at a target of 4");
+    // (a raise is owed first: what waits is still what waited)
+    s.jb.set_target_f(12.0);
+    let fill = s.jb.stats().fill_centi;
+    assert!(
+        (350..=450).contains(&fill),
+        "{fill} as the target is raised"
+    );
+    s.target = 12.0;
+    s.run(1.0);
+    let fill = s.jb.stats().fill_centi;
+    assert!((1100..=1250).contains(&fill), "{fill} a second on");
+    // the link stops: nothing plays
+    s.seq += 400;
+    s.run(0.2);
+    assert_eq!(s.jb.stats().fill_centi, 0);
+}
+
+/// A mono packet of `pf` frames of a tone of `hz`, sampled at `rate`.
+fn tone_at(seq: u32, pf: usize, hz: f32, rate: f32) -> Frame {
+    let mut f = Frame {
+        seq,
+        channels: 1,
+        frames: pf as u16,
+        ..Frame::EMPTY
+    };
+    for (k, v) in f.data[..pf].iter_mut().enumerate() {
+        let n = (seq as usize * pf + k) as f32;
+        *v = 0.8 * (std::f32::consts::TAU * hz * (n / rate).fract()).sin();
+    }
+    f
+}
+
+/// Made-up sound lasts 60 ms at any rate, the sender's or ours. (Its length was in
+/// frames: 30 ms from a sender at 96 kHz, 15 at 192.)
+#[test]
+fn made_up_sound_lasts_as_long_at_any_rate() {
+    crate::jitter::prepare_ratio(2.0);
+    for (ours, ratio) in [
+        (48_000u32, 1.0f64),
+        (96_000, 1.0),
+        (192_000, 1.0),
+        (48_000, 2.0),
+    ] {
+        let theirs = ours as f64 * ratio;
+        let mut jb = JitterBuffer::new(4);
+        jb.set_drift_correction(false);
+        jb.set_output_rate(ours);
+        jb.set_base_ratio(ratio);
+        let mut out: Vec<f32> = Vec::new();
+        let mut seq = 0u32;
+        // half a second of a tone, then nothing more comes
+        let stop = ours as usize / 2;
+        while out.len() < stop + ours as usize / 5 {
+            let wanted = (out.len() as f64 * ratio) as u32 / 64 + 5;
+            while out.len() < stop && seq < wanted {
+                jb.push(tone_at(seq, 64, 440.0, theirs as f32));
+                seq += 1;
+            }
+            let mut buf = [0f32; 128];
+            jb.read_stereo(&mut buf);
+            out.extend(buf.iter().step_by(2));
+        }
+        let last = out.iter().rposition(|x| x.abs() > 0.01).unwrap();
+        // (what waited when it stopped plays first: 5 packets)
+        let waited = 5.0 * 64.0 / theirs * 1000.0;
+        let ms = (last as f64 - stop as f64) / ours as f64 * 1000.0 - waited;
+        assert!(
+            (52.0..66.0).contains(&ms),
+            "{theirs} Hz into {ours}: sound for {ms:.1} ms after the last packet"
+        );
+        assert!(jb.stats().underruns >= 1);
+    }
+}
+
+/// How well `lost` ms of a tone of `hz`, a second in, are filled in at `rate` (the sender's
+/// and ours): the signal over the error, in dB.
+fn filled_in_snr(rate: u32, hz: f32, lost_ms: u32) -> f32 {
+    // (10.7 ms wait at any rate: the loss is a hole in what waits, the delay stays)
+    let mut jb = JitterBuffer::new(8 * rate / 48_000);
+    jb.set_drift_correction(false);
+    jb.set_output_rate(rate);
+    let mut out: Vec<f32> = Vec::new();
+    let first = rate / 64;
+    let lost = first..first + (rate * lost_ms / 1000).div_ceil(64);
+    for seq in 0..first + first / 8 {
+        if !lost.contains(&seq) {
+            jb.push(tone_at(seq, 64, hz, rate as f32));
+        }
+        let mut buf = [0f32; 128];
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    assert_eq!(jb.stats().concealed, lost.len() as u32);
+    let want =
+        |n: usize| 0.8 * (std::f32::consts::TAU * hz * (n as f32 / rate as f32).fract()).sin();
+    // the delay is constant (nothing ran dry): find it from a stretch before the loss
+    let at = (first as usize - 100) * 64;
+    let d = (0..4096)
+        .min_by_key(|&d| {
+            ((0..256)
+                .map(|k| (out[at + k] - want(at + k - d)).abs())
+                .sum::<f32>()
+                * 1e6) as u64
+        })
+        .unwrap();
+    let (mut sig, mut err) = (0f32, 0f32);
+    for n in lost.start as usize * 64..lost.end as usize * 64 {
+        sig += want(n).powi(2);
+        err += (out[n + d] - want(n)).powi(2);
+    }
+    10.0 * (sig / err.max(1e-12)).log10()
+}
+
+/// A low note is filled in with its own period at any rate: 80 Hz is 1200 frames at
+/// 96 kHz, more than the longest period looked for was (800 frames: 60 Hz at 48 kHz,
+/// 120 Hz at 96, 240 Hz at 192).
+#[test]
+fn a_low_note_is_filled_in_at_any_rate() {
+    for hz in [65.0f32, 80.0, 110.0, 220.0, 440.0] {
+        for rate in [48_000u32, 96_000, 192_000] {
+            let snr = filled_in_snr(rate, hz, 5);
+            assert!(
+                snr > 30.0,
+                "{hz} Hz at {rate}: SNR {snr:.1} dB over 5 ms lost"
+            );
+        }
+    }
+}
+
+/// What the buffer owes to play faster for is 60 ms at any rate: 50 ms landing at once
+/// from a sender at 96 kHz are caught up with, none of it dropped. (Half of 60 ms in
+/// frames: all beyond 30 ms was dropped.)
+#[test]
+fn a_stall_is_caught_up_with_at_96_khz() {
+    const RATE: f32 = 96_000.0;
+    let mut jb = JitterBuffer::new(3);
+    jb.set_drift_correction(false);
+    jb.set_output_rate(RATE as u32);
+    let mut out: Vec<f32> = Vec::new();
+    let mut buf = [0f32; 128];
+    let mut seq = 0u32;
+    let mut feed = |jb: &mut JitterBuffer, n: u32| {
+        for _ in 0..n {
+            jb.push(tone_at(seq, 64, 100.0, RATE));
+            seq += 1;
+        }
+    };
+    for _ in 0..400 {
+        feed(&mut jb, 1);
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    feed(&mut jb, 75); // 50 ms
+    for _ in 0..6000 {
+        feed(&mut jb, 1);
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    let st = jb.stats();
+    assert_eq!(st.skipped, 0, "{st:?}");
+    assert!(st.scaled >= 2, "{st:?}");
+    assert!(st.depth <= 3 * 2 + 2, "the delay came back: {st:?}");
+    // (a 100 Hz tone at 0.8 moves 0.005 a sample at this rate)
+    let step = out
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0f32, f32::max);
+    assert!(step < 0.02, "click: step {step:.4}");
+}
+
+/// The rate is told while the stream plays (the sender's becomes known a moment after
+/// it joins): the lengths follow, and nothing kept at the other rate's lengths is used.
+#[test]
+fn the_lengths_follow_a_rate_told_later() {
+    let mut jb = JitterBuffer::new(3);
+    jb.set_drift_correction(false);
+    let mut out: Vec<f32> = Vec::new();
+    let mut buf = [0f32; 128];
+    for seq in 0..4000u32 {
+        match seq {
+            1000 => jb.set_output_rate(192_000),
+            2000 => jb.set_output_rate(48_000),
+            3000 => jb.set_output_rate(96_000),
+            _ => {}
+        }
+        // (packets lost before and after each change, and a late burst)
+        let lost = seq % 1000 >= 990 || (seq % 1000 < 30 && seq > 100);
+        if !lost {
+            jb.push(tone_at(seq, 64, 440.0, 48_000.0));
+        }
+        jb.read_stereo(&mut buf);
+        out.extend(buf.iter().step_by(2));
+    }
+    assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+    let st = jb.stats();
+    assert!(st.concealed + st.underruns > 0, "{st:?}");
+}
+
+/// A sender whose clock is fast is read faster by all of the difference, as a slow one
+/// is read slower, and nothing is folded while the stream only plays. (The packets'
+/// starts go round our reads with the difference; each time round they were moved to
+/// the front again, a period folded away: 8 times in 80 s at 200 ppm, the read rate
+/// left at half the difference.)
+#[test]
+fn a_fast_clock_is_learnt_like_a_slow_one() {
+    for ppm in [200.0f64, 60.0, -60.0] {
+        let mut s = Steady::new(4.0, two_tones);
+        s.fast_ppm = ppm;
+        for _ in 0..60 * 750 {
+            s.read();
+            s.out.clear();
+        }
+        let before = s.jb.stats();
+        let mut learnt = 0.0;
+        const READS: u32 = 80 * 750;
+        for _ in 0..READS {
+            s.read();
+            s.out.clear();
+            learnt += s.jb.integral * 1e6 / READS as f64;
+        }
+        let st = s.jb.stats();
+        assert_eq!(
+            st.scaled, before.scaled,
+            "{ppm} ppm: periods folded or doubled"
+        );
+        assert!(
+            (learnt - ppm).abs() < 20.0,
+            "{ppm} ppm: read {learnt:.0} ppm faster"
+        );
+        assert_eq!((st.underruns, st.skipped), (0, 0), "{ppm} ppm");
+    }
+}
+
+/// The starts are moved to the front again after the buffer has caught up with a stall:
+/// once for each time something moves them (see `PHASE_MARGIN`). (A sender timing where
+/// the catching up leaves them at the end of the reads: at others it leaves them less
+/// than a period from the front, where they stay.)
+#[test]
+fn packets_start_near_the_front_again_after_a_stall() {
+    let l = link(3.25, 0.3, Some((4.0, 0.03, false)), 10.0);
+    let before = l.phase[3 * 750..4 * 750 - 8].iter().copied().max().unwrap();
+    let after = l.phase[8 * 750..].iter().copied().max().unwrap();
+    assert!(
+        before <= 28 && after <= 28,
+        "packets start at up to {before} before the stall, {after} after"
+    );
+}
+
+/// A sound full of highs with a packet lost now and then: what is played is never louder
+/// than the sound itself. (The jump at a lost packet was spread by adding what was left
+/// of it on top of the new sound: 2.0 dB over its own level with the cymbal-like sound
+/// here, 4.6 and 8.2 dB with the bare notes.)
+#[test]
+fn a_lost_packet_does_not_make_the_sound_louder() {
+    type Wave = fn(f64) -> f64;
+    let high: Wave = |t| (std::f64::consts::TAU * 11_000.0 * t).sin();
+    let mid: Wave = |t| (std::f64::consts::TAU * 5_000.0 * t).sin();
+    // cymbal-like: high partials that share no period
+    let cymbal: Wave = |t| {
+        [
+            3313.0, 4127.0, 5231.0, 6113.0, 7459.0, 8731.0, 10477.0, 12893.0,
+        ]
+        .iter()
+        .map(|f| (std::f64::consts::TAU * f * t).sin())
+        .sum::<f64>()
+            / 8.0
+    };
+    for (name, wave) in [("11 kHz", high), ("5 kHz", mid), ("cymbal-like", cymbal)] {
+        let mut rng = 0xA5A5_1234_9E37_79B9u64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let mut jb = JitterBuffer::new(4);
+        let pf = 64usize;
+        let (mut seq, mut now, mut owed) = (0u32, 1u64, 0f64);
+        let mut out = [0f32; 128];
+        let (mut sent, mut played, mut lost) = (0f32, 0f32, 0u32);
+        for read in 0..30_000 {
+            // (the sender's clock 80 ppm fast: the reads fall between its samples)
+            owed += 1.000_08;
+            while owed >= 1.0 {
+                owed -= 1.0;
+                let mut f = Frame {
+                    seq,
+                    channels: 1,
+                    frames: pf as u16,
+                    ..Frame::EMPTY
+                };
+                for (k, v) in f.data[..pf].iter_mut().enumerate() {
+                    let n = (seq as usize * pf + k) as f64;
+                    *v = (0.5 * wave(n / 48_000.0)) as f32;
+                    sent = sent.max(v.abs());
+                }
+                seq += 1;
+                if next() % 100 == 0 {
+                    lost += 1;
+                } else {
+                    jb.push_at(f, now);
+                }
+            }
+            now += 1333;
+            jb.set_clock(now);
+            jb.read_stereo(&mut out);
+            if read > 400 {
+                played = out.iter().fold(played, |m, s| m.max(s.abs()));
+            }
+        }
+        let over = 20.0 * (played / sent).log10();
+        println!("{name}: {lost} packets lost, sent up to {sent:.3}, played up to {played:.3} ({over:+.2} dB)");
+        assert!(lost > 200, "{name}: {lost} lost");
+        assert!(
+            over < 1.0,
+            "{name}: played {over:.1} dB over the sound's own level"
+        );
+    }
+}
+
+/// What a read near a segment's ends weighs besides the segment: the last frames of the
+/// one before, and the first of the packet waiting (with none waiting, the segment's own
+/// last frame goes on). They are put in a row for a call (`row`); each read looked them
+/// up one by one before.
+#[test]
+fn the_frames_around_a_segment_are_its_neighbours() {
+    let pf = 32usize;
+    // (every frame its own number, the right side under zero)
+    let ramp = |seq: u32| {
+        let mut f = Frame {
+            seq,
+            channels: 2,
+            frames: pf as u16,
+            ..Frame::EMPTY
+        };
+        for k in 0..pf {
+            let n = (seq as usize * pf + k) as f32;
+            f.data[k * 2] = n;
+            f.data[k * 2 + 1] = -n;
+        }
+        f
+    };
+    let mut jb = raw(JitterBuffer::new(4));
+    for seq in 0..6 {
+        jb.push(ramp(seq));
+    }
+    // into the third packet: the second was played to its end before it
+    let mut out = [0f32; 2 * 80];
+    jb.read_stereo(&mut out);
+    assert!(jb.cur_valid);
+    let first = jb.cur.data[0] as isize;
+    assert!(
+        (pf as isize..5 * pf as isize).contains(&first),
+        "in hand: {first}"
+    );
+    let frames = jb.cur.frames;
+    assert_eq!(frames, pf);
+    // around its start, and around its end (the packet after it is waiting)
+    for from in [-(TAIL as isize), frames as isize - (TAPS as isize - 1)] {
+        let row = jb.row(frames, from);
+        for (j, f) in row.as_chunks::<2>().0.iter().enumerate() {
+            let k = from + j as isize;
+            if k < (frames + HALF) as isize {
+                let n = (first + k) as f32;
+                assert_eq!(*f, [n, -n], "frame {j} of the row from {from}");
+            }
+        }
+    }
+    // the last packet in hand, none waiting: its last frame goes on
+    let mut out = [0f32; 2 * 16];
+    while jb.cur.data[0] as usize != 5 * pf {
+        jb.read_stereo(&mut out);
+    }
+    assert!(jb.cur_valid);
+    let from = frames as isize - (TAPS as isize - 1);
+    let row = jb.row(frames, from);
+    let last = (6 * pf - 1) as f32;
+    for (j, f) in row.as_chunks::<2>().0.iter().enumerate() {
+        let n = ((5 * pf) as f32 + (from + j as isize) as f32).min(last);
+        assert_eq!(*f, [n, -n], "frame {j} of the row, with nothing waiting");
+    }
+    // a segment shorter than a row (a packet of 16 frames): the one before it, itself and
+    // what follows, all three in the one row
+    let mut jb = raw(JitterBuffer::new(4));
+    let short = |seq: u32| {
+        let mut f = ramp(seq);
+        f.frames = 16;
+        for k in 0..16 {
+            let n = (seq as usize * 16 + k) as f32;
+            f.data[k * 2] = n;
+            f.data[k * 2 + 1] = -n;
+        }
+        f
+    };
+    for seq in 0..8 {
+        jb.push(short(seq));
+    }
+    let mut out = [0f32; 2 * 40];
+    jb.read_stereo(&mut out);
+    assert!(jb.cur_valid && jb.cur.frames == 16);
+    let first = jb.cur.data[0] as isize;
+    assert!((16..6 * 16).contains(&first), "in hand: {first}");
+    for from in [-(TAIL as isize), 16 - (TAPS as isize - 1)] {
+        let row = jb.row(16, from);
+        for (j, f) in row.as_chunks::<2>().0.iter().enumerate() {
+            let k = from + j as isize;
+            if (-(TAIL as isize)..(16 + HALF) as isize).contains(&k) {
+                let n = (first + k) as f32;
+                assert_eq!(*f, [n, -n], "frame {j} of the short row from {from}");
+            }
+        }
+    }
+}

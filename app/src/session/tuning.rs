@@ -139,11 +139,27 @@ pub(super) fn quiet_wifi(link: Link) -> Option<gachi_net::wifi::QuietWifi> {
 }
 
 impl Session {
+    /// The network adapters unticked in the settings changed, in the room: a path that
+    /// leaves through one is given up at once, and the person looked for on the others
+    /// (see `gachi_net::adapters`). (Asks Windows for its network cards: a few ms.)
+    pub fn set_adapters_off(&mut self, off: Vec<String>) {
+        self.net.set_adapters_off(&off);
+        self.adapters_off = off;
+    }
+
+    /// While any adapter is turned off: its addresses as they are now, every 2 s (a VPN
+    /// started in the room has one from then on).
+    pub(super) fn refresh_adapters_off(&self) {
+        if !self.adapters_off.is_empty() {
+            self.net.set_adapters_off(&self.adapters_off);
+        }
+    }
+
     /// Our link again (a cable pulled, Wi-Fi joined, a dongle plugged in): a change seen on
     /// two looks in a row (not a moment's blink while a card roams) is told to the room, and
     /// Wi-Fi quieted or let go with it. Over Wi-Fi, cards connected since are quieted too.
     pub(super) fn recheck_link(&mut self) {
-        let now = crate::link::detect();
+        let now = crate::link::detect(&self.adapters_off);
         if now == self.link {
             self.link_seen = None;
             match self.quiet_wifi.as_mut() {
@@ -200,8 +216,9 @@ pub(super) const WIRED_SPREAD_MS: f32 = 1.5;
 /// Most the automatic jitter buffer grows to (ms). A bad Wi-Fi link needs ~25 ms.
 pub(super) const MAX_AUTO_MS: f32 = 40.0;
 
-/// Most the jitter buffer holds as a target (packets; half its slots).
-pub(crate) const MAX_TARGET_PACKETS: f32 = 128.0;
+/// Most the jitter buffer holds as a target (packets; half its slots). 128 before: with
+/// 16-frame packets at 96 kHz the automatic target stopped at 21 ms of its 40.
+pub(crate) const MAX_TARGET_PACKETS: f32 = 512.0;
 
 /// The settings' leaning as what a bad moment per 30 s is worth in delay (ms).
 pub(super) fn jitter_worth(settings: &Settings) -> f32 {
@@ -228,6 +245,27 @@ pub(super) fn auto_target_ms(spread_ms: f32, jitter_ms: f32, packet_ms: f32, out
 /// A target in ms as packets of `packet_ms` (quarter packets, rounded up: never less).
 pub(super) fn to_packets(ms: f32, packet_ms: f32) -> f32 {
     ((ms / packet_ms * 4.0).ceil() / 4.0).clamp(1.0, MAX_TARGET_PACKETS)
+}
+
+/// The delay shown counts the target as what waits in a peer's jitter buffer, while what
+/// waits there is within this of it (packets): closer than that the buffer's own measure
+/// does not tell, and the figure would only wander. Further off (a raise still being
+/// played up to, the buffer filling again after a stop, a stop being caught up with) the
+/// figure is of what waits, until that is back within `SHOWN_BACK` of the target.
+pub(super) const SHOWN_OFF: f32 = 0.5;
+pub(super) const SHOWN_BACK: f32 = 0.25;
+
+/// The packets the delay shown counts as waiting when it is not the target's: the
+/// buffer's own average (`fill_centi`: hundredths of a packet, 0 while nothing plays), in
+/// quarter packets. `was`: what it was the last time round (see `SHOWN_OFF`). The figure
+/// was the target's always: a target of 16 ms showed as 16 ms of delay while 3 waited.
+pub(super) fn shown_waiting(was: Option<f32>, target: f32, fill_centi: u32) -> Option<f32> {
+    if fill_centi == 0 {
+        return None;
+    }
+    let fill = fill_centi as f32 / 100.0;
+    let limit = if was.is_some() { SHOWN_BACK } else { SHOWN_OFF };
+    ((fill - target).abs() >= limit).then(|| (fill * 4.0).round() / 4.0)
 }
 
 /// The held automatic jitter target: follows `want` up at once (the network got worse:
@@ -355,11 +393,16 @@ impl Session {
                 continue;
             };
             let packets = self.packets_for(p, pm);
+            let mut fill = 0;
             if let Some(h) = &p.handle {
                 // hundredths of a packet (the jitter buffer steers to fractions)
                 h.params
                     .jitter_target
                     .store((packets * 100.0).round() as u32, Ordering::Relaxed);
+                fill = h.stats.fill_centi.load(Ordering::Relaxed);
+            }
+            if let Some(p) = self.peers.get_mut(&id) {
+                p.waiting = shown_waiting(p.waiting, packets, fill);
             }
         }
     }

@@ -319,6 +319,12 @@ fn main() {
             };
             main_window(app.handle(), gpu, &language)?;
             take_links(app);
+            // the home screen's network status is looked at again when the PC's network is
+            // another (see `gachi_net::changes`)
+            let page = app.handle().clone();
+            gachi_net::changes::watch(move || {
+                let _ = tauri::Emitter::emit(&page, "network-changed", ());
+            });
             Ok(())
         })
         // closing: the window goes at once; saying goodbye to the room and closing the audio
@@ -339,6 +345,7 @@ fn main() {
             commands::update_settings,
             commands::list_devices,
             commands::check_network,
+            commands::list_adapters,
             commands::create_room,
             commands::join_room,
             commands::cancel_join,

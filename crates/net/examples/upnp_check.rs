@@ -17,7 +17,7 @@ fn main() {
     let mut yes = 0;
     for k in 0..times {
         let t = Instant::now();
-        let found = gachi_net::upnp::available();
+        let found = gachi_net::upnp::available(&[]);
         yes += found as usize;
         println!(
             "{:>2}: {} in {:>5.0} ms",

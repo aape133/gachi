@@ -259,6 +259,66 @@ fn the_software_monitor_adds_nothing_beyond_the_device() {
     }
 }
 
+/// The monitor switched off and on in the middle of a sound: your own sound goes and comes
+/// over a few ms. (It was cut from one sample to the next: a click, as loud as the sound
+/// was at that moment.)
+#[test]
+fn the_software_monitor_is_switched_without_a_click() {
+    let block = 64usize;
+    let cfg = EngineConfig {
+        host: HostChoice::Asio,
+        input_device: None,
+        output_device: None,
+        sample_rate: 48_000,
+        buffer_size: block as u32,
+        packet_frames: 32,
+        input: InputChannels::Stereo(0, 1),
+        output: (0, 1),
+    };
+    let sh = shared();
+    let params = sh.self_params.clone();
+    params.monitor.store(true, Relaxed);
+    let (_cmd_tx, cmd_rx) = rtrb::RingBuffer::new(8);
+    let (garbage_tx, _garbage_rx) = rtrb::RingBuffer::new(8);
+    let (mut input, mut output) = processors(
+        &cfg,
+        Box::new(Nowhere),
+        cmd_rx,
+        garbage_tx,
+        sh,
+        (48_000, 2, 2, block as u32),
+        true,
+    );
+    // a held level: whatever moves in the output is the switch
+    let inbuf = vec![0.5f32; block * 2];
+    let mut out = vec![0f32; block * 2];
+    let (mut prev, mut biggest) = (0.5f32, 0f32);
+    for b in 0..300 {
+        match b {
+            100 => params.monitor.store(false, Relaxed),
+            200 => params.monitor.store(true, Relaxed),
+            _ => {}
+        }
+        input.process(&inbuf);
+        output.process(&mut out);
+        if b >= 10 {
+            for f in out.as_chunks::<2>().0 {
+                assert_eq!(f[0], f[1], "block {b}");
+                biggest = biggest.max((f[0] - prev).abs());
+                prev = f[0];
+            }
+        }
+        // there or gone altogether, well before the next switch
+        match b {
+            99 | 299 => assert_eq!(out[block * 2 - 1], 0.5, "block {b}: on"),
+            199 => assert_eq!(out[block * 2 - 1], 0.0, "block {b}: off"),
+            _ => {}
+        }
+    }
+    println!("biggest step from one sample to the next: {biggest}");
+    assert!(biggest < 0.005, "a step of {biggest} (the sound is at 0.5)");
+}
+
 /// The two audio callbacks never touch the allocator: with three others in the room,
 /// packets lost (concealment), a stall and its burst (catching up by playing faster),
 /// targets moved up and down (stretching), a muted and a soloed peer.

@@ -12,8 +12,9 @@
 //!   dry.)
 //! - **No clicks**: wherever the sound does not continue on its own (a concealed packet, the
 //!   real one after it, a skipped packet, starting after silence) the jump between the last
-//!   sample played and the new one is spread over `SMOOTH` samples (~0.3 ms), and running
-//!   dry fades out over the same time instead of cutting to zero. No added delay.
+//!   sample played and the new one is spread over `SMOOTH` samples (~0.3 ms), never louder
+//!   than the sound on either side of the jump, and running dry fades out over the same
+//!   time instead of cutting to zero. No added delay.
 //! - **Time-scaling**: when the buffer holds more than it should (after a stall everything
 //!   sent meanwhile lands at once; the target was cut) the extra is not dropped but played
 //!   a little faster: one pitch period at a time is folded into the next (overlap-add), up
@@ -23,15 +24,24 @@
 //! - Runs dry → underrun → re-prime at half the target. What the sender sent during the
 //!   stall then lands at once: playback starts from the newest `target` packets of it, so
 //!   the delay does not stay up by the stall's length.
-//! - Target changes: small ones are left to the drift control; a big raise re-primes (one
-//!   short gap), a big cut drops the extra packets at once (one smoothed splice) instead
-//!   of draining them at 1 ms per second.
+//! - Target changes: one of a millisecond or more is there at once, by folding or
+//!   doubling periods for what the fill is off the new target; smaller ones are left to
+//!   the drift control. Where periods cannot be folded or doubled (time-scaling off, a
+//!   stream that has only just begun) a big raise re-primes (one short gap) and a big cut
+//!   drops the extra packets at once (one smoothed splice) instead of draining them at
+//!   1 ms per second.
+//! - Off the target: a fill that has been a packet or more off for a while (our output
+//!   stood still for a moment, or the sender's) is made up for the same way, within a
+//!   second (see `OFF_TARGET_FRAMES`).
 //! - **Clock drift**: the sender's sound card never runs at exactly our rate (typically
 //!   ±20–200 ppm), so the buffer slowly fills or drains. A slow controller watches the
 //!   average fill and reads slightly faster or slower (linear interpolation, at most
 //!   ±1000 ppm ≈ ±1.7 cents), so the buffer stays at its target without skips or dropouts.
+//!   What a target change or a refill leaves to be worked off is not learnt as a clock
+//!   difference (see `HOLD_MAX`).
 //!   Once it is there, the packets' starts are moved toward the front of our reads (see
-//!   `PHASE_MARGIN`): the same margin, up to a packet less delay.
+//!   `PHASE_MARGIN`): the same margin, up to a packet less delay. Once only: a clock
+//!   difference takes them round the reads from there, and that is left to the read rate.
 //! - **Sample-rate conversion**: a peer running at another rate (e.g. 44.1 kHz into our
 //!   48 kHz) is read at `base_ratio` = their rate / ours, on top of the drift correction.
 //!   Reads between samples weigh the 24 frames around the position (a windowed sinc: see `TAPS`).
@@ -47,10 +57,15 @@ mod scale;
 pub use resample::prepare_ratio;
 use resample::*;
 
-/// Slots (packets). Targets go up to half of this: 128 packets ≈ 43 ms even with the
-/// smallest (16-frame) packets, enough for a bad Wi-Fi link (~25 ms) with room to spare.
-/// (A slot holds one frame of up to 1 KB: 256 KB per peer.)
-const CAP: usize = 256;
+/// Slots (packets). Targets go up to half of this: 512 packets, 43 ms even with the
+/// shortest packets a sound card has (16 frames at 192 kHz), enough for a bad Wi-Fi link
+/// (~25 ms) with room to spare. (A slot holds one frame of up to 1 KB: 1 MB per peer.)
+///
+/// It was 256: a target stopped at 21 ms with 16-frame packets at 96 kHz (or 32 at
+/// 192 kHz), where the automatic one goes to 40; and a stop of the link for 256 packets
+/// (85 ms at 16 frames) was taken for a new stream, all that the buffer knew of this one
+/// forgotten. (Only 8-frame packets from 176.4 kHz on still fall short: 21 ms.)
+const CAP: usize = 1024;
 /// How far behind what we play a packet must be to be a new stream's (its sender restarted
 /// it: see `engine::input::first_seq`, which starts a quarter of the way round behind),
 /// not a late one: the same as the network's duplicate window takes (`gachi-net`'s
@@ -58,9 +73,11 @@ const CAP: usize = 256;
 /// and everything waiting was thrown away for it.
 const RESTART_BEHIND: i32 = 1000;
 /// A sender up to 0.11 starts every new stream at 0: a packet among the first of the
-/// numbering, more than the buffer behind what we play, is the start of its new stream
-/// even nearer than `RESTART_BEHIND` (a stream that had lasted under a second or so).
+/// numbering, more than `OLD_RESTART_BEHIND` behind what we play, is the start of its new
+/// stream even nearer than `RESTART_BEHIND` (a stream that had lasted under a second or
+/// so).
 const OLD_RESTART_SEQS: u32 = 64;
+const OLD_RESTART_BEHIND: i32 = 256;
 /// So far behind that no packet is that late (at 16 frames, 6 minutes): a new stream at
 /// once. A sender since 0.12 starts its next stream a quarter of the way round behind.
 const RESTART_FAR: i32 = 1 << 20;
@@ -100,16 +117,69 @@ const ARRIVAL_ALPHA: f64 = 0.005;
 /// enough for the offset the proportional part alone leaves at a 300 ppm clock difference
 /// (1.5 packets beyond the dead band), so the integral can take it over.
 const INTEGRATE_WITHIN: f64 = 3.0;
-/// A target change this big (frames: 3 ms at 48 kHz, whatever the packet size) is not
-/// left to the drift control, which moves 1 ms per second: a raise re-primes (one short
-/// gap), a cut drops the extra packets at once (one smoothed splice).
+/// Where periods cannot be folded or doubled (time-scaling off, or a raise when the
+/// stream has only just begun): a target change this big (frames: 3 ms at 48 kHz,
+/// whatever the packet size) is not left to the drift control, which moves 1 ms per
+/// second: a raise re-primes (one short gap), a cut drops the extra packets at once (one
+/// smoothed splice).
 const BIG_CHANGE_FRAMES: u32 = 144;
+/// A target change of this much, or one that leaves the fill this far off (frames: 1 ms
+/// at 48 kHz), is not left to the drift control: what the fill is off the new target is
+/// owed, and paid by folding or doubling a period. (No less than a period can be: see
+/// `PITCH_MIN`.)
+const KNOWN_CHANGE_FRAMES: u32 = 48;
+/// The fill, averaged, this far off its target (frames; never less than a packet, nor
+/// than `OFF_TARGET_SHARE` of the target, which a link that jitters much swings by) is
+/// not left to the drift control either, whatever put it there: our output standing
+/// still for a moment, the sender's, the network's delay moving. What it is off is owed,
+/// and paid by folding or doubling periods like a target change. (8 ms too much took
+/// the read rate 8 to 10 s to take off, where 10 ms, far over, were gone in half a
+/// second; a few packets too little, 10 to 16 s, the margin short all the while.)
+///
+/// The long average (`FILL_ALPHA`) says that the fill has been off for a while, not
+/// for a burst; how far it is off by now, a shorter one (`RECENT_ALPHA`: 50 packets).
+/// By the long one alone a third of it was taken at a time, a second apart, and where
+/// the fill was back already, what was no longer there.
+const OFF_TARGET_FRAMES: u32 = 64;
+const OFF_TARGET_SHARE: f64 = 0.25;
+const RECENT_ALPHA: f64 = 0.02;
+/// After a change that leaves the read rate something to work off (a target change of
+/// `KNOWN_CHANGE_FRAMES` or more, of which a part of a period is left; a refill; the
+/// far-over rule) the integral learns nothing for `HOLD_MIN` packets at least (the fill's
+/// average has to find the new level first), and then until the fill is within
+/// `LEARN_WITHIN` packets of its band, `HOLD_MAX` packets at most (three time constants
+/// of the proportional part, which works it off: 10 s at 64 frames). What is being
+/// worked off is no clock difference. Learnt as one (100 to 270 ppm, where the clocks
+/// were the same) it was played on once the fill was back, down to two thirds of a
+/// packet under the target, nearly empty at a small one, for the 20 to 45 s it took to
+/// unlearn.
+const HOLD_MIN: u32 = 1500;
+const HOLD_MAX: u32 = 7500;
+const LEARN_WITHIN: f64 = 0.25;
 /// Packet length assumed before the first packet tells.
 const DEFAULT_PACKET_FRAMES: u32 = 32;
-/// Samples a jump in the waveform is spread over (0.33 ms at 48 kHz).
+/// The lengths in frames here are times, given as they are at 48 kHz (and good for
+/// 44.1): at a sender's rate, or ours, of twice that or more they are taken as many
+/// times (`rate_k`: 2 at 88.2 and 96 kHz, 4 at 176.4 and 192), by `at_rate` and
+/// `smooth_len`. This is the most, and what the buffers that hold such lengths are
+/// made for.
+///
+/// Taken as they stand at every rate, a sender at 96 kHz was filled in for half as long
+/// (30 ms of made-up sound, not 60), no period under 120 Hz was found for it (a bass
+/// note, a low string: filled in with the wrong repeat, caught up with on the wrong
+/// one), and its buffer owed 30 ms at most; at 192 kHz, half of that again.
+const MAX_RATE_K: usize = 4;
+
+/// How many times the lengths given at 48 kHz are taken at `hz` (see `MAX_RATE_K`).
+fn rate_k(hz: f64) -> usize {
+    ((hz / 48_000.0).round() as usize).clamp(1, MAX_RATE_K)
+}
+
+/// Samples of ours a jump in the waveform is spread over (0.33 ms at 48 kHz).
 const SMOOTH: u32 = 16;
 
-/// Concealment: source frames of history kept (≈ 43 ms at 48 kHz).
+/// Concealment: source frames of history kept (≈ 43 ms; here and below, frames at
+/// 48 kHz: see `MAX_RATE_K`).
 const HIST: usize = 2048;
 /// Pitch periods searched (frames): 1.2 kHz down to 60 Hz.
 const PITCH_MIN: usize = 40;
@@ -166,6 +236,16 @@ const FILL_ALPHA: f64 = 0.002;
 /// (`HALF`, plus this margin), or a packet's last frames would want the next one a read
 /// before it is needed. (Steering there by the read rate instead bent the pitch for
 /// seconds and pulled against the drift control.)
+///
+/// Once: when the fill is first steady after the stream started, caught up with
+/// something or had its target changed, not again while it only plays. With a clock
+/// difference a packet is not as long as a read, and the starts go round the reads on
+/// their own, once for each packet's length the clocks part by (every 7 s at 200 ppm
+/// and 64 frames). Moved back to the front each time round, a sender whose clock was
+/// fast had a period folded away every few seconds for as long as it played (8 times in
+/// 80 s at 200 ppm, 4 at 60), and that did what the read rate is for: the read rate
+/// learnt half the difference or less (107 of 200 ppm, 21 of 60), where a slow sender's
+/// was learnt in full with nothing folded.
 const PHASE_MARGIN: f64 = 4.0;
 /// Packets over which the earliest start in a read, and the mean fill, are taken.
 const PHASE_WINDOW: u32 = 32;
@@ -182,6 +262,11 @@ pub struct JitterStats {
     pub scaled: u32,
     /// current read-rate correction in ppm (+ = reading faster: the sender's clock is fast)
     pub drift_ppm: i32,
+    /// the packets that wait, averaged as the drift control measures them (hundredths of a
+    /// packet; 0: nothing is playing). The target says what should wait: this, what does
+    /// (less while a raise is being played up to, more after a stop until it is caught up
+    /// with).
+    pub fill_centi: u32,
     /// how often the sender's sound comes (µs between its deliveries, as they arrive: its
     /// buffer, or its packet when that is the longer); 0 until known. What the delay a
     /// listener hears depends on besides the fill: see `Session::view_of` in the app.
@@ -191,6 +276,8 @@ pub struct JitterStats {
 /// The stereo frames being played: one packet, or several joined while time-scaling.
 struct Seg {
     frames: usize,
+    /// the frames it takes at the sender's rate (`SEG_MAX` at 48 kHz)
+    cap: usize,
     data: Box<[f32]>,
 }
 
@@ -198,7 +285,8 @@ impl Seg {
     fn new() -> Self {
         Self {
             frames: 0,
-            data: vec![0.0; SEG_MAX * 2].into_boxed_slice(),
+            cap: SEG_MAX,
+            data: vec![0.0; SEG_MAX * MAX_RATE_K * 2].into_boxed_slice(),
         }
     }
 
@@ -210,7 +298,7 @@ impl Seg {
     /// Adds a packet (mono doubled) if it fits.
     fn append(&mut self, f: &Frame) -> bool {
         let n = f.frames as usize;
-        if self.frames + n > SEG_MAX {
+        if self.frames + n > self.cap {
             return false;
         }
         let ch = f.channels.max(1) as usize;
@@ -242,7 +330,10 @@ pub struct JitterBuffer {
     last: Frame,
     stats: JitterStats,
     drift: bool,
+    /// the fill as the drift control measures it (with what is owed, and what is on its
+    /// way), averaged over `FILL_ALPHA`'s time and over `RECENT_ALPHA`'s
     fill_avg: Option<f64>,
+    fill_recent: Option<f64>,
     /// the time of the read going on (µs; 0: not told) and of the newest delivery's
     /// arrival, on one clock: see `push_at`
     now_us: u64,
@@ -255,9 +346,18 @@ pub struct JitterBuffer {
     gap_sq: f64,
     per_delivery: f64,
     integral: f64,
+    /// packets for which the integral learns nothing at most (see `HOLD_MAX`)
+    hold: u32,
+    /// where the stream was when `start_over` was told (the next packet may go on from it)
+    left_at: Option<u32>,
     ratio: f64,
     /// source rate / our rate (1.0 when both run at the same rate)
     base_ratio: f64,
+    /// our rate (Hz; 48 kHz unless told), and how many times the lengths given at 48 kHz
+    /// are taken at the sender's rate and at ours (see `MAX_RATE_K`)
+    out_rate: f64,
+    k: usize,
+    out_k: u32,
     /// the last frames of the previous segment (left neighbours for interpolation)
     tail: [(f32, f32); TAIL],
     sinc: &'static [f32],
@@ -270,6 +370,8 @@ pub struct JitterBuffer {
     /// offset being faded out (l, r) and samples left
     smooth: (f32, f32),
     smooth_left: u32,
+    /// the sample the jump being spread started from (see `read::eased`)
+    smooth_from: (f32, f32),
     /// the packet playing now was made up (concealment)
     concealing: bool,
     /// smoothing on (always, except in tests of the packet logic with step signals)
@@ -316,6 +418,9 @@ pub struct JitterBuffer {
     phase_seen: Option<u32>,
     phase_fill_sum: f64,
     phase_fill: Option<f64>,
+    /// the starts were moved to the front since the stream last started, caught up with
+    /// something or had its target changed (see `PHASE_MARGIN`)
+    phase_done: bool,
     last_fill: f64,
     /// packets of a numbering far behind ours, held until enough of it says it is a new
     /// stream (see `RESTART_CONFIRM`)
@@ -340,6 +445,7 @@ impl JitterBuffer {
             stats: JitterStats::default(),
             drift: true,
             fill_avg: None,
+            fill_recent: None,
             now_us: 0,
             arrived_us: 0,
             delivery: 0,
@@ -347,8 +453,13 @@ impl JitterBuffer {
             gap_sq: 0.0,
             per_delivery: 0.0,
             integral: 0.0,
+            hold: 0,
+            left_at: None,
             ratio: 1.0,
             base_ratio: 1.0,
+            out_rate: 48_000.0,
+            k: 1,
+            out_k: 1,
             tail: [(0.0, 0.0); TAIL],
             sinc: sinc_table(),
             sinc_level: LEVELS,
@@ -356,14 +467,15 @@ impl JitterBuffer {
             seam: false,
             smooth: (0.0, 0.0),
             smooth_left: 0,
+            smooth_from: (0.0, 0.0),
             concealing: false,
             declick: true,
             trim: 0,
             refill: false,
-            hist: vec![(0.0, 0.0); HIST].into_boxed_slice(),
+            hist: vec![(0.0, 0.0); HIST * MAX_RATE_K].into_boxed_slice(),
             hist_w: 0,
             hist_n: 0,
-            plc_tmpl: vec![(0.0, 0.0); HIST].into_boxed_slice(),
+            plc_tmpl: vec![(0.0, 0.0); HIST * MAX_RATE_K].into_boxed_slice(),
             plc_period: PITCH_MIN,
             plc_len: PITCH_MIN,
             plc_loop: PITCH_MIN,
@@ -371,7 +483,7 @@ impl JitterBuffer {
             plc_t: 0,
             plc_on: false,
             xfade_left: 0,
-            pitch_buf: vec![0.0; PITCH_WIN + PITCH_MAX].into_boxed_slice(),
+            pitch_buf: vec![0.0; (PITCH_WIN + PITCH_MAX) * MAX_RATE_K].into_boxed_slice(),
             plc: true,
             remove_debt: 0,
             insert_debt: 0,
@@ -382,6 +494,7 @@ impl JitterBuffer {
             phase_seen: None,
             phase_fill_sum: 0.0,
             phase_fill: None,
+            phase_done: false,
             last_fill: 0.0,
             pending: vec![Frame::EMPTY; RESTART_CONFIRM].into_boxed_slice(),
             pending_n: 0,
@@ -404,41 +517,99 @@ impl JitterBuffer {
         };
         let new = packets.ceil() as u32;
         let old_f = self.target_f;
-        self.target_f = packets;
-        if new == self.target && (packets - old_f).abs() < 0.5 {
-            return; // a small nudge: the drift control follows by itself
+        if packets == old_f {
+            return; // (the engine tells it at every read)
         }
-        let pf = if self.last.frames > 0 {
-            self.last.frames as u32
+        self.target_f = packets;
+        self.phase_done = false;
+        let pf = self.packet_frames();
+        // a change first takes back what an earlier one the other way still owes. What is
+        // owed is counted into the fill: a raise not yet paid, left standing when the
+        // target came down again, read as sound held too much, and the control played
+        // faster for it until the buffer was empty
+        let moved = ((packets - old_f) * pf as f64).round() as i64;
+        let back = if moved < 0 {
+            (-moved).min(self.insert_debt as i64)
         } else {
-            DEFAULT_PACKET_FRAMES
+            -moved.min(self.remove_debt as i64)
         };
-        let big = BIG_CHANGE_FRAMES.div_ceil(pf);
+        self.owe_known(back);
+        let big = self.at_rate32(BIG_CHANGE_FRAMES).div_ceil(pf);
         let grow = new.saturating_sub(self.target);
         // what the buffer holds beyond the new target, on average (whole packets)
         let excess = self.fill_avg.map_or(0.0, |a| a - packets).floor().max(0.0) as u32;
         self.target = new;
         self.prime_at = new;
-        // the fill average now measures against another target: start it over (the learned
-        // clock drift in `integral` stays)
-        self.fill_avg = None;
         self.trim = 0;
-        // a much bigger target means the network got worse: wait once for the buffer to
-        // fill (one short gap) instead of crawling there at -1000 ppm for seconds while
-        // still running dry
-        if grow >= big && self.primed {
-            if self.scaling() && self.hist_n >= PITCH_MAX {
-                // play slower until the buffer has grown by that much
-                self.owe(-((grow * pf) as i64));
-            } else {
-                self.primed = false;
+        if !self.primed {
+            self.forget_fill();
+            return;
+        }
+        // The fill's average stays (with the learned clock drift in `integral`): it is of
+        // the fill, whatever the target, and against the new target it says at once how
+        // far off the fill is. (Started over at each change, it hid that for a second: of
+        // small changes a second apart, as the app comes down, none was ever seen to
+        // have added up, and all of it was left to the read rate.)
+        let off = self
+            .fill_avg
+            .map_or(-moved, |a| ((a - packets) * pf as f64) as i64);
+        let known = self.at_rate32(KNOWN_CHANGE_FRAMES) as i64;
+        if moved.abs() < known && off.abs() < known {
+            return; // a small nudge: the drift control follows by itself
+        }
+        // (what is worked off from here on is no clock difference to learn)
+        self.hold = HOLD_MAX;
+        if self.scaling() {
+            // A change of a millisecond or more, or one that leaves the fill that far off
+            // (small ones add up): what the fill is off the new target, by its average,
+            // is owed, and paid at once by folding or doubling a period. (Left to the read
+            // rate, a packet more took a second for its first half and a quarter of a
+            // minute for the rest: near its band the control hardly pulls.) By the
+            // average, not by the change: a cut must never take more than is there. Too
+            // little can only be made up for from what was played: with not enough of
+            // that yet, see below.
+            if off.abs() < self.at_rate(PITCH_MIN) as i64 {
+                return;
+            }
+            if off > 0 || self.hist_n >= self.at_rate(PITCH_MAX) {
+                self.owe_known(off);
+                return;
             }
         }
-        // much smaller (the network is better again, or the first measurement is in): drop
-        // the extra delay at once rather than over many seconds
-        if excess >= big && self.primed {
+        // a much bigger target means the network got worse, and nothing can be doubled
+        // (time-scaling off, or the stream has only just begun): wait once for the buffer
+        // to fill (one short gap) instead of crawling there at -1000 ppm for seconds
+        // while still running dry
+        if grow >= big {
+            self.primed = false;
+            self.forget_fill();
+        }
+        // much smaller (the network is better again, or the first measurement is in),
+        // with time-scaling off: drop the extra delay at once rather than over many seconds
+        if excess >= big && !self.scaling() {
             self.trim = excess;
         }
+    }
+
+    /// `owe`, where the fill's averages are known to move with it: what is owed is
+    /// counted into the fill at once, and they are of that.
+    fn owe_known(&mut self, frames: i64) {
+        let had = self.remove_debt as i64 - self.insert_debt as i64;
+        self.owe(frames);
+        let got = self.remove_debt as i64 - self.insert_debt as i64 - had;
+        self.fill_moved(-(got as f64) / self.packet_frames() as f64);
+    }
+
+    /// The fill is known to be `by` packets more from here on.
+    fn fill_moved(&mut self, by: f64) {
+        self.fill_avg = self.fill_avg.map(|a| a + by);
+        self.fill_recent = self.fill_recent.map(|a| a + by);
+    }
+
+    /// What the fill was on average says nothing of what it is from here on.
+    fn forget_fill(&mut self) {
+        self.fill_avg = None;
+        self.fill_recent = None;
     }
 
     /// Pitch-based concealment (on by default); off = the old half-volume repeat of the last
@@ -459,7 +630,7 @@ impl JitterBuffer {
         if !on {
             self.ratio = 1.0;
             self.integral = 0.0;
-            self.fill_avg = None;
+            self.forget_fill();
         }
     }
 
@@ -476,15 +647,78 @@ impl JitterBuffer {
                     self.sinc_level = level;
                 }
             }
+            self.follow_rate();
         }
+    }
+
+    /// Our sample rate (48 kHz unless told). With the sender's rate over ours
+    /// (`set_base_ratio`) it says the sender's, which the lengths in frames go by (see
+    /// `MAX_RATE_K`).
+    pub fn set_output_rate(&mut self, hz: u32) {
+        if hz == 0 || hz as f64 == self.out_rate {
+            return;
+        }
+        self.out_rate = hz as f64;
+        self.out_k = rate_k(self.out_rate) as u32;
+        // (a jump being spread just now: its length was the other rate's)
+        self.smooth_left = 0;
+        self.follow_rate();
+    }
+
+    /// The lengths in frames follow the sender's rate.
+    fn follow_rate(&mut self) {
+        let k = rate_k(self.base_ratio * self.out_rate);
+        if k == self.k {
+            return;
+        }
+        self.k = k;
+        self.cur.cap = SEG_MAX * k;
+        // what was kept and counted at the other rate's lengths: the sound played so far
+        // (its history is as long as this rate's now), made-up sound and its fade, what
+        // is owed
+        self.hist_n = 0;
+        self.hist_w = 0;
+        self.plc_on = false;
+        self.xfade_left = 0;
+        self.remove_debt = 0;
+        self.insert_debt = 0;
+        self.forget_phase();
+        self.phase_done = false;
+    }
+
+    /// `frames` at 48 kHz, as frames at the sender's rate (see `MAX_RATE_K`).
+    fn at_rate(&self, frames: usize) -> usize {
+        frames * self.k
+    }
+
+    fn at_rate32(&self, frames: u32) -> u32 {
+        frames * self.k as u32
+    }
+
+    /// The history's length at the sender's rate.
+    fn hist_len(&self) -> usize {
+        HIST * self.k
+    }
+
+    /// `SMOOTH` at our rate.
+    fn smooth_len(&self) -> u32 {
+        SMOOTH * self.out_k
     }
 
     pub fn stats(&self) -> JitterStats {
         let drift_ppm = ((self.ratio - 1.0) * 1e6).round() as i32;
+        // (the average counts what is owed as paid: here it is what waits now)
+        let owed =
+            (self.remove_debt as f64 - self.insert_debt as f64) / self.packet_frames() as f64;
+        let fill_centi = match self.fill_avg {
+            Some(a) if self.primed => (((a + owed) * 100.0).round() as u32).max(1),
+            _ => 0,
+        };
         JitterStats {
             depth: self.buffered(),
             target: self.target,
             drift_ppm,
+            fill_centi,
             delivery_us: self.gap_us.round() as u32,
             ..self.stats
         }
@@ -513,9 +747,22 @@ impl JitterBuffer {
     /// the start (the sound before it is old: see `OutputProcessor::after_stall`).
     pub fn start_over(&mut self) {
         if let Some(next) = self.next {
-            self.reset_to(next);
+            self.go_on_at(next);
+            self.left_at = Some(next);
         }
         self.next = None;
+    }
+
+    /// The stream that was playing goes on at `seq`, with nothing of what waited (a gap
+    /// longer than the buffer holds, or our own output stood still that long): started as
+    /// a new one is, but the two clocks are the same two, and what was learnt of their
+    /// difference stays. (Forgotten, it was learnt again from nothing over the next ten
+    /// or twenty seconds, the fill off its target by what the difference asks meanwhile.)
+    fn go_on_at(&mut self, seq: u32) {
+        let learnt = self.integral;
+        self.reset_to(seq);
+        self.integral = learnt;
+        self.ratio = 1.0 + learnt;
     }
 
     fn reset_to(&mut self, seq: u32) {
@@ -526,8 +773,9 @@ impl JitterBuffer {
         self.prime_at = self.target;
         self.refill = false;
         self.trim = 0;
-        self.fill_avg = None;
+        self.forget_fill();
         self.integral = 0.0;
+        self.hold = 0;
         self.ratio = 1.0;
         self.remove_debt = 0;
         self.insert_debt = 0;
@@ -536,6 +784,7 @@ impl JitterBuffer {
         self.plc_on = false;
         self.xfade_left = 0;
         self.forget_phase();
+        self.phase_done = false;
     }
 
     /// Called once per played packet: steer the read rate so the average fill sits at target.
@@ -544,10 +793,11 @@ impl JitterBuffer {
             return;
         }
         // (a debt too small to fold a period for is left to this control: under a ms)
-        if self.remove_debt < PITCH_MIN as u32 {
+        let least = self.at_rate(PITCH_MIN) as u32;
+        if self.remove_debt < least {
             self.remove_debt = 0;
         }
-        if self.insert_debt < PITCH_MIN as u32 {
+        if self.insert_debt < least {
             self.insert_debt = 0;
         }
         let pf = self.packet_frames() as f64;
@@ -563,6 +813,26 @@ impl JitterBuffer {
         let avg = self.fill_avg.unwrap_or(self.target_f);
         let avg = avg + (fill - avg) * FILL_ALPHA;
         self.fill_avg = Some(avg);
+        let recent = self.fill_recent.unwrap_or(self.target_f);
+        let recent = recent + (fill - recent) * RECENT_ALPHA;
+        self.fill_recent = Some(recent);
+        // far off the target for a while, with nothing owed: what it is off by now is
+        // owed from here on (see `OFF_TARGET_FRAMES`). (Too little is made up for by
+        // doubling periods of what was played: not before there is enough of that.)
+        if self.scaling() && self.remove_debt == 0 && self.insert_debt == 0 {
+            let limit = (self.at_rate32(OFF_TARGET_FRAMES) as f64 / pf)
+                .max(1.0)
+                .max(self.target_f * OFF_TARGET_SHARE);
+            if (avg - self.target_f).abs() >= limit {
+                self.fill_avg = Some(recent);
+                let off = ((recent - self.target_f) * pf) as i64;
+                let least = least as i64;
+                if off >= least || (off <= -least && self.hist_n >= self.at_rate(PITCH_MAX)) {
+                    self.owe_known(off);
+                }
+            }
+        }
+        let avg = self.fill_avg.unwrap_or(self.target_f);
         let err = avg - self.target_f;
         let beyond = if err > band {
             err - band
@@ -576,7 +846,14 @@ impl JitterBuffer {
         // burst, a target change) it would wind up and push the pitch for seconds
         // nor while the correction is already at its limit (it would only wind up)
         let saturated = (beyond * KP + self.integral).abs() >= MAX_CORRECTION;
-        if err.abs() < INTEGRATE_WITHIN && !saturated {
+        // nor from what a change left to be worked off (see `HOLD_MAX`)
+        if self.hold > 0 {
+            self.hold -= 1;
+            if beyond.abs() <= LEARN_WITHIN && self.hold <= HOLD_MAX - HOLD_MIN {
+                self.hold = 0;
+            }
+        }
+        if err.abs() < INTEGRATE_WITHIN && !saturated && self.hold == 0 {
             self.integral = (self.integral + beyond * KI).clamp(-MAX_CORRECTION, MAX_CORRECTION);
         }
         self.ratio = 1.0 + (beyond * KP + self.integral).clamp(-MAX_CORRECTION, MAX_CORRECTION);
@@ -585,6 +862,7 @@ impl JitterBuffer {
         // at the step): packets that start a period or more past the front of the reads
         // are moved there (see `PHASE_MARGIN`)
         let steady = beyond == 0.0
+            && !self.phase_done
             && self.remove_debt == 0
             && self.insert_debt == 0
             && self.scaling()
@@ -596,10 +874,12 @@ impl JitterBuffer {
             let goal = (HALF as f64 / step).ceil() + PHASE_MARGIN;
             // (in source frames; the window starts over once it is paid)
             let over = (at as f64 - goal) * step;
-            if over >= PITCH_MIN as f64 {
+            if over >= self.at_rate(PITCH_MIN) as f64 {
                 self.owe(over as i64);
                 self.phase_seen = None;
             }
+            // (looked at: from here on they are left where the two clocks take them)
+            self.phase_done = true;
         }
     }
 
@@ -650,6 +930,47 @@ impl JitterBuffer {
             }
             k -= f.frames as usize;
             seq = seq.wrapping_add(1);
+        }
+    }
+
+    /// Frame `k` of what plays after the segment in hand, as it will be played, if that can
+    /// be told: the packets waiting, or, out of made-up sound, what `crossfade_in` will
+    /// make of them.
+    ///
+    /// A read between two samples at the end of a segment weighs the first frames of what
+    /// follows. After made-up sound those were taken from the real packet as it came,
+    /// though it is played faded in from the made-up stream: the sample between the last
+    /// made-up one and the first real one came out as nearly all the packet's own first,
+    /// a tick each time real sound came back (the wave bent 35 times as sharply there as
+    /// anywhere else in it). And with no packet there, the last sample was held where the
+    /// made-up stream goes on.
+    fn after_segment(&self, k: usize) -> Option<(f32, f32)> {
+        let real = self.peek_next(k);
+        if !(self.declick && self.plc && self.plc_on) {
+            return real;
+        }
+        // frames of the fade still to come when the next packet starts: all of it out of
+        // made-up sound, the rest of it while real sound is already being faded in
+        let xfade = self.at_rate32(XFADE) as usize;
+        let left = if self.concealing {
+            xfade
+        } else {
+            self.xfade_left as usize
+        };
+        if !self.concealing && left == 0 {
+            return real;
+        }
+        match real {
+            Some(r) if k >= left => Some(r),
+            Some(r) => {
+                let w = (xfade - left + k + 1) as f32 / (xfade + 1) as f32;
+                let m = self.plc_peek(k);
+                Some((r.0 * w + m.0 * (1.0 - w), r.1 * w + m.1 * (1.0 - w)))
+            }
+            // (the made-up stream goes on only out of made-up sound: after real sound a
+            // new one starts, smoothed into)
+            None if self.concealing => Some(self.plc_peek(k)),
+            None => None,
         }
     }
 
@@ -719,12 +1040,18 @@ impl JitterBuffer {
 
     pub fn push(&mut self, f: Frame) {
         let Some(next) = self.next else {
-            self.reset_to(f.seq);
+            // (after `start_over`: the stream that was playing, if it goes on from there)
+            let ahead = |was: u32| (0..RESTART_FAR).contains(&(f.seq.wrapping_sub(was) as i32));
+            if self.left_at.take().is_some_and(ahead) {
+                self.go_on_at(f.seq);
+            } else {
+                self.reset_to(f.seq);
+            }
             self.slots[Self::idx(f.seq)] = Some(f);
             return;
         };
         let d = f.seq.wrapping_sub(next) as i32;
-        if d < -RESTART_BEHIND || (d < -(CAP as i32) && f.seq < OLD_RESTART_SEQS) {
+        if d < -RESTART_BEHIND || (d < -OLD_RESTART_BEHIND && f.seq < OLD_RESTART_SEQS) {
             // far behind anything we could still play: the sender restarted its stream
             // (changed its audio settings → sequence numbers start over), or one packet came
             // very late. Follow a new stream instead of dropping everything it sends from
@@ -748,8 +1075,14 @@ impl JitterBuffer {
             return;
         }
         if d as usize >= CAP {
-            // sender restarted or a very long gap: start over from here
-            self.reset_to(f.seq);
+            // more than the buffer holds ahead: start over from here. After a very long
+            // gap the stream is the one that was playing; a numbering further on than any
+            // gap is another's
+            if d < RESTART_FAR {
+                self.go_on_at(f.seq);
+            } else {
+                self.reset_to(f.seq);
+            }
         } else if (f.seq.wrapping_sub(self.newest) as i32) > 0 {
             self.newest = f.seq;
         }

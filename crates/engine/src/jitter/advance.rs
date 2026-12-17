@@ -46,10 +46,16 @@ impl JitterBuffer {
             let slot = self.slots[Self::idx(next)].take();
             // far over the target (counting what is already being caught up with)
             let held = buffered.saturating_sub(self.remove_debt / self.packet_frames());
-            if held > self.target * 2 + 2 && self.owe_packets(held - self.target) > 0 {
-                self.stats.skipped += 1;
-                self.seam = true;
-                continue; // drop this packet to reduce latency
+            if held > self.target * 2 + 2 {
+                // (with that owed the fill is at its target, by what waits this moment:
+                // its average, of before, says nothing of it)
+                self.forget_fill();
+                self.hold = HOLD_MAX;
+                if self.owe_packets(held - self.target) > 0 {
+                    self.stats.skipped += 1;
+                    self.seam = true;
+                    continue; // drop this packet to reduce latency
+                }
             }
             match slot {
                 Some(mut f) => self.play_packet(&mut f),
@@ -87,10 +93,11 @@ impl JitterBuffer {
                     .fill_avg
                     .map_or(t, |a| a.clamp(t - DEAD_BAND, t + DEAD_BAND));
                 let over = (*buffered as f64 + self.ahead() - held) * pf as f64;
-                if over >= PITCH_MIN as f64 {
+                let least = self.at_rate(PITCH_MIN) as f64;
+                if over >= least {
                     let drop = self.owe(over as i64).div_ceil(pf);
                     self.drop_oldest(next, buffered, drop);
-                } else if over <= -(PITCH_MIN as f64) && self.hist_n >= PITCH_MAX {
+                } else if over <= -least && self.hist_n >= self.at_rate(PITCH_MAX) {
                     // started again on less (half the target, after packets were lost):
                     // played slower back up to it, as for a raised target, not left to the
                     // drift control (a packet short of the margin for 4 s at 64 frames,
@@ -103,9 +110,11 @@ impl JitterBuffer {
             }
         }
         // the fill average from before the gap means nothing now, nor where the packets
-        // started in the reads
-        self.fill_avg = None;
+        // started in the reads; and what is left to work off is no clock difference
+        self.forget_fill();
+        self.hold = HOLD_MAX;
         self.forget_phase();
+        self.phase_done = false;
     }
 
     /// Packets missing from `next` on, up to the first one here (of the `buffered` there).
@@ -142,7 +151,9 @@ impl JitterBuffer {
         self.prime_at = (self.target / 2).max(1);
         self.refill = true;
         self.stats.underruns += 1;
-        self.cur_pos = 0.0;
+        // (where between two samples the reads are stays: the made-up sound that keeps
+        // going is read on from there. Set back to a whole sample, the wave had a kink
+        // at the start of it)
         self.remove_debt = 0;
         self.insert_debt = 0;
     }
@@ -154,9 +165,11 @@ impl JitterBuffer {
         let drop = self.owe_packets(over);
         self.drop_oldest(next, buffered, drop);
         self.trim = 0;
+        // (owed or dropped, the fill is that much less from here on, and its average,
+        // which the cut was measured by, with it)
+        self.fill_moved(-(over as f64));
         if drop > 0 {
             self.seam = true;
-            self.fill_avg = None;
         }
     }
 
@@ -165,7 +178,7 @@ impl JitterBuffer {
     pub(super) fn play_packet(&mut self, f: &mut Frame) {
         if self.declick && self.plc && self.concealing && self.plc_on {
             // back to real sound: crossfade out of the made-up one
-            self.xfade_left = XFADE;
+            self.xfade_left = self.at_rate32(XFADE);
         } else {
             self.seam |= self.concealing;
         }

@@ -524,3 +524,14 @@ fn replay_window_takes_each_counter_once() {
         }
     }
 }
+
+#[test]
+fn the_newest_packet_is_the_one_with_the_highest_counter() {
+    let mut w = ReplayWindow::default();
+    assert!(!w.newest(0), "nothing taken yet");
+    assert!(w.accept(10) && w.newest(10));
+    assert!(w.accept(12) && w.newest(12));
+    // one that came late, behind the others: new, and not the newest
+    assert!(w.accept(11) && !w.newest(11));
+    assert!(!w.newest(10) && w.newest(12));
+}

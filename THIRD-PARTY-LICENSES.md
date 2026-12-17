@@ -46,7 +46,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | arc-swap | 1.9.5 | MIT OR Apache-2.0 | https://github.com/vorner/arc-swap |
 | asio-sys | 0.4.0 | Apache-2.0 | https://github.com/RustAudio/cpal |
 | attohttpc | 0.30.1 | MPL-2.0 | https://github.com/sbstp/attohttpc |
-| autocfg | 1.5.1 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg |
+| autocfg | 1.5.2 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg |
 | aws-lc-rs | 1.20.0 | ISC AND (Apache-2.0 OR ISC) | https://github.com/aws/aws-lc-rs |
 | aws-lc-sys | 0.48.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | https://github.com/aws/aws-lc-rs |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
@@ -56,7 +56,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | bit-vec | 0.10.2 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
-| brotli | 9.1.5 | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli |
+| brotli | 9.1.6 | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | https://github.com/dropbox/rust-brotli-decompressor |
 | byteorder | 1.5.1 | Unlicense OR MIT | https://github.com/BurntSushi/byteorder |
 | bytes | 1.12.2 | MIT | https://github.com/tokio-rs/bytes |
@@ -81,7 +81,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | cssparser | 0.38.0 | MPL-2.0 | https://github.com/servo/rust-cssparser |
 | cssparser-macros | 0.7.1 | MPL-2.0 | https://github.com/servo/rust-cssparser |
-| ctor | 1.0.14 | Apache-2.0 OR MIT | https://github.com/mmastrac/linktime |
+| ctor | 1.0.15 | Apache-2.0 OR MIT | https://github.com/mmastrac/linktime |
 | darling | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_core | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_macro | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
@@ -103,7 +103,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | either | 1.19.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/either |
 | embed-resource | 3.0.12 | MIT | https://github.com/nabijaczleweli/rust-embed-resource |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/equivalent |
-| erased-serde | 0.4.11 | MIT OR Apache-2.0 | https://github.com/dtolnay/erased-serde |
+| erased-serde | 0.4.12 | MIT OR Apache-2.0 | https://github.com/dtolnay/erased-serde |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | https://github.com/image-rs/fdeflate |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
@@ -144,7 +144,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | ipnet | 2.12.3 | MIT OR Apache-2.0 | https://github.com/krisprice/ipnet |
 | itertools | 0.13.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
-| jobserver | 0.1.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/jobserver-rs |
+| jobserver | 0.1.36 | MIT OR Apache-2.0 | https://github.com/rust-lang/jobserver-rs |
 | json-patch | 5.0.0 | MIT/Apache-2.0 | https://github.com/idubrov/json-patch |
 | jsonptr | 0.8.2 | MIT OR Apache-2.0 | https://github.com/chanced/jsonptr |
 | keyboard-types | 0.8.3 | MIT OR Apache-2.0 | https://github.com/rust-windowing/keyboard-types |
@@ -200,7 +200,7 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | rtrb | 0.4.1 | MIT OR Apache-2.0 | https://github.com/mgeier/rtrb |
-| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
+| rustc-hash | 2.1.5 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls-native-certs |
@@ -275,11 +275,11 @@ By license: MIT OR Apache-2.0: 145, MIT: 57, Apache-2.0 OR MIT: 30, Unicode-3.0:
 | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
-| tracing | 0.1.44 | MIT | https://github.com/tokio-rs/tracing |
+| tracing | 0.1.45 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-attributes | 0.1.32 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-core | 0.1.37 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-log | 0.2.0 | MIT | https://github.com/tokio-rs/tracing |
-| tracing-subscriber | 0.3.23 | MIT | https://github.com/tokio-rs/tracing |
+| tracing-subscriber | 0.3.24 | MIT | https://github.com/tokio-rs/tracing |
 | tungstenite | 0.30.0 | MIT OR Apache-2.0 | https://github.com/snapview/tungstenite-rs |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | https://github.com/dtolnay/typeid |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
@@ -358,7 +358,7 @@ Their license texts are among those below (Apache License 2.0, Mozilla Public Li
 
 ### arc-swap 1.9.5 (LICENSE-APACHE) and 94 more
 
-Carried by: arc-swap 1.9.5 (LICENSE-APACHE), autocfg 1.5.1 (LICENSE-APACHE), base64 0.22.1 (LICENSE-APACHE), base64 0.23.1 (LICENSE-APACHE), bit-set 0.11.1 (LICENSE-APACHE), bit-vec 0.10.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), block-buffer 0.12.2 (LICENSE-APACHE), camino 1.2.6 (LICENSE-APACHE), cc 1.14.0 (LICENSE-APACHE), cexpr 0.6.0 (LICENSE-APACHE), cfg-if 1.0.5 (LICENSE-APACHE), chacha20 0.10.2 (LICENSE-APACHE), clang-sys 1.9.1 (LICENSE.txt), cmake 0.1.58 (LICENSE-APACHE), const-oid 0.10.3 (LICENSE-APACHE), cpal 0.18.2 (LICENSE), cpufeatures 0.3.2 (LICENSE-APACHE), crossbeam-channel 0.5.17 (LICENSE-APACHE), crossbeam-utils 0.8.23 (LICENSE-APACHE), crypto-common 0.2.2 (LICENSE-APACHE), digest 0.11.3 (LICENSE-APACHE), displaydoc 0.2.7 (LICENSE-APACHE), either 1.19.0 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), fastrand 2.5.0 (LICENSE-APACHE), find-msvc-tools 0.1.18 (LICENSE-APACHE), flate2 1.1.11 (LICENSE-APACHE), fnv 1.0.7 (LICENSE-APACHE), form_urlencoded 1.2.3 (LICENSE-APACHE), glob 0.3.4 (LICENSE-APACHE), hashbrown 0.12.3 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), heck 0.5.0 (LICENSE-APACHE), html5ever 0.40.1 (LICENSE-APACHE), httparse 1.10.1 (LICENSE-APACHE), hybrid-array 0.4.16 (LICENSE-APACHE), idna 1.1.0 (LICENSE-APACHE), idna_adapter 1.2.2 (LICENSE-APACHE), indexmap 1.9.3 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), itertools 0.13.0 (LICENSE-APACHE), jobserver 0.1.35 (LICENSE-APACHE), keyboard-types 0.8.3 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), lock_api 0.4.14 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), markup5ever 0.40.0 (LICENSE-APACHE), mime 0.3.18 (LICENSE-APACHE), minimal-lexical 0.2.1 (LICENSE-APACHE), muda 0.22.2 (LICENSE-APACHE), num-derive 0.4.2 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), once_cell 1.21.4 (LICENSE-APACHE), parking_lot 0.12.5 (LICENSE-APACHE), parking_lot_core 0.9.12 (LICENSE-APACHE), percent-encoding 2.3.2 (LICENSE-APACHE), png 0.18.1 (LICENSE-APACHE), qrcode 0.15.0 (LICENSE-APACHE.txt), regex 1.13.2 (LICENSE-APACHE), regex-automata 0.4.19 (LICENSE-APACHE), regex-syntax 0.8.12 (LICENSE-APACHE), rtrb 0.4.1 (LICENSE-APACHE), rustc_version 0.4.1 (LICENSE-APACHE), rustls 0.23.49 (LICENSE-APACHE), rustls-native-certs 0.8.5 (LICENSE-APACHE), rustls-platform-verifier 0.7.1 (LICENSE-APACHE), scopeguard 1.2.0 (LICENSE-APACHE), serde_with 3.25.0 (LICENSE-APACHE), serde_with_macros 3.25.0 (LICENSE-APACHE), serialize-to-javascript 0.1.2 (LICENSE-APACHE), serialize-to-javascript-impl 0.1.2 (LICENSE-APACHE), servo_arc 0.5.0 (LICENSE-APACHE), sha1 0.11.0 (LICENSE-APACHE), sha2 0.11.3 (LICENSE-APACHE), siphasher 1.0.5 (LICENSE-APACHE), smallvec 1.16.6 (LICENSE-APACHE), socket2 0.6.7 (LICENSE-APACHE), stable_deref_trait 1.2.1 (LICENSE-APACHE), static_vcruntime 3.0.0 (LICENSE-APACHE), string_cache 0.11.0 (LICENSE-APACHE), string_cache_codegen 0.11.2 (LICENSE-APACHE), tendril 0.5.1 (LICENSE-APACHE), thread_local 1.1.10 (LICENSE-APACHE), tungstenite 0.30.0 (LICENSE-APACHE), unicode-segmentation 1.14.0 (LICENSE-APACHE), url 2.5.9 (LICENSE-APACHE), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), uuid 1.29.3 (LICENSE-APACHE), version_check 0.9.5 (LICENSE-APACHE), web_atoms 0.3.0 (LICENSE-APACHE), window-vibrancy 0.8.1 (LICENSE-APACHE), wry 0.58.2 (LICENSE-APACHE), zeroize 1.9.2 (LICENSE-APACHE).
+Carried by: arc-swap 1.9.5 (LICENSE-APACHE), autocfg 1.5.2 (LICENSE-APACHE), base64 0.22.1 (LICENSE-APACHE), base64 0.23.1 (LICENSE-APACHE), bit-set 0.11.1 (LICENSE-APACHE), bit-vec 0.10.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), block-buffer 0.12.2 (LICENSE-APACHE), camino 1.2.6 (LICENSE-APACHE), cc 1.14.0 (LICENSE-APACHE), cexpr 0.6.0 (LICENSE-APACHE), cfg-if 1.0.5 (LICENSE-APACHE), chacha20 0.10.2 (LICENSE-APACHE), clang-sys 1.9.1 (LICENSE.txt), cmake 0.1.58 (LICENSE-APACHE), const-oid 0.10.3 (LICENSE-APACHE), cpal 0.18.2 (LICENSE), cpufeatures 0.3.2 (LICENSE-APACHE), crossbeam-channel 0.5.17 (LICENSE-APACHE), crossbeam-utils 0.8.23 (LICENSE-APACHE), crypto-common 0.2.2 (LICENSE-APACHE), digest 0.11.3 (LICENSE-APACHE), displaydoc 0.2.7 (LICENSE-APACHE), either 1.19.0 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), fastrand 2.5.0 (LICENSE-APACHE), find-msvc-tools 0.1.18 (LICENSE-APACHE), flate2 1.1.11 (LICENSE-APACHE), fnv 1.0.7 (LICENSE-APACHE), form_urlencoded 1.2.3 (LICENSE-APACHE), glob 0.3.4 (LICENSE-APACHE), hashbrown 0.12.3 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), heck 0.5.0 (LICENSE-APACHE), html5ever 0.40.1 (LICENSE-APACHE), httparse 1.10.1 (LICENSE-APACHE), hybrid-array 0.4.16 (LICENSE-APACHE), idna 1.1.0 (LICENSE-APACHE), idna_adapter 1.2.2 (LICENSE-APACHE), indexmap 1.9.3 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), itertools 0.13.0 (LICENSE-APACHE), jobserver 0.1.36 (LICENSE-APACHE), keyboard-types 0.8.3 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), lock_api 0.4.14 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), markup5ever 0.40.0 (LICENSE-APACHE), mime 0.3.18 (LICENSE-APACHE), minimal-lexical 0.2.1 (LICENSE-APACHE), muda 0.22.2 (LICENSE-APACHE), num-derive 0.4.2 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), once_cell 1.21.4 (LICENSE-APACHE), parking_lot 0.12.5 (LICENSE-APACHE), parking_lot_core 0.9.12 (LICENSE-APACHE), percent-encoding 2.3.2 (LICENSE-APACHE), png 0.18.1 (LICENSE-APACHE), qrcode 0.15.0 (LICENSE-APACHE.txt), regex 1.13.2 (LICENSE-APACHE), regex-automata 0.4.19 (LICENSE-APACHE), regex-syntax 0.8.12 (LICENSE-APACHE), rtrb 0.4.1 (LICENSE-APACHE), rustc_version 0.4.1 (LICENSE-APACHE), rustls 0.23.49 (LICENSE-APACHE), rustls-native-certs 0.8.5 (LICENSE-APACHE), rustls-platform-verifier 0.7.1 (LICENSE-APACHE), scopeguard 1.2.0 (LICENSE-APACHE), serde_with 3.25.0 (LICENSE-APACHE), serde_with_macros 3.25.0 (LICENSE-APACHE), serialize-to-javascript 0.1.2 (LICENSE-APACHE), serialize-to-javascript-impl 0.1.2 (LICENSE-APACHE), servo_arc 0.5.0 (LICENSE-APACHE), sha1 0.11.0 (LICENSE-APACHE), sha2 0.11.3 (LICENSE-APACHE), siphasher 1.0.5 (LICENSE-APACHE), smallvec 1.16.6 (LICENSE-APACHE), socket2 0.6.7 (LICENSE-APACHE), stable_deref_trait 1.2.1 (LICENSE-APACHE), static_vcruntime 3.0.0 (LICENSE-APACHE), string_cache 0.11.0 (LICENSE-APACHE), string_cache_codegen 0.11.2 (LICENSE-APACHE), tendril 0.5.1 (LICENSE-APACHE), thread_local 1.1.10 (LICENSE-APACHE), tungstenite 0.30.0 (LICENSE-APACHE), unicode-segmentation 1.14.0 (LICENSE-APACHE), url 2.5.9 (LICENSE-APACHE), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), uuid 1.29.3 (LICENSE-APACHE), version_check 0.9.5 (LICENSE-APACHE), web_atoms 0.3.0 (LICENSE-APACHE), window-vibrancy 0.8.1 (LICENSE-APACHE), wry 0.58.2 (LICENSE-APACHE), zeroize 1.9.2 (LICENSE-APACHE).
 
 ````text
 Apache License
@@ -566,7 +566,7 @@ limitations under the License.
 
 ### anyhow 1.0.105 (LICENSE-APACHE) and 42 more
 
-Carried by: anyhow 1.0.105 (LICENSE-APACHE), dtoa 1.0.11 (LICENSE-APACHE), dyn-clone 1.0.20 (LICENSE-APACHE), erased-serde 0.4.11 (LICENSE-APACHE), fdeflate 0.3.7 (LICENSE-APACHE), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), miniz_oxide 0.8.9 (LICENSE-APACHE.md), miniz_oxide 0.9.1 (LICENSE-APACHE.md), num-conv 0.2.2 (LICENSE-Apache), pin-project-lite 0.2.19 (LICENSE-APACHE), prettyplease 0.2.37 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), raw-window-handle 0.6.2 (LICENSE-APACHE.md), rustc-hash 2.1.4 (LICENSE-APACHE), rustversion 1.0.23 (LICENSE-APACHE), semver 1.0.28 (LICENSE-APACHE), serde 1.0.230 (LICENSE-APACHE), serde-untagged 0.1.9 (LICENSE-APACHE), serde_core 1.0.230 (LICENSE-APACHE), serde_derive 1.0.230 (LICENSE-APACHE), serde_derive_internals 0.29.1 (LICENSE-APACHE), serde_json 1.0.157 (LICENSE-APACHE), serde_repr 0.1.21 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), tauri 2.13.1 (LICENSE-APACHE-2.0), tauri-build 2.8.1 (LICENSE-APACHE-2.0), tauri-codegen 2.8.1 (LICENSE-APACHE-2.0), tauri-macros 2.8.1 (LICENSE-APACHE-2.0), tauri-plugin-deep-link 2.6.3 (LICENSE_APACHE-2.0), tauri-plugin-single-instance 2.5.5 (LICENSE_APACHE-2.0), tauri-runtime 2.13.1 (LICENSE-APACHE-2.0), tauri-runtime-wry 2.14.0 (LICENSE-APACHE-2.0), tauri-utils 2.11.1 (LICENSE-APACHE-2.0), thiserror 2.0.21 (LICENSE-APACHE), thiserror-impl 2.0.21 (LICENSE-APACHE), time 0.3.55 (LICENSE-Apache), time-core 0.1.9 (LICENSE-Apache), time-macros 0.2.32 (LICENSE-Apache), typeid 1.0.3 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE).
+Carried by: anyhow 1.0.105 (LICENSE-APACHE), dtoa 1.0.11 (LICENSE-APACHE), dyn-clone 1.0.20 (LICENSE-APACHE), erased-serde 0.4.12 (LICENSE-APACHE), fdeflate 0.3.7 (LICENSE-APACHE), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), miniz_oxide 0.8.9 (LICENSE-APACHE.md), miniz_oxide 0.9.1 (LICENSE-APACHE.md), num-conv 0.2.2 (LICENSE-Apache), pin-project-lite 0.2.19 (LICENSE-APACHE), prettyplease 0.2.37 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), raw-window-handle 0.6.2 (LICENSE-APACHE.md), rustc-hash 2.1.5 (LICENSE-APACHE), rustversion 1.0.23 (LICENSE-APACHE), semver 1.0.28 (LICENSE-APACHE), serde 1.0.230 (LICENSE-APACHE), serde-untagged 0.1.9 (LICENSE-APACHE), serde_core 1.0.230 (LICENSE-APACHE), serde_derive 1.0.230 (LICENSE-APACHE), serde_derive_internals 0.29.1 (LICENSE-APACHE), serde_json 1.0.157 (LICENSE-APACHE), serde_repr 0.1.21 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), tauri 2.13.1 (LICENSE-APACHE-2.0), tauri-build 2.8.1 (LICENSE-APACHE-2.0), tauri-codegen 2.8.1 (LICENSE-APACHE-2.0), tauri-macros 2.8.1 (LICENSE-APACHE-2.0), tauri-plugin-deep-link 2.6.3 (LICENSE_APACHE-2.0), tauri-plugin-single-instance 2.5.5 (LICENSE_APACHE-2.0), tauri-runtime 2.13.1 (LICENSE-APACHE-2.0), tauri-runtime-wry 2.14.0 (LICENSE-APACHE-2.0), tauri-utils 2.11.1 (LICENSE-APACHE-2.0), thiserror 2.0.21 (LICENSE-APACHE), thiserror-impl 2.0.21 (LICENSE-APACHE), time 0.3.55 (LICENSE-Apache), time-core 0.1.9 (LICENSE-Apache), time-macros 0.2.32 (LICENSE-Apache), typeid 1.0.3 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE).
 
 ````text
 Apache License
@@ -749,7 +749,7 @@ END OF TERMS AND CONDITIONS
 
 ### adler2 2.0.1 (LICENSE-MIT) and 39 more
 
-Carried by: adler2 2.0.1 (LICENSE-MIT), anyhow 1.0.105 (LICENSE-MIT), camino 1.2.6 (LICENSE-MIT), cargo-platform 0.3.3 (LICENSE-MIT), cargo_metadata 0.23.1 (LICENSE-MIT), ctor 1.0.14 (LICENSE-MIT), displaydoc 0.2.7 (LICENSE-MIT), dtoa 1.0.11 (LICENSE-MIT), dyn-clone 1.0.20 (LICENSE-MIT), erased-serde 0.4.11 (LICENSE-MIT), fastrand 2.5.0 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), lazy_static 1.5.1 (LICENSE-MIT), minimal-lexical 0.2.1 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), pin-project-lite 0.2.19 (LICENSE-MIT), prettyplease 0.2.37 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), rtrb 0.4.1 (LICENSE-MIT), rustc-hash 2.1.4 (LICENSE-MIT), rustversion 1.0.23 (LICENSE-MIT), semver 1.0.28 (LICENSE-MIT), serde 1.0.230 (LICENSE-MIT), serde-untagged 0.1.9 (LICENSE-MIT), serde_core 1.0.230 (LICENSE-MIT), serde_derive 1.0.230 (LICENSE-MIT), serde_derive_internals 0.29.1 (LICENSE-MIT), serde_json 1.0.157 (LICENSE-MIT), serde_repr 0.1.21 (LICENSE-MIT), servo_arc 0.5.0 (LICENSE-MIT), siphasher 1.0.5 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), thiserror-impl 2.0.21 (LICENSE-MIT), typeid 1.0.3 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), winnow 1.0.5 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT).
+Carried by: adler2 2.0.1 (LICENSE-MIT), anyhow 1.0.105 (LICENSE-MIT), camino 1.2.6 (LICENSE-MIT), cargo-platform 0.3.3 (LICENSE-MIT), cargo_metadata 0.23.1 (LICENSE-MIT), ctor 1.0.15 (LICENSE-MIT), displaydoc 0.2.7 (LICENSE-MIT), dtoa 1.0.11 (LICENSE-MIT), dyn-clone 1.0.20 (LICENSE-MIT), erased-serde 0.4.12 (LICENSE-MIT), fastrand 2.5.0 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), lazy_static 1.5.1 (LICENSE-MIT), minimal-lexical 0.2.1 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), pin-project-lite 0.2.19 (LICENSE-MIT), prettyplease 0.2.37 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), rtrb 0.4.1 (LICENSE-MIT), rustc-hash 2.1.5 (LICENSE-MIT), rustversion 1.0.23 (LICENSE-MIT), semver 1.0.28 (LICENSE-MIT), serde 1.0.230 (LICENSE-MIT), serde-untagged 0.1.9 (LICENSE-MIT), serde_core 1.0.230 (LICENSE-MIT), serde_derive 1.0.230 (LICENSE-MIT), serde_derive_internals 0.29.1 (LICENSE-MIT), serde_json 1.0.157 (LICENSE-MIT), serde_repr 0.1.21 (LICENSE-MIT), servo_arc 0.5.0 (LICENSE-MIT), siphasher 1.0.5 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), thiserror-impl 2.0.21 (LICENSE-MIT), typeid 1.0.3 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), winnow 1.0.5 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT).
 
 ````text
 Permission is hereby granted, free of charge, to any
@@ -1169,7 +1169,7 @@ For more information, please refer to <http://unlicense.org/>
 
 ### cc 1.14.0 (LICENSE-MIT) and 5 more
 
-Carried by: cc 1.14.0 (LICENSE-MIT), cfg-if 1.0.5 (LICENSE-MIT), cmake 0.1.58 (LICENSE-MIT), find-msvc-tools 0.1.18 (LICENSE-MIT), jobserver 0.1.35 (LICENSE-MIT), socket2 0.6.7 (LICENSE-MIT).
+Carried by: cc 1.14.0 (LICENSE-MIT), cfg-if 1.0.5 (LICENSE-MIT), cmake 0.1.58 (LICENSE-MIT), find-msvc-tools 0.1.18 (LICENSE-MIT), jobserver 0.1.36 (LICENSE-MIT), socket2 0.6.7 (LICENSE-MIT).
 
 ````text
 Copyright (c) 2014 Alex Crichton
@@ -1201,7 +1201,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### crc32fast 1.5.6 (LICENSE-APACHE) and 4 more
 
-Carried by: crc32fast 1.5.6 (LICENSE-APACHE), ctor 1.0.14 (LICENSE-APACHE), dpi 0.1.2 (LICENSE), json-patch 5.0.0 (LICENSE-APACHE), tao 0.38.0 (LICENSE).
+Carried by: crc32fast 1.5.6 (LICENSE-APACHE), ctor 1.0.15 (LICENSE-APACHE), dpi 0.1.2 (LICENSE), json-patch 5.0.0 (LICENSE-APACHE), tao 0.38.0 (LICENSE).
 
 ````text
 Apache License
@@ -1942,9 +1942,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### tracing 0.1.44 (LICENSE) and 4 more
+### tracing 0.1.45 (LICENSE) and 4 more
 
-Carried by: tracing 0.1.44 (LICENSE), tracing-attributes 0.1.32 (LICENSE), tracing-core 0.1.37 (LICENSE), tracing-log 0.2.0 (LICENSE), tracing-subscriber 0.3.23 (LICENSE).
+Carried by: tracing 0.1.45 (LICENSE), tracing-attributes 0.1.32 (LICENSE), tracing-core 0.1.37 (LICENSE), tracing-log 0.2.0 (LICENSE), tracing-subscriber 0.3.24 (LICENSE).
 
 ````text
 Copyright (c) 2019 Tokio Contributors
@@ -2004,7 +2004,7 @@ THE SOFTWARE.
 
 ### alloc-no-stdlib 3.0.0 (LICENSE) and 3 more
 
-Carried by: alloc-no-stdlib 3.0.0 (LICENSE), alloc-stdlib 0.3.0 (LICENSE of its repository, as alloc-no-stdlib carries it), brotli 9.1.5 (LICENSE.BSD-3-Clause), brotli-decompressor 6.4.2 (LICENSE).
+Carried by: alloc-no-stdlib 3.0.0 (LICENSE), alloc-stdlib 0.3.0 (LICENSE of its repository, as alloc-no-stdlib carries it), brotli 9.1.6 (LICENSE.BSD-3-Clause), brotli-decompressor 6.4.2 (LICENSE).
 
 ````text
 Copyright (c) 2016 Dropbox, Inc.
@@ -3922,7 +3922,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-### autocfg 1.5.1 (LICENSE-MIT)
+### autocfg 1.5.2 (LICENSE-MIT)
 
 ````text
 Copyright (c) 2018 Josh Stone
@@ -4596,7 +4596,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-### brotli 9.1.5 (LICENSE.MIT)
+### brotli 9.1.6 (LICENSE.MIT)
 
 ````text
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.

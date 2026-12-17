@@ -1,4 +1,4 @@
-/* Pretendard (SIL OFL 1.1, see fonts/LICENSE.txt), bundled so the app needs no CDN */
+/* Pretendard Variable 1.3.9 (SIL OFL 1.1, see fonts/LICENSE.txt), bundled so the app needs no CDN */
 @font-face {
   font-family: "Pretendard Variable";
   font-weight: 45 920;
@@ -261,6 +261,19 @@ a { color: var(--accent-text); }
 .switch:checked { background: var(--inv); }
 .switch:checked::after { transform: translateX(12px); background: var(--inv-text); }
 .switch:disabled { opacity: .45; cursor: default; }
+/* check box (one of a list to pick from): a small box, ticked */
+.cbox {
+  appearance: none; width: 16px; height: 16px; margin: 0; flex: none; position: relative;
+  border: 1px solid var(--line-3); border-radius: var(--r-in); background: var(--surface);
+  cursor: pointer; transition: background .15s, border-color .15s;
+}
+.cbox::after {
+  content: ""; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px;
+  border: solid var(--inv-text); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0;
+}
+.cbox:checked { background: var(--inv); border-color: var(--inv); }
+.cbox:checked::after { opacity: 1; }
+.cbox:disabled { opacity: .45; cursor: default; }
 
 /* horizontal slider */
 input[type=range] { appearance: none; background: transparent; height: 16px; margin: 0; min-width: 0; cursor: pointer; }
@@ -366,7 +379,7 @@ input[type=range]:disabled { opacity: .45; }
 .nr-lock { color: var(--text-3); display: flex; } .nr-lock .ic { width: 12px; height: 12px; }
 .nr-go { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r); font-size: 12px; font-weight: 600; display: flex; align-items: center; }
 .nearby-empty { font-size: 11px; line-height: 1.5; color: var(--text-4); margin: 0; }
-.nearby-refresh.busy .ic { animation: spin .8s linear infinite; }
+.nearby-refresh.busy .ic, .adapters-refresh.busy .ic { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .status-strip {
@@ -555,18 +568,29 @@ input[type=range]:disabled { opacity: .45; }
 .recording .ms.r.on i { animation: blink 1.6s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 
-/* meters: a bar per channel; --v 0..1 (–60..0 dB), green, then yellow, then red */
+/* meters: a bar per channel; --v 0..1 along the faders' scale, green, then yellow, then red */
 /* (--g, --y: where green and yellow end: -12 and -3 dB on the scale; my own strip's ends at
    0 dB, so they are further along it) */
 .meter { display: flex; gap: 2px; --g: 55%; --y: 77.5%; }
 .strip.to-zero .meter { --g: 64.7%; --y: 91.2%; }
-.meter i { position: relative; display: block; border-radius: 3px; background: var(--well); overflow: hidden; }
-.meter i::after { content: ""; position: absolute; inset: 0; }
+/* The bar is its colours from end to end, and a cover in the well's colour lies over the
+   part that is not lit. The cover is moved, not cut out of the colours (clip-path): a move
+   is the window's own drawing and nothing is painted again for it; cut out, every bar was
+   painted anew at each of the 30 levels a second.
+   A bar that goes on falling is taken down in one move (--t: how long, see `meterBar`), by
+   the window's drawing at the screen's rate: it fell in 30 jumps a second, a thirtieth of
+   its length each. While levels keep coming that hold it up, it is set where they say, at
+   once (--t: 0s): a move begun anew 30 times a second has the page itself at work at the
+   screen's rate.
+   The cover is a pixel wider than the bar all round, so that none of the colours shows at
+   an edge on a scaled screen. */
+.meter i { position: relative; display: block; border-radius: 3px; overflow: hidden; }
+.meter i::after { content: ""; position: absolute; inset: -1px; background: var(--well); transition: transform var(--t, 0s) linear; will-change: transform; }
 .meter.mono i + i { display: none; }
 /* at full scale the bar's far end is red for a second. Inside the bar, not a ring round it:
    of what was drawn outside the bar a red line stayed on the screen beside it, until the
    window's size changed (seen in the app, on a scaled screen) */
-.meter i.clip::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: var(--m-bad); }
+.meter i.clip::before { content: ""; position: absolute; z-index: 1; inset: 0 0 auto; height: 6px; background: var(--m-bad); }
 .stage.tracks .meter i.clip::before, .master .meter i.clip::before { inset: 0 0 0 auto; width: 6px; height: auto; }
 
 .lane { min-height: 0; }
@@ -613,7 +637,8 @@ input[type=range]:disabled { opacity: .45; }
 }
 .stage.mixer .meter { grid-area: meter; min-height: 60px; }
 .stage.mixer .meter i { width: var(--meter-w, 6px); height: 100%; }
-.stage.mixer .meter i::after { background: linear-gradient(to top, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(calc((1 - var(--v, 0)) * 100%) 0 0 0); }
+.stage.mixer .meter i { background: linear-gradient(to top, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); }
+.stage.mixer .meter i::after { transform: translateY(calc(var(--v, 0) * -100%)); }
 /* one scale between the meter and the fader, for both: the bar and the fader's cap are at
    the same height for the same figure (the cap is 10 high and stops half of that short of
    either end: the meter and the marks are set in by as much) */
@@ -659,7 +684,8 @@ input[type=range]:disabled { opacity: .45; }
 .stage.tracks .meter { grid-area: meter; flex-direction: column; gap: 2px; }
 .stage.tracks .meter i { height: var(--meter-h, 6px); width: 100%; }
 .stage.tracks .meter.mono i { height: calc(var(--meter-h, 6px) + 2px); }
-.stage.tracks .meter i::after { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.stage.tracks .meter i { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); }
+.stage.tracks .meter i::after { transform: translateX(calc(var(--v, 0) * 100%)); }
 .stage.tracks .fader { grid-area: fader; display: flex; align-items: center; }
 .stage.tracks .fader input { width: 100%; }
 .stage.tracks .db { grid-area: db; text-align: right; }
@@ -702,7 +728,8 @@ input[type=range]:disabled { opacity: .45; }
 .master-in { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .master .meter { flex-direction: column; gap: 2px; }
 .master .meter i { height: 3px; width: 100%; border-radius: 2px; }
-.master .meter i::after { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.master .meter i { background: linear-gradient(to right, var(--m-good) 0 var(--g), var(--m-warn) var(--g) var(--y), var(--m-bad) var(--y)); }
+.master .meter i::after { transform: translateX(calc(var(--v, 0) * 100%)); }
 .master input { height: 12px; }
 /* (room for "-40.0 dB" on one line: at 52 wide, anything below -10 broke in two) */
 .master .val { width: 60px; flex: none; text-align: right; font-size: 12px; white-space: nowrap; }
@@ -824,6 +851,22 @@ input[type=range]:disabled { opacity: .45; }
 .form > .v-text { grid-column: 2; margin: 0; }
 .form > .v.col { flex-direction: column; align-items: flex-start; gap: 8px; }
 .form > .v.col .note { flex: none; }
+/* network adapters: a list in a box of its own, a check box each, its name, what it is.
+   Up to five rows the box is as tall as the list; with more it scrolls, and half of the
+   sixth shows that there is more. */
+.form > .v.adapters { align-items: flex-start; flex-wrap: nowrap; gap: 8px; }
+.adapter-list {
+  flex: 1; min-width: 0; max-height: 173px; overflow-y: auto; padding: 3px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--field);
+}
+.adapter-list > .note { display: block; padding: 6px 8px; }
+.adapter { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; min-width: 0; border-radius: var(--r-in); font-size: 13px; cursor: pointer; }
+.adapter:hover { background: var(--hair); }
+.adapter-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.adapter-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-4); }
+.adapter-tag { flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-in); font-size: 11px; line-height: 18px; color: var(--text-3); }
+.adapter:has(.cbox:not(:checked)) .adapter-name, .adapter.idle .adapter-name { color: var(--text-3); }
+.adapters-refresh { margin-top: 3px; }
 .form > .v .num.note { flex: 1 1 auto; white-space: nowrap; }
 .aside-title { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .big { display: flex; align-items: baseline; gap: 6px; }
@@ -835,14 +878,19 @@ input[type=range]:disabled { opacity: .45; }
 .check:last-child { border-bottom: 0; }
 .check .v { margin-left: auto; color: var(--text-3); text-align: right; }
 .check .v.warn { color: var(--warn); } .check .v.bad { color: var(--bad-text); }
+#net-checks .note { margin-top: 10px; }
 .ch-meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 20px; width: 100%; }
+/* an interface with more than 32 inputs (56, 64, near 200 on the largest): their rows in
+   a box that scrolls, as tall as sixteen rows and half of the next, which shows that there
+   are more. Up to 32 the box is as tall as its rows, as it was. */
+.ch-meters.many { max-height: 342px; overflow-y: auto; padding-right: 8px; }
 .ch-row { display: flex; align-items: center; gap: 10px; }
 .ch-row .n { width: 72px; flex: none; font: 11px var(--num); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-row.used .n { color: var(--text); }
 .ch-row .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--well); overflow: hidden; position: relative; }
-.ch-row .bar i { position: absolute; inset: 0; background: var(--m-good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
+.ch-row .bar i, .test-meter i { position: absolute; inset: 0; background: var(--m-good); transform: scaleX(var(--v, 0)); transform-origin: 0 50%; transition: transform var(--t, 0s) linear; will-change: transform; }
+.ch-row .bar i.clip, .test-meter i.clip { background: var(--m-bad); }
 .test-meter { flex: 1; height: 6px; border-radius: 3px; background: var(--well); position: relative; overflow: hidden; }
-.test-meter i { position: absolute; inset: 0; background: var(--m-good); clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0); }
 .restart-box { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--accent-line); border-radius: var(--r); background: var(--accent-bg); font-size: 12px; color: var(--accent-text); }
 /* the About tab: its rows on the left, the app's own card on the right (as the other tabs
    have their status cards); when the two don't fit side by side, the card comes first */

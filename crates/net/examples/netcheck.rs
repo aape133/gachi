@@ -7,7 +7,7 @@ use gachi_net::stun;
 
 fn main() {
     for server in stun::DEFAULT_SERVERS {
-        let found = gachi_net::probe(&[server.to_string()])
+        let found = gachi_net::probe(&[server.to_string()], &[])
             .ok()
             .flatten()
             .map(|(l, p, _)| (l, p));
@@ -45,6 +45,6 @@ fn main() {
         },
         t.elapsed()
     );
-    println!("global IPv6: {}", gachi_net::has_ipv6());
-    println!("UPnP router: {}", gachi_net::upnp::available());
+    println!("global IPv6: {}", gachi_net::has_ipv6(&[]));
+    println!("UPnP router: {}", gachi_net::upnp::available(&[]));
 }

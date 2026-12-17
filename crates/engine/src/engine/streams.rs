@@ -153,21 +153,32 @@ pub(super) fn pick_devices(
     cfg: &EngineConfig,
 ) -> Result<(cpal::Device, cpal::Device), EngineError> {
     let host = asio_host().ok_or(EngineError::NoDevice("ASIO"))?;
-    let in_dev = find_device(&host, cfg.input_device.as_deref(), true)
-        .ok_or(EngineError::NoDevice("input"))?;
-    let out_dev = find_device(&host, cfg.output_device.as_deref(), false)
-        .ok_or(EngineError::NoDevice("output"))?;
+    let in_dev = find_device(&host, cfg.input_device.as_deref(), true);
+    let out_dev = find_device(&host, cfg.output_device.as_deref(), false);
     // ASIO: one driver serves both directions, and cpal kept the driver's stream state per
     // `Device` value. Opening the output on a second `Device` for the same driver rebuilt
     // the driver buffers without the inputs: the input then delivered only zeros. Use the
     // same `Device` for both. (cpal 0.18.2 says it has fixed this; one `Device` is right
-    // either way.)
-    let out_dev = if crate::device::name_of(&in_dev) == crate::device::name_of(&out_dev) {
-        in_dev.clone()
-    } else {
-        out_dev
-    };
-    Ok((in_dev, out_dev))
+    // either way.) Found on two drivers (one of them has one direction only), it is the
+    // one that has both: see `one_driver`.
+    let name = |d: &Option<cpal::Device>| d.as_ref().and_then(crate::device::name_of);
+    let (i, o) = (name(&in_dev), name(&out_dev));
+    let both = crate::device::one_driver(
+        cfg.input_device.as_deref(),
+        i.as_deref()
+            .map(|n| (n, in_dev.as_ref().is_some_and(|d| d.supports_output()))),
+        o.as_deref()
+            .map(|n| (n, out_dev.as_ref().is_some_and(|d| d.supports_input()))),
+    )?;
+    if i != o {
+        tracing::info!(input = ?i, output = ?o, ?both, "the input and the output were found on two drivers");
+    }
+    let dev = match both {
+        crate::device::OneDriver::Input => in_dev,
+        crate::device::OneDriver::Output => out_dev,
+    }
+    .ok_or(EngineError::NoDevice("input"))?;
+    Ok((dev.clone(), dev))
 }
 
 /// The input and output processing, for a device or the DAW bridge. `format` = (sample
@@ -261,6 +272,7 @@ pub(super) fn processors(
         out_scratch: vec![0.0; CHUNK * out_channels],
         cb: output_cb,
         local_monitor,
+        monitor_level: f32::NAN,
         fb: (crate::feedback::Decimator::new(sample_rate), fb_played),
     };
 

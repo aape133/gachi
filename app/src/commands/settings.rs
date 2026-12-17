@@ -8,7 +8,8 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 /// Saves settings. In a room, audio changes reopen the device right away (the P2P
-/// connections stay up); jitter changes apply live; server/name apply to the next room.
+/// connections stay up); jitter changes and the network adapters turned off apply live;
+/// server/name apply to the next room.
 #[tauri::command]
 pub async fn update_settings(app: AppHandle, patch: Value) -> Result<Settings, String> {
     let state = app.state::<AppState>();
@@ -53,6 +54,11 @@ pub async fn update_settings(app: AppHandle, patch: Value) -> Result<Settings, S
         if let Some(sess) = state.session.lock().await.as_mut() {
             sess.show_nearby = s.show_nearby;
             sess.sync_lobby();
+        }
+    }
+    if changed("adaptersOff") {
+        if let Some(sess) = state.session.lock().await.as_mut() {
+            sess.set_adapters_off(s.adapters_off.clone());
         }
     }
     if restart {

@@ -97,6 +97,32 @@ pub struct Settings {
     /// the app's language: "ko", "en", "ja", or "auto" (Windows' display language)
     #[serde(default = "default_language")]
     pub language: String,
+    /// the network adapters gachi does not connect through, by the names Windows shows
+    /// ("Tailscale", "Wi-Fi"): the ones unticked in the settings' list. None: all are
+    /// used, as before there was a list (see `gachi_net::adapters`)
+    #[serde(default)]
+    pub adapters_off: Vec<String>,
+}
+
+/// No more adapters than this are kept turned off, and no name longer than this (what a
+/// PC has is a handful, with names of a few words).
+const ADAPTERS_OFF_MAX: usize = 32;
+const ADAPTER_NAME_MAX: usize = 256;
+
+/// The adapters turned off, as they are kept: each name once, none empty, within the
+/// limits above.
+fn tidy_adapters(names: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in names {
+        if !n.trim().is_empty()
+            && n.chars().count() <= ADAPTER_NAME_MAX
+            && !out.contains(&n)
+            && out.len() < ADAPTERS_OFF_MAX
+        {
+            out.push(n);
+        }
+    }
+    out
 }
 
 fn default_cipher() -> String {
@@ -186,6 +212,7 @@ impl Default for Settings {
             rec_dir: String::new(),
             cipher: default_cipher(),
             language: default_language(),
+            adapters_off: Vec::new(),
         }
     }
 }
@@ -308,6 +335,7 @@ impl Settings {
         }
         *self = serde_json::from_value(v)
             .map_err(|e| gachi_lang::tr!("settings.invalid_setting_e", e))?;
+        self.adapters_off = tidy_adapters(std::mem::take(&mut self.adapters_off));
         gachi_lang::choose(&self.language);
         Ok(())
     }
@@ -523,5 +551,48 @@ mod tests {
         assert!(s
             .apply_patch(&serde_json::json!({ "bufferSize": "big" }))
             .is_err());
+    }
+
+    /// The network adapters turned off: none at first and in a file from before there was
+    /// a list (every adapter is used, as it was); the names the page sends are kept once
+    /// each, and come back from the file.
+    #[test]
+    fn adapters_turned_off_are_kept_by_name() {
+        let mut s = Settings::default();
+        assert!(s.adapters_off.is_empty());
+        let mut old = serde_json::to_value(&s).unwrap();
+        old.as_object_mut().unwrap().remove("adaptersOff");
+        let read: Settings = serde_json::from_value(old).unwrap();
+        assert!(read.adapters_off.is_empty());
+
+        s.apply_patch(
+            &serde_json::json!({ "adaptersOff": ["Tailscale", "", "Wi-Fi 2", "Tailscale", "  "] }),
+        )
+        .unwrap();
+        assert_eq!(s.adapters_off, ["Tailscale", "Wi-Fi 2"]);
+        let dir = std::env::temp_dir().join(format!("gachi-adapters-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).adapters_off, ["Tailscale", "Wi-Fi 2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // not a list of names: refused, and what was there stays
+        assert!(s
+            .apply_patch(&serde_json::json!({ "adaptersOff": "Tailscale" }))
+            .is_err());
+        assert_eq!(s.adapters_off.len(), 2);
+        // more than a PC has, or a name no adapter has: left out
+        let many: Vec<String> = (0..100).map(|i| format!("adapter {i}")).collect();
+        s.apply_patch(&serde_json::json!({ "adaptersOff": many }))
+            .unwrap();
+        assert_eq!(s.adapters_off.len(), ADAPTERS_OFF_MAX);
+        s.apply_patch(
+            &serde_json::json!({ "adaptersOff": ["x".repeat(ADAPTER_NAME_MAX + 1), "ok"] }),
+        )
+        .unwrap();
+        assert_eq!(s.adapters_off, ["ok"]);
+        s.apply_patch(&serde_json::json!({ "adaptersOff": [] }))
+            .unwrap();
+        assert!(s.adapters_off.is_empty());
     }
 }

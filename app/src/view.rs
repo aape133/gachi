@@ -81,7 +81,8 @@ pub struct PeerView {
     /// the jitter buffer this peer would need on a wired link (ms), for the Wi-Fi tip
     pub jitter_if_wired: f32,
     /// the jitter buffer's target (ms): its packets times their length. The jitter part of
-    /// `breakdown` is the time the sound really waits here, which the two ends' blocks move
+    /// `breakdown` is the time the sound really waits here, which the two ends' blocks
+    /// move, and which is of what the buffer holds while that is not what the target asks
     pub jitter_target_ms: f32,
     /// what sets the target: "peer" (manual on its card), "room" (manual for everyone),
     /// "auto"

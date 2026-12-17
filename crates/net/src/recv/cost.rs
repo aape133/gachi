@@ -45,8 +45,11 @@ fn one_audio_packet() {
         events,
         Arc::new(AtomicBool::new(false)),
         // (given, so that none is looked up; nothing is asked of it here)
-        Some("127.0.0.1:9".parse().unwrap()),
+        [Some("127.0.0.1:9".parse().unwrap()), None],
         None,
+        Default::default(),
+        crate::adapters::Paths::new(&[], &[], Default::default()),
+        Vec::new(),
         Default::default(),
     );
     let (tx, mut rx) = rtrb::RingBuffer::<Frame>::new(64);

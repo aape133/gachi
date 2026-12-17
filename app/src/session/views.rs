@@ -66,13 +66,14 @@ impl Session {
                     h.stats.concealed.load(Relaxed),
                     h.stats.late.load(Relaxed),
                     h.stats.drift_ppm.load(Relaxed),
+                    h.stats.fill_centi.load(Relaxed) as f32 / 100.0,
                 )
             });
             let b = &v.breakdown;
             tracing::info!(
                 target: "gachi::stats",
                 "peer id={id} route={} lost={} link={} their_in_ms={:?} their_rate={:?} rtt={:.2} jitter={:.2} spread={:.2} spread_p={:.2} loss={:.1}% raw_loss={:.1}% copies={} \
-                 target={} (auto {}) jb(depth,target,underruns,concealed,late,drift_ppm)={:?} \
+                 target={} (auto {}) jb(depth,target,underruns,concealed,late,drift_ppm,fill)={:?} \
                  shown total={:.1} in={:.1} net={:.2} jit={:.1} out={:.1}",
                 gachi_net::logaddr::opt(p.route),
                 p.lost,
@@ -123,6 +124,7 @@ impl Session {
             pm
         };
         let blocks_ms = (out_cb_ms - theirs_ms) / 2.0;
+        let waiting = p.waiting.unwrap_or(packets);
         let breakdown = Breakdown {
             // their input once they've told us, else assume it matches ours. A packet leaves
             // when it is full: with packets longer than their callbacks, the first sound in
@@ -134,14 +136,15 @@ impl Session {
                 .unwrap_or_else(|| frame_ms(my_in))
                 .max(pm),
             net: st.rtt_ms.map(|r| r / 2.0).unwrap_or(0.0),
-            jitter: (packets * pm + blocks_ms).max(0.0),
+            // (of what waits, where that is not the target: see `shown_waiting`)
+            jitter: (waiting * pm + blocks_ms).max(0.0),
             out_buf: frame_ms(my_out),
         };
         // the buffer a wired link would need, for the Wi-Fi tip (wired links measured
-        // ~1.5 ms of spread in our tests), counted as the jitter part is
-        let jitter_if_wired =
-            (to_packets(auto_target_ms(WIRED_SPREAD_MS, 0.0, pm, out_cb_ms), pm) * pm + blocks_ms)
-                .max(0.0);
+        // ~1.5 ms of spread in our tests), counted as the jitter part is: with what waits
+        // now off the target by as much there (the tip is of the two targets)
+        let wired = to_packets(auto_target_ms(WIRED_SPREAD_MS, 0.0, pm, out_cb_ms), pm);
+        let jitter_if_wired = ((wired + waiting - packets) * pm + blocks_ms).max(0.0);
         Some(PeerView {
             id: id.to_string(),
             name: p.info.profile.name.clone(),

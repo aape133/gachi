@@ -613,6 +613,12 @@ impl ReplayWindow {
         *w |= bit;
         true
     }
+
+    /// Whether `counter`, taken just now, is the highest there is: the newest packet from
+    /// this peer. One that came late, behind others, is new and not the newest.
+    pub fn newest(&self, counter: u64) -> bool {
+        self.top.checked_sub(1) == Some(counter)
+    }
 }
 
 #[cfg(test)]

@@ -42,11 +42,14 @@ impl Receiver {
     /// is to be done with it).
     pub(super) fn on_stun_answer(&mut self, data: &[u8], from: SocketAddr) -> bool {
         // the answer to "are we online?" (asked while a peer is silent)
-        if let (Some(txid), Some(server)) = (self.probe, self.stun_server) {
+        if let (Some(txid), Some(server)) = (self.probe, self.probe_to) {
             if let (true, Some(seen)) = (from == server, crate::stun::parse_response(data, &txid)) {
                 self.probe = None;
                 self.internet_at = Instant::now();
-                if self.public.is_some_and(|p| p != seen) {
+                // (only the server that told us our address can say that it is another
+                // now: a router may show us to each server at a different one, see
+                // `stun::Mapping`)
+                if Some(from) == self.stun_server && self.public.is_some_and(|p| p != seen) {
                     tracing::warn!(
                         "our public address changed while peers went silent: the router moved us"
                     );
@@ -89,6 +92,11 @@ impl Receiver {
             tracing::trace!(sender, "dropping packet that failed authentication");
             return None;
         };
+        // from another address than the one we talk to this peer at: taken only if the way
+        // there does not leave through a network adapter turned off (see `crate::adapters`)
+        if p.route != Some(via) && !self.paths.allows(via) {
+            return None;
+        }
         if older {
             p.keys = p.classic.clone();
             p.stats.hybrid = false;
@@ -96,6 +104,7 @@ impl Receiver {
         if !p.replay.accept(counter) {
             return None; // duplicate or replayed
         }
+        let newest = p.replay.newest(counter);
         p.pq.confirmed = true;
         let plain: &'p [u8] = plain;
         let inner = audio::decode(&plain[..n]).ok()?;
@@ -114,15 +123,23 @@ impl Receiver {
         let now = Instant::now();
         p.last_heard = Some(now);
         self.internet_at = now;
+        if p.route == Some(via) {
+            p.route_heard = Some(now);
+        }
         if p.lost_reported && !matches!(inner, Packet::Bye { .. }) {
             p.lost_reported = false;
             self.moved = false;
             let _ = self.events.send(NetEvent::PeerBack { id: sender });
         }
-        // roaming: a packet only this peer could have sealed, and new (the replay
-        // window passed it), came from another address: the peer moved (new IP,
-        // NAT rebinding). Follow it, as WireGuard does.
-        let moved = p.route.is_some_and(|r| r != via) && !matches!(inner, Packet::Bye { .. });
+        // roaming: a packet only this peer could have sealed, the newest there is from
+        // it, came from another address than the one we talk to it at. Who goes after
+        // whom is settled between the two (see `roams`): with two ways between two
+        // players, each going after the other had the routes trade places with every
+        // packet, for as long as both played.
+        let moved = !matches!(inner, Packet::Bye { .. })
+            && p.route.is_some_and(|r| r != via)
+            && newest
+            && roams(p, self.cfg.my_id < sender, via, now);
         if moved {
             tracing::info!(sender, from = %crate::logaddr::opt(p.route), to = %crate::logaddr::Shown(via), "peer moved to a new address");
             self.set_route(sender, via);
@@ -216,7 +233,12 @@ impl Receiver {
         if p.token != Some(token) {
             return;
         }
-        let may_route = punch_may_route(p, via);
+        // through a network adapter turned off (see `crate::adapters`): not answered
+        // either, so that the peer does not take this for a way to us
+        if !self.paths.allows(via) {
+            return;
+        }
+        let may_route = punch_may_route(p, via, self.cfg.my_id < sender, false);
         let mut out = [0u8; 32];
         let n = audio::encode_punch(&mut out, true, self.cfg.my_id, self.my_token);
         let _ = self.socket.send_to(&out[..n], via);
@@ -227,10 +249,9 @@ impl Receiver {
     }
 
     pub(super) fn on_punch_ack(&mut self, sender: PeerId, token: u32, via: SocketAddr) {
-        if self
-            .peers
-            .get(&sender)
-            .is_some_and(|p| p.token == Some(token) && punch_may_route(p, via))
+        if self.peers.get(&sender).is_some_and(|p| {
+            p.token == Some(token) && punch_may_route(p, via, self.cfg.my_id < sender, true)
+        }) && self.paths.allows(via)
         {
             self.set_route(sender, via);
         }
@@ -353,13 +374,34 @@ fn packet_sender(p: &Packet<'_>) -> Option<PeerId> {
 ///
 /// Also, right after connecting: a more direct path (`path_rank`) to one of the addresses the
 /// room gave for this peer. That is no hijack: only the peer's own announced addresses.
-fn punch_may_route(p: &Peer, via: SocketAddr) -> bool {
+/// It is taken by the one of the two who leads (`lead`: ours is the lower id), and on the
+/// peer's answer to a knock of ours (`ack`): the answer says that the way carries both
+/// directions, which a knock of the peer's own does not. The one who follows goes after it
+/// with the first sealed packet from there (see `roams`). Each used to take it for itself,
+/// and on a knock too: one that had moved alone sent its sound where it may not arrive,
+/// and was brought back by the other's next packet, again and again.
+fn punch_may_route(p: &Peer, via: SocketAddr, lead: bool, ack: bool) -> bool {
     match p.route {
         None => true,
         Some(r) if r == via => true,
-        Some(r) if upgrades(p, r, via) => true,
+        Some(r) if lead && ack && upgrades(p, r, via) => true,
         Some(_) => p.last_heard.is_none_or(|t| t.elapsed() > REPUNCH_AFTER),
     }
+}
+
+/// Whether the route to this peer moves to `via`, where its newest sealed packet came from
+/// (another address than the route).
+///
+/// The one who follows (ours is the higher id) goes where the one who leads sends from, at
+/// once. The one who leads keeps its way while that brings anything: the other comes over
+/// within a round trip. It leaves it for an address the room never named for this peer
+/// (that is no second way: the peer has moved, to another network or another port on its
+/// router), and for any other once its own way has brought nothing for `ROAM_AFTER`.
+fn roams(p: &Peer, lead: bool, via: SocketAddr, now: Instant) -> bool {
+    !lead
+        || !p.offered.contains(&via)
+        || p.route_heard
+            .is_none_or(|t| now.saturating_duration_since(t) > ROAM_AFTER)
 }
 
 /// `via` is one of the peer's announced addresses, more direct than the route `r`, and we

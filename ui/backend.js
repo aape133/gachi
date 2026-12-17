@@ -36,6 +36,15 @@
       { id: 'volt', label: 'UA Volt ASIO' },
     ],
   };
+  // ?channels=56: the demo interface as a big one, with that many inputs and outputs (lines,
+  // digital ones, virtual ones, and from the 43rd on none its driver gives a name): to look
+  // at how the lists and the channel meters take it
+  const BIG = Math.min(512, +new URLSearchParams(location.search).get('channels') || 0);
+  if (BIG > 2) {
+    const named = (c) => (c <= 16 ? `LINE ${c}` : c <= 18 ? `AES/EBU ${c === 17 ? 'L' : 'R'}` : c <= 34 ? `ADAT ${c - 18}` : c <= 42 ? `VIRTUAL ${c - 34}` : '');
+    const names = Array.from({ length: BIG }, (_, i) => named(i + 1));
+    DEVICES.ASIO[0] = { id: 'focusrite', label: 'Big Interface ASIO', inputs: BIG, inputNames: names, outputs: BIG, outputNames: names };
+  }
 
   /** The made-up people and words of the browser preview (and the website's demo), in the
    *  preview's language (?lang=, else the browser's): names, instruments, chat. */
@@ -106,7 +115,7 @@
    *  their own). Every event the app sends must be heard: a test in the app (page_events)
    *  reads this list. 'close-wait' was missing from it: the window closed in a recording
    *  stayed open, and the recording and our sound to the room went on */
-  const APP_EVENTS = ['stats', 'peer-joined', 'peer-left', 'chat', 'settings', 'notice', 'room', 'room-lost', 'kicked', 'metronome', 'recording', 'close-wait'];
+  const APP_EVENTS = ['stats', 'peer-joined', 'peer-left', 'chat', 'settings', 'notice', 'room', 'room-lost', 'kicked', 'metronome', 'recording', 'close-wait', 'network-changed'];
 
   class TauriBackend extends BaseBackend {
     constructor() {
@@ -118,7 +127,7 @@
       this.settings = {
         device: '', sampleRate: 48000, bufferSize: 64, inputChannel: '1-2', outputChannel: '1-2',
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3, name: '나', instrument: '기타',
-        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware',
+        metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620, theme: 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware', adaptersOff: [],
         // (the saved language: the app hands it to the page before it runs)
         language: window.GACHI_LANG || 'auto',
       };
@@ -234,6 +243,11 @@
       return this.call('update_settings', { patch }).catch((e) => console.error(e));
     }
     checkNetwork() { return this.call('check_network'); }
+    /** This PC's network adapters: `[{ name, description, internet, instead, idle }]`
+     *  (`instead`: the app goes out through it in place of the one the internet goes
+     *  through, which is unticked; `idle`: up without an address, as a VPN's is while the
+     *  VPN is off). */
+    listAdapters() { return this.call('list_adapters'); }
     /** rooms open on this network: [{code, name, host, locked, members, max_peers}] */
     nearbyRooms() { return this.call('nearby_rooms'); }
     /** open a connection to the server ahead of time (fast "방 만들기") */
@@ -319,7 +333,7 @@
         quality: 'pcm16', packetSize: 0, jitterMode: 'auto', jitterStyle: 'balanced', jitterPackets: 3,
         name: WORDS.me, instrument: WORDS.inst, metronomeVolume: 60, upnp: true, fixedPort: false, port: 24620,
         // ?theme=dark|light: the preview (and the website's demo) in that look
-        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware',
+        theme: new URLSearchParams(location.search).get('theme') || 'system', showNearby: true, connection: 'device', recFormat: 'wav', recBits: 16, recMix: true, recDir: '', cipher: 'hardware', adaptersOff: [],
         // ?lang=en / ?lang=ja: the preview in another language
         language: new URLSearchParams(location.search).get('lang') || 'auto',
       };
@@ -347,7 +361,22 @@
     }
     async checkNetwork() {
       await wait(900);
-      return { link: 'wired', ipv6: true, nat: 'cone', upnp: true, serverRtt: 7 };
+      // (as the app: not looked at through an adapter unticked in the settings. With the
+      // cable unticked: through Wi-Fi, which leads to the same router, and no port opened)
+      const off = this.settings.adaptersOff || [];
+      if (off.includes('Ethernet') && off.includes('Wi-Fi')) return { link: 'wired', ipv6: false, nat: 'adapter_off', upnp: false };
+      if (off.includes('Ethernet')) return { link: 'wifi', ipv6: false, nat: 'cone', upnp: false, above: 'none', serverRtt: 9 };
+      return { link: 'wired', ipv6: true, nat: 'cone', upnp: true, above: 'none', serverRtt: 7 };
+    }
+    async listAdapters() {
+      await wait(200);
+      const off = this.settings.adaptersOff || [];
+      return [
+        { name: 'Ethernet', description: 'Intel(R) Ethernet Controller I225-V', internet: true },
+        { name: 'Wi-Fi', description: 'Intel(R) Wi-Fi 6 AX200 160MHz', internet: false, instead: off.includes('Ethernet') && !off.includes('Wi-Fi') },
+        { name: 'Tailscale', description: 'Tailscale Tunnel', internet: false },
+        { name: 'WireGuard Tunnel', description: 'WireGuard Tunnel', internet: false, idle: true },
+      ];
     }
 
     /* ── latency model (ms) ── */
@@ -484,7 +513,7 @@
     setPeer(id, patch) {
       const p = this.peers.get(id);
       if (!p) return;
-      if ('jitterPackets' in patch) patch.jitterPackets = Math.min(128, Math.max(1, patch.jitterPackets));
+      if ('jitterPackets' in patch) patch.jitterPackets = Math.min(512, Math.max(1, patch.jitterPackets));
       Object.assign(p, patch);
       this._emitStats();
     }
@@ -513,13 +542,15 @@
     openLogs() {}
     openRepo() {}
     openFeatures() {}
-    async appVersion() { return '0.12.9'; }
+    async appVersion() { return '0.13.0'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {
       await new Promise((r) => setTimeout(r, 300));
       if (!new URLSearchParams(location.search).has('update')) return null;
-      return { version: '0.12.1' };
+      // (always one above this one's, whatever this one's is)
+      const [major, minor] = (await this.appVersion()).split('.');
+      return { version: `${major}.${+minor + 1}.0` };
     }
     async installUpdate(onProgress) {
       const total = 11_230_267;
@@ -595,14 +626,17 @@
       const anySolo = [...this.peers.values()].some((p) => p.solo);
       for (const p of this.peers.values()) {
         const heard = !p.mute && (!anySolo || p.solo) && p.volume > -60;
-        peers[p.id] = gen(p.id, heard, p.speed, Math.min(0.99, p.base * Math.pow(10, p.volume / 20)), i++ * 1.7);
+        // (turned up, someone goes over full scale, as in the app: the bar and its figure show it)
+        peers[p.id] = gen(p.id, heard, p.speed, Math.min(p.volume > 0 ? 2 : 0.99, p.base * Math.pow(10, p.volume / 20)), i++ * 1.7);
       }
       const all = [self, ...Object.values(peers)];
       const m = Math.pow(10, this.master / 20);
-      const master = [0, 1].map((c) => Math.min(1, Math.max(...all.map((l) => l[c])) * m));
+      const master = [0, 1].map((c) => Math.max(...all.map((l) => l[c])) * m);
       // demo interface: mic on input 1, PC audio on the loopback pair 5/6
       const bg = gen('loop', true, 1.1, 0.45, 3.3);
-      const inputs = Array.from({ length: 10 }, (_, c) => (c === 0 ? self[0] : c === 4 ? bg[0] : c === 5 ? bg[1] : 0));
+      // (a big one, see `BIG`: something on its last two inputs as well)
+      const n = DEVICES.ASIO[0].inputs, last = BIG > 2 ? n - 2 : -1;
+      const inputs = Array.from({ length: n }, (_, c) => (c === 0 ? self[0] : c === 4 || c === last ? bg[0] : c === 5 || c === last + 1 ? bg[1] : 0));
       this.emit('levels', { self, peers, master, inputs });
     }
   }

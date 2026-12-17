@@ -6,6 +6,15 @@ use super::*;
 /// port the router opened): we knock on each.
 pub(super) const MAX_CANDIDATES: usize = 12;
 
+/// The addresses someone says they are reached at, as we keep them and pass them on: those
+/// a peer can be at (see `gachi_net::may_be_a_peer`), and no more than `MAX_CANDIDATES`.
+pub(super) fn clip_candidates(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    (addrs.into_iter())
+        .filter(|a| gachi_net::may_be_a_peer(*a))
+        .take(MAX_CANDIDATES)
+        .collect()
+}
+
 /// The code is turned off this long after it was opened: a room left on overnight does not
 /// keep its code (and its place on the connection server) for ever. The room itself goes
 /// on, and the host can turn the code on again.
@@ -350,7 +359,7 @@ impl Session {
         }
         // (the same limits as for someone we let in ourselves)
         info.profile = clip_profile(info.profile);
-        info.candidates.truncate(MAX_CANDIDATES);
+        info.candidates = clip_candidates(info.candidates);
         let handle = self.engine.as_mut().map(|e| {
             let (tx, handle) = e.add_peer(info.id);
             self.net.add_peer(info.id, tx);
@@ -386,6 +395,7 @@ impl Session {
                 auto_ms: START_MS,
                 raised_at: now,
                 lowered_at: now,
+                waiting: None,
                 settled: false,
                 restarts_seen: 0,
                 copies_since: None,
@@ -844,7 +854,7 @@ impl Session {
             id,
             profile: clip_profile(join.profile),
             is_host: false,
-            candidates: join.candidates.into_iter().take(MAX_CANDIDATES).collect(),
+            candidates: clip_candidates(join.candidates),
             token: join.token,
             key: Some(join.key),
             aes: join.aes,

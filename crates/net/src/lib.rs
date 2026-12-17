@@ -18,8 +18,14 @@
 //!   agrees, the public address becomes an extra candidate ([`NetEvent::Candidates`]).
 //! - **Best path**: the first address that gets through becomes the route, then for 3 s the
 //!   peer's more direct addresses are tried too (same network > IPv6 > public IPv4) and the
-//!   route moves to the best one that answers; the peer follows (roaming).
+//!   route moves to the best one that answers. Of two players the one with the lower id
+//!   picks the way and the other goes after it (roaming): with more than one way between
+//!   them (both on a VPN, say) they are on the same one.
+//! - **Adapters turned off**: a network adapter the user unticked in the settings is not
+//!   connected through (see [`adapters`]).
 
+pub mod adapters;
+pub mod changes;
 mod control;
 pub mod crypto;
 pub mod joinseal;
@@ -121,6 +127,19 @@ pub(crate) enum Ctl {
         on: bool,
     },
     RemovePeer(PeerId),
+    /// the adapters turned off in the settings and their addresses now, and the ones in
+    /// use (see `adapters`)
+    Adapters {
+        off: Vec<String>,
+        ips: Vec<IpAddr>,
+        on: Vec<adapters::InUse>,
+    },
+    /// the router maps our port: `public` leads to it at `lan`, our address on the
+    /// router's network when it was asked (see `upnp::RouterPort`)
+    RouterPort {
+        lan: IpAddr,
+        public: SocketAddr,
+    },
     /// say bye to everyone and stop
     Goodbye,
 }
@@ -148,10 +167,14 @@ pub struct Gathered {
     /// the STUN server that told us `public` (asked again while a peer is silent: see
     /// `recv`)
     stun: Option<SocketAddr>,
+    /// another STUN server, elsewhere: asked whether we are online when that one is silent
+    stun_spare: Option<SocketAddr>,
     /// put in our punch packets so peers only accept us
     pub token: u32,
     /// our X25519 public key for this session
     pub public_key: [u8; 32],
+    /// the adapters turned off in the settings (see [`adapters`])
+    paths: adapters::Paths,
 }
 
 impl Gathered {
@@ -182,44 +205,87 @@ impl Gathered {
     /// on that port is a candidate too: a router that gives outgoing traffic another port
     /// still lets peers in on the one forwarded.
     pub fn gather_on(stun_servers: &[String], port: u16) -> io::Result<Self> {
+        Self::gather_with(stun_servers, port, &[])
+    }
+
+    /// As [`gather_on`](Self::gather_on), without the network adapters named in `off`
+    /// (the ones unticked in the settings, see [`adapters`]): their addresses are no
+    /// candidates, and a STUN server the system would reach through one is asked through
+    /// another adapter that leads there, or, with none, not at all (the public address
+    /// seen through the one turned off is one we would not answer at). Where we go out
+    /// through another adapter than the system's own, no port is asked of a router: which
+    /// router that adapter is behind, and from which address it is asked, is the system's
+    /// to say for its own way out only.
+    pub fn gather_with(stun_servers: &[String], port: u16, off: &[String]) -> io::Result<Self> {
         let socket = Sock::bind_on(port)?;
+        // (one look at the adapters: the ones turned off, and the other ones' addresses)
+        let cards = adapters::read();
+        let mut paths = adapters::Paths::new(off, &cards, socket.sources());
+        if !off.is_empty() {
+            tracing::info!(
+                ?off,
+                here = paths.any_off(),
+                "network adapters turned off in the settings"
+            );
+        }
         let mut public = None;
         let mut asked: Option<SocketAddr> = None;
         let mut second = None;
+        // (a server elsewhere than the one that answered: one asked before it that did
+        // not, or the one asked after it)
+        let mut spare: Option<SocketAddr> = None;
         let mut lan_ip = None;
         for server in stun_servers {
             let Some(addr) = stun::resolve(server) else {
                 continue;
             };
             lan_ip = lan_ip.or_else(|| local_ip_toward(addr).filter(|ip| ip.is_ipv4()));
+            if !paths.allows(addr) {
+                continue;
+            }
             match asked {
                 None => {
                     if let Some(p) = stun::query(&socket, addr) {
                         public = Some(p);
                         asked = Some(addr);
+                    } else {
+                        spare = spare.or(Some(addr));
                     }
                 }
                 // one more server, elsewhere: the same answer means peers will see us
                 // there too (one try: joining does not wait on it)
                 Some(first) if first.ip() != addr.ip() => {
                     second = stun::query_tries(&socket, addr, 1);
+                    spare = Some(addr);
                     break;
                 }
                 Some(_) => {}
             }
         }
+        let spare = spare.filter(|s| asked.is_some_and(|a| a.ip() != s.ip()));
         let mapping = stun::Mapping::from_answers(public, second);
         // offline or STUN blocked: still find our LAN address
-        let lan_ip = lan_ip.or_else(lan_ip_now);
-        let local = lan_ip.map(|ip| SocketAddr::new(ip, socket.port()));
+        let main = lan_ip.or_else(lan_ip_now);
+        // (on an adapter turned off: not told, and no port asked of its router)
+        let lan_ip = main.filter(|ip| paths.tells(*ip));
+        // (that adapter turned off, and another that leads out as well: we send through
+        // that one, from its address, which is the one to tell. See `adapters::Paths`)
+        let instead = match lan_ip {
+            Some(_) => None,
+            None => paths.instead(adapters::out_v4()).filter(|ip| ip.is_ipv4()),
+        };
+        if let Some(from) = instead {
+            tracing::info!(from = %logaddr::opt_ip(Some(from)), "the adapter the internet is reached through is turned off: sending through another one that leads there");
+        }
+        let local = (lan_ip.or(instead)).map(|ip| SocketAddr::new(ip, socket.port()));
         // a global IPv6 address usually needs no NAT traversal at all
         let v6 = socket
             .is_dual_stack()
-            .then(sock::global_ipv6)
+            .then(|| global_ipv6_in_use(&mut paths))
             .flatten()
             .map(|ip| SocketAddr::new(ip.into(), socket.port()));
         // other adapters (a VPN both sides are on, a second card)
-        let others = sock::other_ipv4s(lan_ip)
+        let others = adapters::others(&cards, instead.or(main), off)
             .into_iter()
             .map(|ip| SocketAddr::new(ip.into(), socket.port()));
         // a router that gives every destination its own port, in order: where the next
@@ -256,7 +322,9 @@ impl Gathered {
             public,
             mapping,
             stun: asked,
+            stun_spare: spare,
             token: rand::random(),
+            paths,
         })
     }
 }
@@ -270,6 +338,8 @@ pub struct Net {
     events_rx: mpsc::Receiver<NetEvent>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
+    /// our port on the router, while the room lasts
+    router_port: Option<upnp::RouterPort>,
     /// our audio packets the system would not take (see [`UdpSender`])
     send_failed: Arc<AtomicU64>,
     /// our sound to the room stopped for good (see [`Net::stop_audio`])
@@ -307,7 +377,8 @@ impl Net {
             mapping,
             public,
             stun,
-            ..
+            stun_spare,
+            paths,
         } = g;
         socket.set_read_timeout(Some(Duration::from_millis(5)))?;
         // sends never wait (they run on the audio callback); the receive thread waits for
@@ -320,6 +391,12 @@ impl Net {
         let (events_tx, events_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let send_failed = Arc::new(AtomicU64::new(0));
+        // where the router's mapping of our port leads: our address on its network. Not a
+        // public address on the PC itself (plugged into the modem or wall jack): no
+        // router to open a port on, and nothing to open. The receive thread keeps it as
+        // the room's network changes.
+        let router_lan = Arc::new(upnp::Lan::default());
+        router_lan.set(lan_ip.filter(|ip| behind_router(*ip)));
 
         let worker = recv::Receiver::new(
             socket.clone(),
@@ -331,9 +408,12 @@ impl Net {
             ctl_rx,
             events_tx.clone(),
             stop.clone(),
-            stun,
+            [stun, stun_spare],
             public,
             send_failed.clone(),
+            paths,
+            candidates.clone(),
+            router_lan.clone(),
         );
         let thread = thread::Builder::new()
             .name("gachi-net-recv".into())
@@ -343,26 +423,20 @@ impl Net {
                 worker.run()
             })?;
 
-        // a public address on the PC itself (plugged into the modem or wall jack): no router
-        // to open a port on, and nothing to open
-        if let (true, Some(ip)) = (cfg.upnp, lan_ip.filter(|ip| behind_router(*ip))) {
-            let (port, stop, events, mut cands) = (
-                socket.port(),
-                stop.clone(),
-                events_tx.clone(),
-                candidates.clone(),
-            );
-            let _ = thread::Builder::new()
-                .name("gachi-upnp".into())
-                .spawn(move || {
-                    upnp::run(ip, port, stop, |public| {
-                        if !cands.contains(&public) {
-                            cands.push(public);
-                            let _ = events.send(NetEvent::Candidates(cands));
-                        }
-                    });
-                });
-        }
+        // (the receive thread tells the room: it has what the room was told last)
+        let router_port = (cfg.upnp)
+            .then(|| {
+                let ctl = ctl_tx.clone();
+                upnp::RouterPort::open(
+                    router_lan,
+                    socket.port(),
+                    stop.clone(),
+                    move |lan, public| {
+                        let _ = ctl.send(Ctl::RouterPort { lan, public });
+                    },
+                )
+            })
+            .flatten();
 
         Ok(Self {
             socket,
@@ -373,6 +447,7 @@ impl Net {
             events_rx,
             stop,
             thread: Some(thread),
+            router_port,
             send_failed,
             audio_stop: Arc::default(),
             token,
@@ -451,6 +526,32 @@ impl Net {
         });
     }
 
+    /// The network adapters turned off in the settings, as they are now (see
+    /// [`adapters`]): changed while in the room, or the same ones again, every few seconds
+    /// while any is off (their addresses are read here, on the caller's thread: an adapter
+    /// that came up meanwhile is known from then on). A path that leaves through one is
+    /// given up, and the peer looked for on the others.
+    pub fn set_adapters_off(&self, off: &[String]) {
+        // (none named: nothing is read)
+        let cards = match off {
+            [] => Vec::new(),
+            _ => adapters::read(),
+        };
+        let _ = self.ctl_tx.send(Ctl::Adapters {
+            off: off.to_vec(),
+            ips: adapters::addresses(&cards, off),
+            on: adapters::in_use(&cards, off),
+        });
+    }
+
+    /// The address of ours that goes out to `to` from another adapter than the system
+    /// would take, that one being turned off (see [`adapters`]). `None`: as the system has
+    /// it. (For the tests: nothing else asks.)
+    #[cfg(test)]
+    pub(crate) fn sends_from(&self, to: IpAddr) -> Option<IpAddr> {
+        self.socket.sources().toward(to).map(|from| from.ip)
+    }
+
     /// Send our audio to this peer twice (it reported packet loss), or stop doing so.
     pub fn set_redundancy(&self, id: PeerId, on: bool) {
         let _ = self.ctl_tx.send(Ctl::SetRedundancy { id, on });
@@ -488,7 +589,11 @@ impl Drop for Net {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        self.stop.store(true, Ordering::Relaxed); // UPnP thread: remove the port mapping
+        self.stop.store(true, Ordering::Relaxed);
+        // the port on the router is closed by the time the room is gone
+        if let Some(port) = self.router_port.take() {
+            port.close();
+        }
     }
 }
 
@@ -596,12 +701,14 @@ impl UdpSender {
 }
 
 /// Network check for the settings screen: asks the STUN servers for our public address on
-/// a throwaway socket. Returns `(local, public, how the router maps us)`, or `None` if none
-/// answered.
+/// a throwaway socket, as a room is entered: without the network adapters named in `off`
+/// (see [`Gathered::gather_with`]). Returns `(local, public, how the router maps us)`, or
+/// `None` if none answered, or none may be asked.
 pub fn probe(
     stun_servers: &[String],
+    off: &[String],
 ) -> io::Result<Option<(SocketAddr, SocketAddr, stun::Mapping)>> {
-    let g = Gathered::gather(stun_servers)?;
+    let g = Gathered::gather_with(stun_servers, 0, off)?;
     let local = g.lan_ip.map(|ip| SocketAddr::new(ip, g.socket.port()));
     Ok(g.public.map(|p| (local.unwrap_or(p), p, g.mapping)))
 }
@@ -638,9 +745,32 @@ pub fn router_key() -> Option<String> {
     Some(key)
 }
 
-/// Does this machine have IPv6 internet?
-pub fn has_ipv6() -> bool {
-    sock::global_ipv6().is_some()
+/// Does this machine have IPv6 internet, through an adapter other than those named in
+/// `off`? (The address a room tells of: see [`Gathered::gather_with`].)
+pub fn has_ipv6(off: &[String]) -> bool {
+    if off.is_empty() {
+        return sock::global_ipv6().is_some();
+    }
+    let mut paths = adapters::Paths::new(off, &adapters::read(), Default::default());
+    global_ipv6_in_use(&mut paths).is_some()
+}
+
+/// Our IPv6 address on the internet, for the room: the one the system sends from, or,
+/// its adapter being turned off, that of another adapter that leads out as well (see
+/// [`adapters`]).
+pub(crate) fn global_ipv6_in_use(paths: &mut adapters::Paths) -> Option<std::net::Ipv6Addr> {
+    let own = sock::global_ipv6().filter(|ip| paths.tells((*ip).into()));
+    own.or_else(|| match paths.instead(adapters::out_v6()) {
+        Some(IpAddr::V6(ip)) if sock::is_global_v6(ip) => Some(ip),
+        _ => None,
+    })
+}
+
+/// As [`lan_ip_now`], through an adapter in use: the address of another adapter that
+/// leads out as well when the system's own is one of those named in `off`. `None`: on no
+/// network, or with no way out through an adapter in use.
+pub fn lan_ip_in_use(off: &[String]) -> Option<IpAddr> {
+    adapters::way_out(off).filter(|ip| ip.is_ipv4())
 }
 
 /// The local IP the OS would use to reach `target` (UDP `connect` sends nothing).
@@ -669,6 +799,23 @@ pub fn now_us() -> u64 {
 mod nat_sim;
 #[cfg(test)]
 mod tests;
+
+/// Whether a peer can be at `addr`: the address of one PC, with a port. Not one that stands
+/// for many (multicast, broadcast) or for none (unspecified, port 0).
+///
+/// A member says where it is reached and every other member sends there, ten packets a
+/// second and more, until one is answered. A member that named a multicast address had the
+/// whole room send to the devices that listen to it on each member's own network. (An
+/// address of this PC or of a private network is a peer's like any other: two members in
+/// one home, a VPN.)
+pub fn may_be_a_peer(addr: SocketAddr) -> bool {
+    let addr = sock::canonical(addr);
+    let one = match addr.ip() {
+        IpAddr::V4(ip) => !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()),
+        IpAddr::V6(ip) => !(ip.is_unspecified() || ip.is_multicast()),
+    };
+    one && addr.port() != 0
+}
 
 /// Whether this local address sits behind a NAT router (private, or the carrier-grade
 /// 100.64/10 range), as opposed to a public address handed straight to the PC.

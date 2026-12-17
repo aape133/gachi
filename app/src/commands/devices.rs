@@ -19,10 +19,18 @@ pub(super) fn list_devices_now() -> Value {
         // (the listing first: the first driver's channels come from it)
         let devices = engine_devices(host);
         let default_inputs = gachi_engine::device::default_input_channels(host);
-        // "system default" on ASIO is the first driver: borrow its channel names
+        // "system default" on ASIO is the first driver that has inputs and outputs (the one
+        // the engine opens: a DAC's driver, outputs alone, may come before the interface's):
+        // borrow its channels and their names
         let first = devices
             .iter()
-            .find(|d| d.has_input && d.inputs == default_inputs);
+            .find(|d| d.has_input && d.has_output)
+            .or_else(|| {
+                devices
+                    .iter()
+                    .find(|d| d.has_input && d.inputs == default_inputs)
+            });
+        let default_inputs = first.map_or(default_inputs, |d| d.inputs);
         let default_names = first.map(|d| d.input_names.clone()).unwrap_or_default();
         let (default_outputs, default_out_names) = first
             .map(|d| (d.outputs, d.output_names.clone()))
@@ -30,9 +38,12 @@ pub(super) fn list_devices_now() -> Value {
         let mut list = vec![
             json!({ "id": "", "label": gachi_lang::tr!("app.default_asio_device"), "inputs": default_inputs, "inputNames": default_names, "outputs": default_outputs, "outputNames": default_out_names }),
         ];
-        list.extend(devices.into_iter().map(
-            |d| json!({ "id": d.id, "label": d.label, "inputs": d.inputs, "inputNames": d.input_names, "outputs": d.outputs, "outputNames": d.output_names }),
-        ));
+        list.extend(devices.into_iter().map(|d| {
+            // a driver with one direction only (a DAC's): said under the list, before a
+            // room is tried with it
+            let warn = one_way(d.has_input, d.has_output);
+            json!({ "id": d.id, "label": d.label, "inputs": d.inputs, "inputNames": d.input_names, "outputs": d.outputs, "outputNames": d.output_names, "warn": warn })
+        }));
         list
     };
     // ASIO only: no ASIO driver installed → no devices (the UI shows how to get one)
@@ -43,6 +54,18 @@ pub(super) fn list_devices_now() -> Value {
     };
     let has_asio = devices.len() > 1; // more than the "first driver" entry
     json!({ "devices": if has_asio { devices } else { vec![] }, "hasAsio": has_asio })
+}
+
+/// What to tell of a driver that has no inputs, or no outputs: gachi opens one driver for
+/// both (ASIO loads one at a time).
+fn one_way(has_input: bool, has_output: bool) -> Option<String> {
+    if !has_input {
+        Some(gachi_lang::tr!("room.asio_no_inputs"))
+    } else if !has_output {
+        Some(gachi_lang::tr!("room.asio_no_outputs"))
+    } else {
+        None
+    }
 }
 
 /// The settings screen's own audio engine (outside a room): feeds the input meter and the

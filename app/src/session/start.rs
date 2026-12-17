@@ -224,28 +224,47 @@ async fn gather(
         .fixed_port
         .then_some(settings.port)
         .filter(|p| *p >= 1024);
+    // the network adapters unticked in the settings: not connected through
+    let off = settings.adapters_off.clone();
     let gathering = tauri::async_runtime::spawn_blocking(move || {
+        let gather = |port| Gathered::gather_with(&servers, port, &off);
         let (g, taken) = match wanted {
-            Some(port) => match Gathered::gather_on(&servers, port) {
+            Some(port) => match gather(port) {
                 Ok(g) => (g, None),
-                // taken (another program): any port this time, rather than no room
+                // not to be had (see `fixed_port_notice`): any port this time, rather
+                // than no room
                 Err(e) => {
                     tracing::warn!(port, "the fixed port cannot be used: {e}");
-                    (Gathered::gather(&servers)?, Some(port))
+                    (gather(0)?, Some((port, e.kind())))
                 }
             },
-            None => (Gathered::gather(&servers)?, None),
+            None => (gather(0)?, None),
         };
-        Ok::<_, std::io::Error>((g, link::detect(), taken))
+        Ok::<_, std::io::Error>((g, link::detect(&off), taken))
     });
     let (gathered, my_link, port_taken) = unless_cancelled(gathering, cancelled)
         .await?
         .map_err(|e| e.to_string())?
         .map_err(|e| gachi_lang::tr!("room.cant_open_network", e))?;
-    if let Some(port) = port_taken {
-        notice(app, gachi_lang::tr!("room.another_program_using", port));
+    if let Some((port, why)) = port_taken {
+        notice(app, fixed_port_notice(port, why));
     }
     Ok((gathered, my_link))
+}
+
+/// What the user is told when the fixed port could not be had and the room is entered on
+/// another one: by why the system refused it. In use (another program has it, or another
+/// gachi on this PC), not allowed (on Windows: the number lies in a range the system keeps
+/// for something else, a virtual machine's network for one, and no program has it), or
+/// anything else. It used to say "another program" for all of them, and in the second
+/// there is none to look for.
+pub(super) fn fixed_port_notice(port: u16, why: std::io::ErrorKind) -> String {
+    use std::io::ErrorKind;
+    match why {
+        ErrorKind::AddrInUse => gachi_lang::tr!("room.another_program_using", port),
+        ErrorKind::PermissionDenied => gachi_lang::tr!("room.fixed_port_reserved", port),
+        _ => gachi_lang::tr!("room.fixed_port_failed", port),
+    }
 }
 
 /// A new room: asks the connection server for a code and, while that request travels,
@@ -475,6 +494,7 @@ fn new_session(
         net,
         gate,
         cut_off: false,
+        same_port_told: false,
         rejoin_asked: false,
         room_state,
         me,
@@ -500,6 +520,7 @@ fn new_session(
         global_jitter: (settings.jitter_mode == "manual").then_some(settings.jitter_packets),
         jitter_worth: jitter_worth(settings),
         show_nearby: settings.show_nearby,
+        adapters_off: settings.adapters_off.clone(),
         announced_in_ms: 0.0,
         safety: Arc::default(),
         cb_seen: (0, 0),
@@ -606,7 +627,10 @@ pub(super) async fn ticker(app: AppHandle) {
                 tauri::async_runtime::spawn(reopen_after_check(app.clone(), changed));
             }
             // (asks Windows for its network cards: a few ms)
-            tokio::task::block_in_place(|| s.recheck_link());
+            tokio::task::block_in_place(|| {
+                s.recheck_link();
+                s.refresh_adapters_off();
+            });
             s.send_link_reports();
             // the device's real buffer is known once its callbacks ran: tell the room
             // (not always what was asked for)

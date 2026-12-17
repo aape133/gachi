@@ -234,9 +234,9 @@ impl Session {
     }
 
     /// Someone has new addresses to be reached at.
-    fn on_candidates(&mut self, from: PeerId, mut addrs: Vec<SocketAddr>) {
-        // as many as when it joined: we send a few packets to each
-        addrs.truncate(MAX_CANDIDATES);
+    fn on_candidates(&mut self, from: PeerId, addrs: Vec<SocketAddr>) {
+        // as many as when it joined, and of the same kind: we send a few packets to each
+        let addrs = clip_candidates(addrs);
         if let Some(p) = self.peers.get(&from) {
             if let Some(key) = peer_key(&p.info) {
                 let token = p.info.token;
@@ -283,6 +283,26 @@ impl Session {
         // the host brings a newcomer's metronome in step
         if let (true, Some(m)) = (self.is_host, self.metronome) {
             self.send_to(id, &self.metro_msg(&m, true, self.me));
+        }
+        self.tell_of_a_shared_port(app, id);
+    }
+
+    /// Someone behind our router is on the port we are on (the fixed port, at the same
+    /// number on both PCs): one of the two is then hard to reach for people elsewhere.
+    /// Said once in a room; nothing said it before.
+    fn tell_of_a_shared_port(&mut self, app: &AppHandle, id: PeerId) {
+        let Some(p) = self.peers.get(&id).filter(|_| !self.same_port_told) else {
+            return;
+        };
+        let (mine, theirs) = (&self.my_candidates, &p.info.candidates);
+        if let Some(port) = crate::diagnose::shared_port_behind_one_router(mine, theirs) {
+            self.same_port_told = true;
+            tracing::warn!(id, port, "someone behind our router uses the port we use");
+            let name = &p.info.profile.name;
+            notice(
+                app,
+                gachi_lang::tr!("room.same_port_one_router", name, port),
+            );
         }
     }
 
@@ -354,11 +374,13 @@ impl Session {
             &self.my_candidates,
         );
         let them = crate::diagnose::Side::new(p.info.nat, &p.info.candidates);
-        tracing::info!(id, mine = ?me.nat, theirs = ?them.nat, "no direct path");
-        Some(crate::diagnose::no_direct_path(
-            &me,
-            &them,
-            &p.info.profile.name,
-        ))
+        tracing::info!(id, mine = ?me.nat, theirs = ?them.nat, off = self.adapters_off.len(), "no direct path");
+        let why = crate::diagnose::no_direct_path(&me, &them, &p.info.profile.name);
+        // (a way there may be: through an adapter the settings leave out)
+        Some(if self.adapters_off.is_empty() {
+            why
+        } else {
+            format!("{why} {}", gachi_lang::tr!("direct.adapters_off"))
+        })
     }
 }

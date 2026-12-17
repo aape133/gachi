@@ -96,6 +96,9 @@ pub struct PeerEntry {
     pub auto_ms: f32,
     pub raised_at: Instant,
     pub lowered_at: Instant,
+    /// the packets the delay shown counts as waiting, while that is not the target (see
+    /// `tuning::shown_waiting`)
+    pub waiting: Option<f32>,
     /// the stream has been measured since it (re)started: the target followed the
     /// measurement directly once
     pub settled: bool,
@@ -149,6 +152,9 @@ pub struct Session {
     /// on without us: we do not become its host, do not touch its code, and ask the UI to
     /// join again (`rejoin_asked`: once).
     pub cut_off: bool,
+    /// said in this room: someone behind our router uses the port we use (see
+    /// `diagnose::shared_port_behind_one_router`)
+    same_port_told: bool,
     rejoin_asked: bool,
     /// code, size, password, host key… (the host's word; shared in the room)
     pub room_state: RoomState,
@@ -188,6 +194,8 @@ pub struct Session {
     jitter_worth: f32,
     /// host: list the room for people on the same network (settings: showNearby)
     pub show_nearby: bool,
+    /// the network adapters not connected through (settings: adaptersOff)
+    adapters_off: Vec<String>,
     /// the input buffer (ms) we last told the room
     announced_in_ms: f32,
     /// audio callback counts at the last health check (to notice a stalled device)

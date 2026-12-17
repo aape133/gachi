@@ -66,7 +66,7 @@
               <button class="ibtn sm nearby-refresh" id="nearby-refresh" type="button" title="Refresh" data-icon="refresh" data-i18n-title="home.refresh" data-i18n-aria="home.refresh"></button>
             </div>
             <div class="nearby-list" id="nearby-list"></div>
-            <p class="nearby-empty" id="nearby-empty"><span data-i18n="home.rooms_open_same">Rooms open on the same router show up here</span>. <span data-i18n="home.dont_see_room">Don't see a room that was just made? Press refresh</span></p>
+            <p class="nearby-empty" id="nearby-empty" data-i18n="home.rooms_open_same">Rooms open on the same router show up here. Don't see a room that was just made? Click Refresh.</p>
           </div>
         </section>
 
@@ -137,7 +137,7 @@
               <button class="ibtn sm" id="bpm-inc" title="BPM +1" aria-label="BPM +1" data-icon="plus"></button>
             </div>
           </div>
-          <div class="menu-row"><span class="label" data-i18n="room.time">Time</span>
+          <div class="menu-row"><span class="label" data-i18n="room.time">Time signature</span>
             <div class="seg mono" id="metro-sig" title="The first beat is accented" data-i18n-title="room.first_beat_accented">
               <button data-v="2">2/4</button><button data-v="3">3/4</button><button data-v="4">4/4</button><button data-v="6">6/8</button>
             </div>
@@ -377,7 +377,7 @@
             <p class="note" data-i18n="settings.when_host_room">People on the same router see your room.</p>
           </div>
           <details class="fold" id="net-advanced">
-            <summary><span class="fold-title" data-i18n="settings.advanced">Advanced</span><span class="fold-hint"><span data-i18n="settings.jitter_buffer">Jitter buffer</span> · <span data-i18n="settings.packet_size">Packet size</span> · <span data-i18n="settings.encryption">Encryption</span> · <span data-i18n="settings.fixed_port">Fixed port</span></span><span class="fold-chev" data-icon="chevron-down"></span></summary>
+            <summary><span class="fold-title" data-i18n="settings.advanced">Advanced</span><span class="fold-hint"><span data-i18n="settings.jitter_buffer">Jitter buffer</span> · <span data-i18n="settings.packet_size">Packet size</span> · <span data-i18n="settings.encryption">Encryption</span> · <span data-i18n="settings.fixed_port">Fixed port</span> · <span data-i18n="settings.adapters">Network adapters</span></span><span class="fold-chev" data-icon="chevron-down"></span></summary>
           <div class="form">
             <span class="k" data-i18n="settings.jitter_buffer">Jitter buffer</span>
             <div class="v">
@@ -398,6 +398,13 @@
               <input class="input num" id="set-port" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" style="width:84px" aria-label="UDP port (1024–65535)" data-i18n-aria="settings.udp_port_1024" hidden>
             </div>
             <p class="note" data-i18n-html="settings.turn_when_router">Turn this on when your router has no UPnP.</p>
+            <span class="k top" data-i18n="settings.adapters">Network adapters</span>
+            <div class="v adapters">
+              <div class="adapter-list" id="set-adapters" role="group" aria-label="Network adapters" data-i18n-aria="settings.adapters"></div>
+              <button class="ibtn sm adapters-refresh" id="adapters-refresh" type="button" title="Refresh" data-icon="refresh" data-i18n-title="home.refresh" data-i18n-aria="home.refresh"></button>
+            </div>
+            <p class="note" data-i18n="settings.adapters_note">gachi does not connect through an adapter you turn off.</p>
+            <p class="note warn" id="adapters-warn" role="status" hidden></p>
           </div>
           </details>
         </div>

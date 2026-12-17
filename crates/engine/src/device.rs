@@ -413,6 +413,49 @@ pub(crate) fn find_device(
     }
 }
 
+/// Which of the two drivers found serves both directions (see [`one_driver`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OneDriver {
+    /// the one the input was found on (nearly always: the output was found on it too)
+    Input,
+    /// the one the output was found on
+    Output,
+}
+
+/// The one driver to open. One ASIO driver serves both directions and only one can be
+/// loaded at a time, but each direction is looked for by itself, falling back to the first
+/// driver that has it (see [`find_device`]): `input` is the driver the input was found on
+/// and whether it has outputs too, `output` the one the output was found on and whether it
+/// has inputs too; `named` is the driver the settings name, if any.
+///
+/// With a driver of one direction only (a DAC's: outputs alone) listed before the
+/// interface, "the first driver" was the interface for the input and the DAC for the
+/// output: two drivers, and nothing opened until a device was chosen by name. It is the
+/// first one that has both. Chosen by name, a one-way driver borrowed the direction it
+/// lacks from another in the same way, and failed with whatever the second driver's
+/// loading said: now it says what is missing.
+pub(crate) fn one_driver(
+    named: Option<&str>,
+    input: Option<(&str, bool)>,
+    output: Option<(&str, bool)>,
+) -> Result<OneDriver, crate::EngineError> {
+    use crate::EngineError::{NoDevice, NoInputs, NoOutputs};
+    let named = named.filter(|n| !n.is_empty());
+    match (input, output) {
+        (None, None) => Err(NoDevice("input")),
+        (None, Some(_)) => Err(NoInputs),
+        (Some(_), None) => Err(NoOutputs),
+        (Some((i, _)), Some((o, _))) if i == o => Ok(OneDriver::Input),
+        // the one named is there, with one direction only
+        (Some(_), Some((o, _))) if named == Some(o) => Err(NoInputs),
+        (Some((i, _)), Some(_)) if named == Some(i) => Err(NoOutputs),
+        // none named, or the one named is not there: the first that has both
+        (Some((_, true)), Some(_)) => Ok(OneDriver::Input),
+        (Some(_), Some((_, true))) => Ok(OneDriver::Output),
+        (Some(_), Some(_)) => Err(NoOutputs),
+    }
+}
+
 /// The system's own code page (`CP_ACP`): what a driver writes its names in.
 #[cfg(all(windows, feature = "asio"))]
 const CP_SYSTEM: u32 = 0;
@@ -491,6 +534,40 @@ mod tests {
         assert!(while_open(&Some((Vec::new(), 0))).is_none(), "listed none");
         let found = while_open(&Some((vec![driver], 2))).expect("listed one");
         assert_eq!((found.0.len(), found.1), (1, 2));
+    }
+
+    /// One driver for both directions: the one named when it has both, the first that has
+    /// both when none is named (a DAC's driver, outputs alone, may come before the
+    /// interface's), and a named one with one direction only is told as that, not opened
+    /// together with another.
+    #[test]
+    fn one_driver_serves_both_directions() {
+        use crate::EngineError::{NoDevice, NoInputs, NoOutputs};
+        let pick = |named, i, o| one_driver(named, i, o).map_err(|e| e.to_string());
+        let err = |e: crate::EngineError| Err(e.to_string());
+        // the usual: the interface, named or the first
+        let both = Some(("Interface", true));
+        assert_eq!(pick(Some("Interface"), both, both), Ok(OneDriver::Input));
+        assert_eq!(pick(None, both, both), Ok(OneDriver::Input));
+        assert_eq!(pick(Some(""), both, both), Ok(OneDriver::Input));
+        // a DAC's driver before the interface, none named: the interface for both
+        let dac = Some(("DAC", false));
+        assert_eq!(pick(None, both, dac), Ok(OneDriver::Input));
+        assert_eq!(pick(Some(""), both, dac), Ok(OneDriver::Input));
+        // (and one with inputs alone before it)
+        let mic = Some(("Mic", false));
+        assert_eq!(pick(None, mic, both), Ok(OneDriver::Output));
+        // the one named is gone (unplugged, its driver removed): the first with both
+        assert_eq!(pick(Some("Gone"), both, dac), Ok(OneDriver::Input));
+        // the DAC by name: it has no inputs, and the interface's are not borrowed
+        assert_eq!(pick(Some("DAC"), both, dac), err(NoInputs));
+        assert_eq!(pick(Some("Mic"), mic, both), err(NoOutputs));
+        // no driver with both, or with one direction, or none at all
+        assert_eq!(pick(None, mic, dac), err(NoOutputs));
+        assert_eq!(pick(None, None, dac), err(NoInputs));
+        assert_eq!(pick(Some("DAC"), None, dac), err(NoInputs));
+        assert_eq!(pick(None, mic, None), err(NoOutputs));
+        assert_eq!(pick(None, None, None), err(NoDevice("input")));
     }
 
     /// The last listing is free while the drivers are asked (one that hangs there must not

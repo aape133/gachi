@@ -5,14 +5,55 @@
 //! (`::ffff:1.2.3.4`). Everything outside this module sees plain addresses: we map on the
 //! way out and unmap on the way in, so comparing routes just works.
 
+use arc_swap::ArcSwap;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct Sock {
     inner: UdpSocket,
     v6: bool,
+    /// the addresses sent to from an address of ours other than the system's pick
+    from: Arc<Sources>,
+}
+
+/// An address of ours to send from, and the network adapter it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub ip: IpAddr,
+    /// the adapter's number in the system (0: whichever has the address)
+    pub index: u32,
+}
+
+/// The addresses a socket does not leave to the system how it reaches: each with the
+/// address of ours, and the adapter, to send from. The system sends through the adapter
+/// its routes put first. With that one unticked in the settings and another one that
+/// leads there as well, nothing was sent at all (see `adapters::Paths`, which keeps this
+/// list). Read at every send, the audio callback's among them: no lock, and with nothing
+/// listed, as nearly always, one flag and no more.
+#[derive(Default)]
+pub struct Sources {
+    any: AtomicBool,
+    list: ArcSwap<Vec<(IpAddr, Source)>>,
+}
+
+impl Sources {
+    pub(crate) fn set(&self, list: Vec<(IpAddr, Source)>) {
+        let any = !list.is_empty();
+        self.list.store(Arc::new(list));
+        self.any.store(any, Ordering::Release);
+    }
+
+    /// The address of ours to send from toward `to`, where that is not the system's pick.
+    pub fn toward(&self, to: IpAddr) -> Option<Source> {
+        if !self.any.load(Ordering::Acquire) {
+            return None;
+        }
+        (self.list.load().iter().find(|(at, _)| *at == to)).map(|(_, from)| *from)
+    }
 }
 
 /// In this crate's own tests sockets are opened on this PC's loopback address only: Windows
@@ -67,6 +108,7 @@ impl Sock {
                 Ok(Self {
                     inner: s.into(),
                     v6: false,
+                    from: Arc::default(),
                 })
             }
         }
@@ -80,6 +122,7 @@ impl Sock {
         Ok(Self {
             inner: s.into(),
             v6: true,
+            from: Arc::default(),
         })
     }
 
@@ -89,6 +132,12 @@ impl Sock {
 
     pub fn port(&self) -> u16 {
         self.inner.local_addr().map(|a| a.port()).unwrap_or(0)
+    }
+
+    /// The addresses this socket sends to from an address of ours it is told (see
+    /// [`Sources`]): the list to fill.
+    pub fn sources(&self) -> Arc<Sources> {
+        self.from.clone()
     }
 
     pub fn send_to(&self, buf: &[u8], addr: SocketAddr) -> io::Result<usize> {
@@ -104,6 +153,36 @@ impl Sock {
             }
             (_, a) => a,
         };
+        match self.from.toward(addr.ip()) {
+            Some(from) if from.ip.is_ipv4() == addr.is_ipv4() => self.send_from(buf, to, from),
+            _ => self.inner.send_to(buf, to),
+        }
+    }
+
+    /// As [`send_to`](Self::send_to), from the address `from` of ours and through its
+    /// adapter: the datagram carries both to the system (`IP_PKTINFO`, `IPV6_PKTINFO`),
+    /// which picks them by its routes else. On the socket for both IPv4 and IPv6, an
+    /// IPv4 address goes with the IPv4 one, as on a socket for IPv4 alone. Checked on
+    /// Windows 11, on a PC with a cable and Wi-Fi to one router (the test by hand in
+    /// `adapters`, which reads how many datagrams each adapter sent): of 200 told Wi-Fi,
+    /// 200 left through it, to the router's network and toward the internet alike; left
+    /// to the system, all left through the cable and none through Wi-Fi. IPv6 not
+    /// checked.
+    #[cfg(windows)]
+    fn send_from(&self, buf: &[u8], to: SocketAddr, from: Source) -> io::Result<usize> {
+        let (control, len) = pktinfo(from);
+        let to = socket2::SockAddr::from(to);
+        let bufs = [io::IoSlice::new(buf)];
+        let msg = socket2::MsgHdr::new()
+            .with_addr(&to)
+            .with_buffers(&bufs)
+            .with_control(&control.0[..len]);
+        socket2::SockRef::from(&self.inner).sendmsg(&msg, 0)
+    }
+
+    /// (Elsewhere the system's routes are left as they are.)
+    #[cfg(not(windows))]
+    fn send_from(&self, buf: &[u8], to: SocketAddr, _from: Source) -> io::Result<usize> {
         self.inner.send_to(buf, to)
     }
 
@@ -191,6 +270,42 @@ fn tune(s: &Socket, v6: bool) {
     }
 }
 
+/// Room for one control message that names an address and an adapter (see [`pktinfo`]).
+#[cfg(windows)]
+#[repr(C, align(8))]
+struct Control([u8; 40]);
+
+/// The control message that has a datagram sent from `from`, as the system reads it: a
+/// header (the length of header and data, the level, the type: `WSACMSGHDR`), then, at
+/// the next multiple of a pointer's size, the address as it goes on the wire and the
+/// adapter's number (`in_pktinfo`, `in6_pktinfo`). With it, how much of the room is used.
+#[cfg(windows)]
+fn pktinfo(from: Source) -> (Control, usize) {
+    use windows_sys::Win32::Networking::WinSock::{
+        IPPROTO_IP, IPPROTO_IPV6, IPV6_PKTINFO, IP_PKTINFO,
+    };
+    const WORD: usize = std::mem::size_of::<usize>();
+    const HEAD: usize = (WORD + 8).div_ceil(WORD) * WORD;
+    let mut room = Control([0; 40]);
+    let mut put = |at: usize, bytes: &[u8]| room.0[at..at + bytes.len()].copy_from_slice(bytes);
+    let (level, kind, address) = match from.ip {
+        IpAddr::V4(ip) => {
+            put(HEAD, &ip.octets());
+            (IPPROTO_IP, IP_PKTINFO, 4)
+        }
+        IpAddr::V6(ip) => {
+            put(HEAD, &ip.octets());
+            (IPPROTO_IPV6, IPV6_PKTINFO, 16)
+        }
+    };
+    put(HEAD + address, &from.index.to_ne_bytes());
+    let data = address + 4;
+    put(0, &(HEAD + data).to_ne_bytes());
+    put(WORD, &level.to_ne_bytes());
+    put(WORD + 4, &kind.to_ne_bytes());
+    (room, HEAD + data.div_ceil(WORD) * WORD)
+}
+
 /// `::ffff:1.2.3.4` → `1.2.3.4`.
 pub fn canonical(a: SocketAddr) -> SocketAddr {
     match a {
@@ -202,36 +317,6 @@ pub fn canonical(a: SocketAddr) -> SocketAddr {
     }
 }
 
-/// The IPv4 addresses of this machine's other network adapters (up, not loopback or
-/// link-local), besides `main`: a second network card, or a VPN both players are on
-/// (Tailscale, ZeroTier, Hamachi, a company VPN). Two people whose routers do not let them
-/// through to each other can still meet there.
-pub fn other_ipv4s(main: Option<IpAddr>) -> Vec<Ipv4Addr> {
-    let mut out: Vec<Ipv4Addr> = Vec::new();
-    for i in netdev::get_interfaces() {
-        if !i.is_up() || i.is_loopback() {
-            continue;
-        }
-        for n in &i.ipv4 {
-            let ip = n.addr();
-            if ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || Some(IpAddr::V4(ip)) == main
-                || out.contains(&ip)
-            {
-                continue;
-            }
-            out.push(ip);
-        }
-    }
-    out.truncate(MAX_OTHER);
-    out
-}
-
-/// At most this many extra adapter addresses are announced (peers knock on each).
-pub const MAX_OTHER: usize = 2;
-
 /// Our global IPv6 address, if this machine has IPv6 internet. (UDP `connect` sends nothing;
 /// it only asks the OS which source address it would use.)
 pub fn global_ipv6() -> Option<Ipv6Addr> {
@@ -241,14 +326,19 @@ pub fn global_ipv6() -> Option<Ipv6Addr> {
         return None;
     };
     let ip = *local.ip();
-    let seg0 = ip.segments()[0];
-    // global unicast is 2000::/3 (excludes link-local fe80::/10, ULA fc00::/7, loopback)
-    ((seg0 & 0xe000) == 0x2000).then_some(ip)
+    is_global_v6(ip).then_some(ip)
+}
+
+/// An IPv6 address on the internet: global unicast is 2000::/3 (not link-local fe80::/10,
+/// ULA fc00::/7, loopback).
+pub(crate) fn is_global_v6(ip: Ipv6Addr) -> bool {
+    (ip.segments()[0] & 0xe000) == 0x2000
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
 
     #[test]
     fn dual_stack_talks_to_ipv4_with_plain_addresses() {
@@ -271,6 +361,67 @@ mod tests {
         );
     }
 
+    /// A datagram to an address the socket is told a source for is sent with that source
+    /// handed to the system, and arrives; one to another address, or with nothing told,
+    /// goes as before. (On this PC's own address the system has nothing to choose: that
+    /// it goes out through the adapter told is looked at by hand, on a socket as the app
+    /// opens it. See `adapters::tests::goes_out_through_the_adapter_it_is_told`.)
+    #[test]
+    fn sends_from_the_address_it_is_told() {
+        let a = Sock::bind().unwrap();
+        let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+        b.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let to = b.local_addr().unwrap();
+        let from = |ip: &str, index| Source {
+            ip: ip.parse().unwrap(),
+            index,
+        };
+        let heard = |what: &[u8]| {
+            let mut buf = [0u8; 8];
+            let (n, from) = b.recv_from(&mut buf).unwrap();
+            assert_eq!((&buf[..n], from.port()), (what, a.port()));
+        };
+        a.sources().set(vec![(to.ip(), from("127.0.0.1", 0))]);
+        assert_eq!(a.sources().toward(to.ip()), Some(from("127.0.0.1", 0)));
+        a.send_to(b"hi", to).unwrap();
+        heard(b"hi");
+        // (another address than the one listed: as the system has it)
+        let other = "192.0.2.9".parse().unwrap();
+        a.sources().set(vec![(other, from("192.0.2.1", 0))]);
+        assert_eq!(a.sources().toward(to.ip()), None);
+        a.send_to(b"yo", to).unwrap();
+        heard(b"yo");
+        // (an IPv6 address to send from does not go with an IPv4 one to send to)
+        a.sources().set(vec![(to.ip(), from("2001:db8::7", 0))]);
+        a.send_to(b"v4", to).unwrap();
+        heard(b"v4");
+        a.sources().set(Vec::new());
+        a.send_to(b"ok", to).unwrap();
+        heard(b"ok");
+    }
+
+    /// The control message is laid out as the system reads it.
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn the_source_goes_with_the_datagram_as_the_system_reads_it() {
+        let (room, len) = pktinfo(Source {
+            ip: "192.168.0.7".parse().unwrap(),
+            index: 12,
+        });
+        let mut want = vec![24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 0, 0, 0];
+        want.extend([192, 168, 0, 7, 12, 0, 0, 0]);
+        assert_eq!(&room.0[..len], &want[..]);
+        let (room, len) = pktinfo(Source {
+            ip: "2001:db8::7".parse().unwrap(),
+            index: 5,
+        });
+        let mut want = vec![36, 0, 0, 0, 0, 0, 0, 0, 41, 0, 0, 0, 19, 0, 0, 0];
+        want.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]);
+        // (the adapter, and the message filled up to a multiple of eight)
+        want.extend([5, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&room.0[..len], &want[..]);
+    }
+
     #[test]
     fn canonical_unmaps() {
         let mapped: SocketAddr = "[::ffff:10.0.0.1]:5000".parse().unwrap();
@@ -289,7 +440,13 @@ mod tests {
         let a = Sock::bind_on(free).expect("the port just freed");
         assert_eq!(a.port(), free);
         let again = Sock::bind_on(free);
-        assert!(again.is_err(), "a second socket on the same port");
+        // (the kind the app tells "another program has it" by: one the system keeps for
+        // something else is refused another way)
+        assert_eq!(
+            again.err().map(|e| e.kind()),
+            Some(io::ErrorKind::AddrInUse),
+            "a second socket on the same port"
+        );
     }
 
     /// A non-blocking socket waits for a datagram in `wait_readable`: no longer than asked

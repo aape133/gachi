@@ -49,6 +49,7 @@ Volume, pan, mute and solo per person, input channel choice
 - On devices with more than two outputs, pick the output pair (1/2, 3/4 …) the mix goes to: next to the master volume and in Settings → Audio, without a dropout when changed. With VST® link the DAW decides the output.
 - Meters per person and per input channel. When the sound hits full scale, the end of the meter shows red for a second.
 - In **Channel signal** in Settings → Audio, make a sound and a bar rises on the channel the signal comes in on. Don't pick a loopback whose bar rises with the test tone: that channel carries this app's output (the others' sound) back in, and they would hear themselves. If that happens, the app tells you.
+- On a big interface with dozens of inputs and outputs, every channel (up to the 256th) can be chosen, and each has its signal bar. In a long list, type a number or a name while it is open to go to that channel (43, say).
 
 ## Latency and connection
 
@@ -56,7 +57,7 @@ Where the latency comes from, at a glance
 
 - Per person, where the latency comes from (their input, the network, the jitter buffer, your output).
 - Connection path (IPv4 / IPv6), round trip, packet loss, wired / Wi-Fi, and the format of the sound they send (bits, sample rate, mono / stereo, packet size).
-- The network check in Settings: whether direct connections come easily here, and whether the router can open a port.
+- The network check in Settings: whether direct connections come easily here, and whether the router can open a port. With two routers in a row, or a provider that shares one public address among customers, it says that an opened port doesn't reach the outside. The network status on the home screen is the same check, and it is run again when the PC's network changes (another Wi-Fi, a cable pulled out, a VPN turned on).
 
 ## Connection
 
@@ -64,7 +65,8 @@ Direct connections, ports opened automatically, reconnecting after a drop
 
 - Direct connections only. gachi tries LAN, public IPv4, IPv6 and VPN adapter addresses at once and keeps the most direct path.
 - If the router has UPnP or NAT-PMP, the port is opened automatically.
-- If the router has no UPnP or it's off, turn on **Fixed port** in Settings → Network → Advanced (24620 by default) and forward that **UDP** port to this PC's address on the router's admin page. Each PC on the same router needs a different number. Applies from the next room you enter. Behind company or school networks, or a carrier's shared address, forwarding isn't possible.
+- If the router has no UPnP or it's off, turn on **Fixed port** in Settings → Network → Advanced (24620 by default) and forward that **UDP** port to this PC's address on the router's admin page. Each PC on the same router needs a different number (when two PCs with the same number meet in a room, the room says so). Applies from the next room you enter. Behind company or school networks, or a carrier's shared address, forwarding isn't possible.
+- If you don't want connections to go through a VPN or virtual adapter such as Tailscale, uncheck that adapter in the **Network adapters** list in Settings → Network → Advanced. gachi doesn't tell the room that adapter's address, and doesn't send or accept anything on a path Windows routes through it. Applies at once, in a room too. **Connection status** in Settings → Network is checked through the checked adapters only. A VPN that is off is listed too when its adapter stays in Windows, so you can uncheck it before turning it on. The list is read again every 3 seconds while you are looking at it, so a VPN you start after opening the settings shows up by itself; the refresh button beside the list reads it at once. When the adapter Windows would pick is unchecked and another checked adapter leads to the same place, gachi sends through that one: on a PC with a cable and Wi-Fi to the same router, unchecking the cable connects over Wi-Fi. The router's port isn't opened automatically then. With no other adapter that leads there, nothing connects that way.
 - When the network changes (Wi-Fi ↔ wired, a new IP), connections are picked up again, and when your internet comes back after dropping, you're put back in the room automatically.
 - When a direct connection to someone fails, the app says why and what helps (a mobile hotspot or company network, a network that blocks UDP, a PC firewall and so on).
 

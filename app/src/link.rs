@@ -11,8 +11,10 @@ use std::net::IpAddr;
 /// (to the room's server and the others). Under a VPN or another adapter that is no card
 /// of its own, the cards beneath it that have a way out: all Wi-Fi is Wi-Fi, all cable is
 /// wired. Needs no answer from anywhere (nothing is sent), so it works without STUN too.
-pub fn detect() -> Link {
-    let ip = gachi_net::lan_ip_now();
+/// `off`: the adapters unticked in the settings. With the card the system goes out through
+/// among them, the one gachi goes out through in its place (see `gachi_net::adapters`).
+pub fn detect(off: &[String]) -> Link {
+    let ip = gachi_net::lan_ip_in_use(off).or_else(gachi_net::lan_ip_now);
     let cards: Vec<Card> = netdev::get_interfaces().iter().map(Card::of).collect();
     kind(ip, &cards)
 }
@@ -95,7 +97,7 @@ mod tests {
     fn detects_without_panicking() {
         // UDP connect sends nothing; this only asks the OS which interface it would use
         let t = std::time::Instant::now();
-        let link = detect();
+        let link = detect(&[]);
         println!("link = {} ({:?})", label(link), t.elapsed());
     }
 

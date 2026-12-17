@@ -36,6 +36,8 @@ impl Receiver {
                 }
                 Ctl::SetRedundancy { id, on } => self.set_redundancy(id, on),
                 Ctl::RemovePeer(id) => self.remove_peer(id),
+                Ctl::Adapters { off, ips, on } => self.set_adapters(off, ips, on),
+                Ctl::RouterPort { lan, public } => self.router_port_mapped(lan, public),
                 Ctl::Goodbye => {
                     self.say_bye();
                     self.done = true;
@@ -73,8 +75,13 @@ impl Receiver {
         let Some(p) = self.peers.get_mut(&id) else {
             return;
         };
-        let changed = p.candidates != addrs;
-        p.candidates = addrs;
+        // (whatever it says: we send only where one PC can be)
+        let addrs: Vec<SocketAddr> = (addrs.into_iter())
+            .filter(|a| crate::may_be_a_peer(*a))
+            .collect();
+        let changed = p.offered != addrs;
+        p.candidates = self.paths.allowed(&addrs);
+        p.offered = addrs;
         p.token = Some(token);
         p.failed = false;
         if p.route.is_none() {
@@ -144,6 +151,46 @@ impl Receiver {
         true
     }
 
+    /// The network adapters turned off in the settings, and their addresses now (see
+    /// `crate::adapters`): the same as before, or changed (in the settings, or one of them
+    /// came up or went). Changed: the peers' paths are looked at again, and with another
+    /// list of adapters, the room is told which of our addresses are left.
+    pub(super) fn set_adapters(
+        &mut self,
+        off: Vec<String>,
+        ips: Vec<IpAddr>,
+        on: Vec<crate::adapters::InUse>,
+    ) {
+        let other_list = self.paths.off() != off;
+        if !self.paths.set(off, ips, on) {
+            return;
+        }
+        tracing::info!(
+            off = ?self.paths.off(),
+            here = self.paths.any_off(),
+            "network adapters turned off"
+        );
+        self.recheck_paths(true);
+        self.want_router_port();
+        if other_list {
+            self.ask_public_and_announce(Instant::now());
+        }
+    }
+
+    /// The router maps our port, asked while our address on its network was `lan`: the
+    /// room is told the public address it leads from, with the ones it has. Not one asked
+    /// for on a network we have left since: that leads to an address no longer ours.
+    pub(super) fn router_port_mapped(&mut self, lan: IpAddr, public: SocketAddr) {
+        if self.router_lan.get() != Some(lan) {
+            return;
+        }
+        self.router = Some(public);
+        if !self.told.contains(&public) {
+            self.told.push(public);
+            let _ = self.events.send(NetEvent::Candidates(self.told.clone()));
+        }
+    }
+
     pub(super) fn set_redundancy(&mut self, id: PeerId, on: bool) {
         if let Some(p) = self.peers.get_mut(&id) {
             if p.redundant != on {
@@ -177,6 +224,67 @@ impl Receiver {
                     self.send_to_peer(route, id, &out[..n]);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::super::router_tests::receiver;
+    use super::*;
+
+    /// Of the addresses a peer says it is at, we knock where one PC can be and nowhere
+    /// else. (All of them were knocked at: a member could have the room send to the
+    /// devices on each member's own network that listen to a multicast address.)
+    #[test]
+    fn a_peer_is_looked_for_only_where_one_pc_can_be() {
+        let (mut r, _lan, _events) = receiver(&[]);
+        let (tx, _rx) = rtrb::RingBuffer::new(8);
+        r.add_peer(2, tx);
+        let at = |s: &str| -> SocketAddr { s.parse().unwrap() };
+        let real = [
+            at("203.0.113.9:40000"),
+            at("192.168.0.20:40000"),
+            at("100.72.1.20:40000"),
+            at("127.0.0.1:40000"),
+            at("[2001:db8::9]:40000"),
+            at("[fd00::9]:40000"),
+        ];
+        let not_one = [
+            at("239.255.255.250:1900"),
+            at("224.0.0.251:5353"),
+            at("255.255.255.255:40000"),
+            at("0.0.0.0:40000"),
+            at("203.0.113.9:0"),
+            at("[ff02::1]:40000"),
+            at("[ff02::fb]:5353"),
+            at("[::]:40000"),
+            at("[::ffff:224.0.0.251]:5353"),
+            at("[::ffff:255.255.255.255]:40000"),
+        ];
+        for a in real {
+            assert!(crate::may_be_a_peer(a), "{a}");
+        }
+        for a in not_one {
+            assert!(!crate::may_be_a_peer(a), "{a}");
+        }
+        // told in between each other, as a member would hide them
+        let told: Vec<SocketAddr> = (not_one.iter().zip(real.iter().cycle()))
+            .flat_map(|(n, r)| [*n, *r])
+            .collect();
+        let other = Identity::generate();
+        let key = crate::crypto::PeerKey {
+            public: other.public,
+            aes: true,
+        };
+        r.set_candidates(2, told, 7, key);
+        let p = &r.peers[&2];
+        assert!(!p.candidates.is_empty());
+        for a in &p.candidates {
+            assert!(real.contains(a), "knocking at {a}");
+        }
+        for a in &p.offered {
+            assert!(real.contains(a), "kept {a}");
         }
     }
 }
