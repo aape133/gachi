@@ -19,7 +19,7 @@
 <meta property="og:locale" content="ja_JP">
 <meta property="og:title" content="説明書 - gachi">
 <meta property="og:description" content="gachiのインストール方法と、ルーム、音、遅延、接続、セキュリティ、VST3プラグイン、録音がどう動くかをまとめた説明書です。">
-<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=4121354f11">
+<meta property="og:image" content="https://gachi.band/img/og-ja.png?v=c3d9de540e">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/ja/docs/">
@@ -87,15 +87,16 @@
       <section id="start">
         <div class="doc-title"><h2><a href="#start">はじめかた</a></h2><p>インストールから最初のルームまで</p></div>
         <div class="doc-body">
+<p>最初のセッションまで3ステップです。</p>
 <ol>
-<li><a href="https://github.com/aape133/gachi/releases/latest">最新リリース</a>から <code>gachi_&lt;バージョン&gt;_x64-setup.exe</code> をダウンロードしてインストールします。</li>
-<li>名前を決めて <strong>ルームを作る</strong> を押します。コードか招待リンクを友だちに送ります。</li>
-<li>友だちが <strong>参加する</strong> にコードを入れると、すぐにお互いの音が聞こえます。</li>
+<li><strong>インストール</strong>：<a href="https://github.com/aape133/gachi/releases/latest">最新リリース</a>から <code>gachi_&lt;バージョン&gt;_x64-setup.exe</code> をダウンロードして実行し、アプリの設定 → オーディオでオーディオインターフェイスを選びます。</li>
+<li><strong>ルームを作る</strong>：名前を決めて <strong>ルームを作る</strong> を押し、コードか招待リンクを友だちに送ります。</li>
+<li><strong>演奏する</strong>：友だちが <strong>参加する</strong> にコードを入れて入ると、すぐにお互いの音が聞こえます。</li>
 </ol>
 <h3>必要なもの</h3>
 <ul>
 <li>Windows 10 / 11（64ビット）</li>
-<li>ASIO®ドライバーのあるオーディオインターフェイス（VST接続ではDAWがデバイスを扱います）</li>
+<li>ASIO®ドライバーのあるオーディオインターフェイス。DAWと一緒に使うときは、DAWがデバイスを扱います。</li>
 <li>有線のインターネットをおすすめします。人数の多いルームでは、十分なアップロード速度が必要です。</li>
 </ul>
 <h3>DAWと一緒に使う</h3>
@@ -104,17 +105,17 @@
 <li>中の <code>gachi.vst3</code> フォルダーを丸ごと、DAWのVST3フォルダー（ふつうは <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>）に入れます。</li>
 <li>アプリの設定 → オーディオ → 接続方式で <strong>VST接続</strong> を選び、送りたいトラックのいちばん最後にgachiプラグインを挿します。</li>
 </ol>
-<p>アプリとプラグインは同じバージョンでそろえて使ってください。</p>
+<p>これでそのトラックの音がルームに届き、仲間の音も同じトラックから聞こえます。アプリとプラグインは同じバージョンでそろえて使ってください。</p>
         </div>
       </section>
       <section id="warning">
         <div class="doc-title"><h2><a href="#warning">インストール時に警告が出たら</a></h2><p>署名のないインストーラーとウイルス対策ソフトの警告</p></div>
         <div class="doc-body">
-<p>インストーラーにはコード署名がありません。</p>
+<p>インストーラーにコード署名がないために出る警告です。</p>
 <ul>
 <li>「WindowsによってPCが保護されました」と表示されたら、<strong>詳細情報 → 実行</strong> を押してください。</li>
 <li>一部のウイルス対策ソフトが、見慣れない署名なしのプログラムとして誤って検出することがあります（誤検知）。ソースはすべてGitHubで公開しています。インストーラーはGitHubのリリースからだけダウンロードしてください。</li>
-<li>リリースの <code>gachi_&lt;バージョン&gt;_SHA256SUMS.txt</code> に、インストーラーとプラグインのZIP、その中の <code>gachi.exe</code> とプラグインのDLLのSHA-256があります。ダウンロードしたファイルは、PowerShellの <code>Get-FileHash ファイル名</code> で確かめられます。</li>
+<li>ダウンロードしたファイルを確かめるには、PowerShellで <code>Get-FileHash ファイル名</code> を実行し、リリースの <code>gachi_&lt;バージョン&gt;_SHA256SUMS.txt</code> にある値と比べます。インストーラーとプラグインのZIP、その中の <code>gachi.exe</code> とプラグインのDLLのSHA-256が書いてあります。</li>
 <li>インストーラーの横にある <code>.sig</code> は、アプリ内アップデートが新しいインストーラーを確かめるための署名です。Windowsのコード署名とは別のものです。</li>
 </ul>
         </div>
@@ -220,6 +221,8 @@
 <li>オーディオインターフェイスのASIOドライバーは、1つのプログラムしか使えないことが多いです。DAWと一緒に使うときは、設定 → オーディオの接続方式で <strong>VST接続</strong> を選びます。するとDAWがオーディオインターフェイスを使い、gachiプラグインが音をやり取りします。サンプルレートとバッファはDAWの設定に従います。</li>
 <li>プラグインはリリースページから別に入手し、DAWのVST3フォルダー（通常は<code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>）に入れます。設定の接続方式の下にある <strong>プラグインを入手</strong> がそのページを開きます。</li>
 <li>送るトラックをグループトラックにまとめ、その最後に挿すと、その音がルームに送られ、ほかの人の音がその場で混ざって出てきます。1つのトラックの最後に挿しても大丈夫です。</li>
+<li>ほかの人の音は、人ごとに別々ではなく、1つに混ざって入ってきます。人ごとの音量と録音はgachiアプリで行います。メトロノームも一緒に聞こえます。</li>
+<li>自分の音はアプリまで往復せず、プラグインがすぐに鳴らします。ルームの <strong>モニター</strong> をオフにすると、自分にだけ聞こえなくなり、ルームにはそのまま届きます。</li>
 <li>DAWの遅延は増えません（同じブロックの中でやり取りします）。</li>
 <li>モノトラックとステレオトラックの両方に対応します。ファイルに書き出すときは、トラックの音だけを通します。</li>
 <li>プラグインを複数のトラックに挿すと、1つだけがルームに送り、ほかはトラックの音をそのまま通します。</li>
@@ -262,12 +265,11 @@
         <div class="doc-title"><h2><a href="#privacy">プライバシー</a></h2><p>何を保存し、何を残さないか</p></div>
         <div class="doc-body">
 <ul>
-<li>音とチャットはサーバーを通りません。</li>
-<li>接続サーバーは、誰が接続したかを保存しません。接続する瞬間には、接続サーバーとそれをホストするCloudflareがインターネット上のアドレス（IP）を見ることができます。</li>
-<li>アプリの画面に他の人のIPは表示されません。ただし音を直接やり取りするため、ネットワーク解析ツールを使えば同じルームの人のIPを確認できます。</li>
+<li>音とチャットは暗号化されてやり取りされ、サーバーを通りません。</li>
+<li>接続サーバーは最初にお互いをつなぐだけで、誰が接続したかを保存しません。接続する瞬間には、接続サーバーとそれをホストするCloudflareがインターネット上のアドレス（IP）を見ることができます。</li>
+<li>アプリの画面に他の人のIPは表示されません。ただし音を直接やり取りするため、ネットワーク解析ツールを使えば同じルームの人のIPを見ることができます。知らない人とセッションするときは、この点を覚えておいてください。</li>
 <li>ログファイルにはグローバルIPの最初の2つの部分だけを残し（<code>203.0.x.x</code>）、名前、ルームのパスワード、チャットの内容は残しません。</li>
-<li>プログラムを起動したとき、新しいバージョンが出ているかをGitHubに一度だけ問い合わせます。設定 → 一般でオフにできます。</li>
-<li>インストーラーをGitHubからダウンロードするのは、<strong>今すぐ更新</strong> を押したときだけです。</li>
+<li>アプリを起動したとき、新しいバージョンが出ているかをGitHubに問い合わせます。設定 → 一般でオフにできます。インストーラーをダウンロードするのは、<strong>今すぐ更新</strong> を押したときだけです。</li>
 </ul>
         </div>
       </section>

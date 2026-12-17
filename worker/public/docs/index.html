@@ -31,7 +31,7 @@
 <meta property="og:locale" content="ko_KR">
 <meta property="og:title" content="설명서 - gachi">
 <meta property="og:description" content="gachi의 설치 방법, 방과 소리, 지연, 연결, 보안, VST3 플러그인, 녹음이 어떻게 움직이는지 적은 설명서예요.">
-<meta property="og:image" content="https://gachi.band/img/og.png?v=fe8d58ea56">
+<meta property="og:image" content="https://gachi.band/img/og.png?v=9fa91124e8">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gachi.band/docs/">
@@ -99,34 +99,35 @@
       <section id="start">
         <div class="doc-title"><h2><a href="#start">시작하기</a></h2><p>설치하고 첫 방을 만들기까지</p></div>
         <div class="doc-body">
+<p>첫 합주까지 세 단계예요.</p>
 <ol>
-<li><a href="https://github.com/aape133/gachi/releases/latest">최신 릴리스</a>에서 <code>gachi_&lt;버전&gt;_x64-setup.exe</code>를 받아 설치해요.</li>
-<li>이름을 정하고 <strong>방 만들기</strong>를 눌러요. 코드나 초대 링크를 친구에게 보내요.</li>
-<li>친구가 <strong>참여하기</strong>에 코드를 넣으면 바로 서로의 소리가 들려요.</li>
+<li><strong>설치하기</strong>: <a href="https://github.com/aape133/gachi/releases/latest">최신 릴리스</a>에서 <code>gachi_&lt;버전&gt;_x64-setup.exe</code>를 받아 실행하고, 앱의 설정 → 오디오에서 오디오 인터페이스를 골라요.</li>
+<li><strong>방 만들기</strong>: 이름을 정하고 <strong>방 만들기</strong>를 누른 다음, 코드나 초대 링크를 친구에게 보내요.</li>
+<li><strong>연주하기</strong>: 친구가 <strong>참여하기</strong>에 코드를 넣고 들어오면 바로 서로의 소리가 들려요.</li>
 </ol>
 <h3>필요한 것</h3>
 <ul>
 <li>Windows 10 / 11 (64비트)</li>
-<li>ASIO® 드라이버가 있는 오디오 인터페이스 (VST 연결에서는 DAW가 장치를 다뤄요)</li>
+<li>ASIO® 드라이버가 있는 오디오 인터페이스. DAW와 함께 쓰면 DAW가 장치를 다뤄요.</li>
 <li>유선 인터넷을 권해요. 사람이 많은 방은 업로드 속도가 넉넉해야 해요.</li>
 </ul>
-<h3>DAW와 같이 쓰기</h3>
+<h3>DAW와 함께 쓰기</h3>
 <ol>
 <li><a href="https://github.com/aape133/gachi/releases/latest">최신 릴리스</a>에서 <code>gachi_&lt;버전&gt;_vst3.zip</code>을 받아 압축을 풀어요.</li>
 <li>안에 있는 <code>gachi.vst3</code> 폴더를 통째로 DAW의 VST3 폴더(보통 <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>)에 넣어요.</li>
 <li>앱의 설정 → 오디오 → 연결 방식에서 <strong>VST 연결</strong>을 고르고, 보낼 트랙의 맨 끝에 gachi 플러그인을 넣어요.</li>
 </ol>
-<p>앱과 플러그인은 같은 버전으로 맞춰 쓰는 게 좋아요.</p>
+<p>이제 그 트랙의 소리가 방으로 가고, 친구들 소리도 그 트랙에서 들려요. 앱과 플러그인은 같은 버전으로 맞춰 쓰는 게 좋아요.</p>
         </div>
       </section>
       <section id="warning">
         <div class="doc-title"><h2><a href="#warning">설치할 때 경고가 뜨면</a></h2><p>서명 없는 설치 파일과 백신 경고</p></div>
         <div class="doc-body">
-<p>설치 파일에 코드 서명이 없어요.</p>
+<p>설치 파일에 코드 서명이 없어서 나오는 경고예요.</p>
 <ul>
 <li>&quot;Windows의 PC 보호&quot; 창이 뜨면 <strong>추가 정보 → 실행</strong>을 눌러요.</li>
 <li>일부 백신이 처음 보는 서명 없는 프로그램이라서 잘못 판정할 수 있어요(오탐). 소스는 모두 GitHub에 공개돼 있어요. 설치 파일은 GitHub 릴리스에서만 받으세요.</li>
-<li>릴리스의 <code>gachi_&lt;버전&gt;_SHA256SUMS.txt</code>에 설치 파일과 플러그인 ZIP, 그 안의 <code>gachi.exe</code>와 플러그인 DLL의 SHA-256이 있어요. 받은 파일은 PowerShell에서 <code>Get-FileHash 파일이름</code>으로 맞는지 볼 수 있어요.</li>
+<li>받은 파일이 맞는지 확인하려면 PowerShell에서 <code>Get-FileHash 파일이름</code>을 실행하고, 릴리스의 <code>gachi_&lt;버전&gt;_SHA256SUMS.txt</code>에 적힌 값과 비교해요. 설치 파일과 플러그인 ZIP, 그 안의 <code>gachi.exe</code>와 플러그인 DLL의 SHA-256이 적혀 있어요.</li>
 <li>설치 파일 옆의 <code>.sig</code>는 앱 안 업데이트가 새 설치 파일을 확인할 때 쓰는 서명이에요. Windows의 코드 서명과는 달라요.</li>
 </ul>
         </div>
@@ -232,6 +233,8 @@
 <li>오디오 인터페이스의 ASIO 드라이버는 한 프로그램만 쓸 수 있는 경우가 많아요. DAW와 같이 쓸 때는 설정 → 오디오의 연결 방식에서 <strong>VST 연결</strong>을 골라요. 그러면 DAW가 오디오 인터페이스를 쓰고, gachi 플러그인이 소리를 주고받아요. 샘플레이트와 버퍼는 DAW 설정을 따라요.</li>
 <li>플러그인은 릴리스 페이지에서 따로 받아 DAW의 VST3 폴더(보통 <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>)에 넣어요. 설정의 연결 방식 아래 <strong>플러그인 받기</strong>가 그 페이지를 열어요.</li>
 <li>보낼 트랙들을 그룹 트랙으로 모으고 그 맨 끝에 넣으면 그 소리가 방으로 가고, 다른 사람 소리가 그 자리에서 섞여 나와요. 트랙 하나의 끝에 넣어도 돼요.</li>
+<li>다른 사람 소리는 사람마다 따로가 아니라 하나로 섞여서 들어와요. 사람별 볼륨과 녹음은 gachi 앱에서 해요. 메트로놈도 같이 들려요.</li>
+<li>내 소리는 앱까지 갔다 오지 않고 플러그인이 바로 들려줘요. 합주방의 <strong>모니터</strong>를 끄면 나에게만 안 들리고, 방에는 그대로 가요.</li>
 <li>DAW에 추가 지연을 만들지 않아요(같은 블록 안에서 주고받아요).</li>
 <li>모노 트랙과 스테레오 트랙을 모두 지원해요. 파일로 내보낼 때는 트랙 소리만 통과시켜요.</li>
 <li>플러그인을 여러 트랙에 넣으면 하나만 방으로 보내고, 나머지는 트랙 소리를 그대로 통과시켜요.</li>
@@ -274,12 +277,11 @@
         <div class="doc-title"><h2><a href="#privacy">개인정보</a></h2><p>무엇을 저장하고, 무엇을 남기지 않는지</p></div>
         <div class="doc-body">
 <ul>
-<li>소리와 채팅은 서버를 거치지 않아요.</li>
-<li>연결 서버는 누가 접속했는지 저장하지 않아요. 접속하는 순간에는 연결 서버와 이를 호스팅하는 Cloudflare가 인터넷 주소(IP)를 볼 수 있어요.</li>
-<li>앱 화면에는 다른 사람의 IP가 나오지 않아요. 다만 소리를 직접 주고받으므로, 네트워크 분석 도구를 쓰면 같은 방 사람의 IP를 확인할 수 있어요.</li>
+<li>소리와 채팅은 암호화돼서 오가고 서버를 거치지 않아요.</li>
+<li>연결 서버는 처음에 서로를 이어 주기만 하고, 누가 접속했는지 저장하지 않아요. 접속하는 순간에는 연결 서버와 이를 호스팅하는 Cloudflare가 인터넷 주소(IP)를 볼 수 있어요.</li>
+<li>앱 화면에는 다른 사람의 IP가 나오지 않아요. 다만 소리를 직접 주고받으므로, 네트워크 분석 도구를 쓰면 같은 방 사람의 IP를 볼 수 있어요. 모르는 사람과 합주할 때는 이 점을 기억해 주세요.</li>
 <li>로그 파일에는 공인 IP의 앞 두 부분만 남기고(<code>203.0.x.x</code>), 이름, 방 비밀번호, 채팅 내용은 남기지 않아요.</li>
-<li>프로그램을 켤 때 새 버전이 나왔는지 GitHub에 한 번 물어봐요. 설정 → 일반에서 끌 수 있어요.</li>
-<li><strong>지금 업데이트</strong>를 누를 때만 GitHub에서 설치 파일을 받아요.</li>
+<li>앱을 켤 때 새 버전이 나왔는지 GitHub에 물어봐요. 설정 → 일반에서 끌 수 있어요. 설치 파일은 <strong>지금 업데이트</strong>를 누를 때만 받아요.</li>
 </ul>
         </div>
       </section>

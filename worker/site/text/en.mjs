@@ -77,7 +77,7 @@ export default {
   dawTitle: 'Stay in your DAW',
   dawText: 'Put the gachi VST®3 plugin at the very end of a track and jam with the sound that comes out of your amp and effects. Your friends’ sound comes in at the same spot, and no delay is added to the DAW.',
   getVst: 'Get the VST3 plugin', howVst: 'How to use it',
-  dawTrack: 'Guitar track', dawSlots: ['Amp', 'Delay', 'Reverb'], dawOut: 'You, to the room', dawIn: 'Your friends, to the DAW',
+  dawTrack: 'Guitar track', dawSlots: ['Amp', 'Delay', 'Reverb'], dawOut: 'Your sound to the room', dawIn: 'Friends’ sound to the DAW',
   dawAlt: 'gachi in a narrow window with the list view: six people, one row each, with a level meter and a volume slider',
 
   startTitle: 'Three steps to your first jam',

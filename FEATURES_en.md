@@ -93,6 +93,8 @@ Jam without adding latency to the DAW
 - An audio interface's ASIO driver often allows only one program at a time. To play alongside a DAW, choose **VST link** under Connection in Settings → Audio. The DAW then uses the audio interface and the gachi plugin sends and receives the sound. Sample rate and buffer follow the DAW's settings.
 - Get the plugin separately from the releases page and put it in your DAW's VST3 folder (usually `C:\Program Files\Common Files\VST3`). **Get the plugin** under Connection in Settings opens that page.
 - Gather the tracks to send into a group track and put the plugin at its very end: that sound goes to the room, and the others' sound comes out mixed in right there. The end of a single track works too.
+- The others' sound comes in as one mix, not a track per person. Set each person's volume and record them in the gachi app. The metronome comes in with it.
+- Your own sound doesn't go to the app and back: the plugin plays it right away. Turn **Monitor** off in the room and only you stop hearing it; the room still gets it.
 - It adds no latency to the DAW (sound goes out and comes back within the same block).
 - Mono and stereo tracks both work. When exporting to a file, only the track's own sound passes through.
 - With the plugin on several tracks, only one sends to the room; the others pass their track's sound through unchanged.

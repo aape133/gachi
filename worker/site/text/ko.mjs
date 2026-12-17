@@ -2,7 +2,7 @@
 export default {
   lang: 'ko', locale: 'ko_KR', base: '/', og: '/img/og.png', currency: 'KRW',
   readme: 'README.md', features: 'FEATURES.md',
-  title: 'gachi - 각자의 방에서, 하나의 밴드로',
+  title: 'gachi - 멀리서도, 같이 합주해요',
   description: 'gachi(가치)는 인터넷으로 함께 연주하는 Windows용 합주 앱이에요. 소리는 서버를 거치지 않고 방 사람들에게 바로 가요. 무료 오픈소스(GPLv3)예요.',
   about: '인터넷으로 함께 연주하는 합주 앱. 소리는 서버를 거치지 않고 방 사람들에게 바로 가요.',
   alternateName: '가치',
@@ -14,7 +14,7 @@ export default {
   theme: '라이트/다크 모드 바꾸기', language: '언어 선택',
   download: '내려받기',
 
-  h1: ['각자의 방에서,', '하나의 밴드로'],
+  h1: ['멀리서도,', '같이'],
   lead: 'gachi(가치)는 인터넷으로 함께 연주하는 합주 앱이에요. 내 연주는 서버를 거치지 않고 친구들의 헤드폰으로 바로 가요.',
   downloadWin: 'Windows용 내려받기', openDocs: '설명서 보기',
   latest: '최신 버전', needs: ['Windows 10 / 11 (64비트)', 'ASIO® 오디오 인터페이스'],
@@ -77,7 +77,7 @@ export default {
   dawTitle: '쓰던 DAW에서 그대로',
   dawText: '트랙 맨 끝에 gachi VST®3 플러그인을 넣으면 앰프와 이펙트를 거친 소리로 합주해요. 친구들 소리도 그 자리로 들어오고, DAW에는 지연을 더하지 않아요.',
   getVst: 'VST3 플러그인 받기', howVst: '쓰는 방법',
-  dawTrack: '기타 트랙', dawSlots: ['앰프', '딜레이', '리버브'], dawOut: '내 연주가 방으로', dawIn: '친구들 소리가 DAW로',
+  dawTrack: '기타 트랙', dawSlots: ['앰프', '딜레이', '리버브'], dawOut: '내 소리가 방으로', dawIn: '친구들 소리가 DAW로',
   dawAlt: 'gachi를 좁은 창으로 줄인 목록 보기: 여섯 사람이 한 줄씩 있고, 줄마다 레벨 미터와 볼륨이 보여요',
 
   startTitle: '첫 합주까지 세 단계',

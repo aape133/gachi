@@ -6,11 +6,11 @@
 
 **Miles apart, jam together**
 
-An app for Windows for jamming with others over the internet.<br>
-Your sound goes straight to the others in the room, never through a server.<br>
+gachi is a Windows app for jamming with others over the internet.<br>
+What you play goes straight to your friends' headphones, never through a server.<br>
 Free and open source (GPLv3).
 
-**[Download](https://github.com/aape133/gachi/releases/latest)** &nbsp;·&nbsp; [Website](https://gachi.band/en/)
+**[Download](https://github.com/aape133/gachi/releases/latest)** &nbsp;·&nbsp; [Website](https://gachi.band/en/) &nbsp;·&nbsp; [Docs](https://gachi.band/en/docs/)
 
 [한국어](README.md) &nbsp;|&nbsp; **English** &nbsp;|&nbsp; [日本語](README_ja.md)
 
@@ -27,29 +27,58 @@ Free and open source (GPLv3).
 
 ## Features
 
-- **Direct connections**: sound and chat go straight between the people in the room (peer to peer), never through a server. 16- or 24-bit sound is sent as it is, uncompressed.
-- **A buffer that sets itself**: the jitter buffer follows how the connection behaves. For each person you see where the delay comes from.
-- **Up to 16 people**: join with a 6-character code, an invite link or a QR code. When the host leaves, the next person takes over.
-- **End-to-end encryption**: only the people in the room can open the sound and chat. The key exchange adds post-quantum cryptography (ML-KEM-768). Room passwords never go to the server.
-- **With your DAW**: put the VST®3 plugin at the end of a track and jam with the sound after your effects. It adds no delay to the DAW.
-- **Track-by-track recording**: one WAV or FLAC file per person, plus the mix as you heard it.
-- **Metronome**: the whole room hears the same beat.
-- **Updates in the app**: when a new version is out, one button downloads and installs it. Only files carrying gachi's signature are installed.
-- **한국어 · English · 日本語**
+When you play apart, delay is what you notice first. gachi keeps the path your sound takes short, and puts a number on the delay that's left.
 
-How it all works in detail is in [FEATURES_en.md](FEATURES_en.md).
+### Your sound skips the server
+
+The PCs of the people in the room send sound straight to each other (peer to peer). It is 16- or 24-bit and sent as it is, uncompressed. The connection server only helps you find each other at the start. Sound and chat never pass through it.
+
+### See where the delay comes from
+
+For each person, the delay is split into their device, the network, the buffer and your device. The buffer follows the connection and settles on the smallest size that doesn't drop out.
+
+### Only the room can hear you
+
+Sound and chat are encrypted end to end, so only the people in the room can open them. Post-quantum cryptography (ML-KEM-768) goes into the keys, and room passwords are never sent to the server.
+
+### Meet by code, play to one beat
+
+- **Up to 16 people**: join with a 6-character code, an invite link or a QR code, whichever is handy. When the host leaves, the next person takes over.
+- **Metronome**: turn it on and everyone in the room hears the same beat.
+- **A recording for each person**: one WAV or FLAC file per person. You can also save the mix, just as you heard it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="worker/public/img/list-en-dark.webp">
+  <img src="worker/public/img/list-en-light.webp" alt="The list view of a gachi room: eight people stacked in rows, each with a name plate, a level meter and a volume slider" width="820">
+</picture>
+
+### Stay in your DAW
+
+Put the gachi VST®3 plugin at the very end of a track and jam with the sound that comes out of your amp and effects. No delay is added to the DAW.
+
+- **Your sound to the room**: the track's sound, effects and all, goes to the people in the room.
+- **Friends' sound to the DAW**: your friends' sound, mixed into one, plays on that track together with your own.
+
+### And also
+
+- **Updates in the app**: when a new version is out, one button downloads and installs it. Only files carrying gachi's signature are installed.
+- **Display**: 한국어 · English · 日本語, light and dark themes
+
+How it all works in detail is in [FEATURES_en.md](FEATURES_en.md). The [docs on the website](https://gachi.band/en/docs/) have the same with a table of contents.
 
 ## Getting started
 
-1. Download `gachi_<version>_x64-setup.exe` from the [latest release](https://github.com/aape133/gachi/releases/latest) and install it.
-2. Pick a name and click **Create room**. Send the code or the invite link to your friends.
-3. When they enter the code under **Join**, you hear each other right away.
+Three steps to your first jam.
 
-**You need**
+1. **Install**: download `gachi_<version>_x64-setup.exe` from the [latest release](https://github.com/aape133/gachi/releases/latest) and run it, then pick your audio interface under Settings → Audio.
+2. **Create a room**: pick a name, click **Create room**, and send the code or the invite link to your friends.
+3. **Play**: when they enter the code under **Join**, you hear each other right away.
+
+**What you need**
 
 - Windows 10 / 11 (64-bit)
-- An audio interface with an ASIO® driver (with VST link, your DAW handles the device)
-- A wired internet connection is best. Big rooms need plenty of upload speed.
+- An audio interface with an ASIO® driver. If you use gachi with a DAW, the DAW handles the device.
+- A wired connection is best. Bigger rooms need plenty of upload speed.
 
 **Using it with a DAW**
 
@@ -57,25 +86,24 @@ How it all works in detail is in [FEATURES_en.md](FEATURES_en.md).
 2. Put the whole `gachi.vst3` folder inside into your DAW's VST3 folder (usually `C:\Program Files\Common Files\VST3`).
 3. In the app, choose **VST link** under Settings → Audio → Connection, and put the gachi plugin at the very end of the track you want to send.
 
-Use the app and the plugin from the same version.
+That track's sound now goes to the room, and you hear your friends on the same track. Use the app and the plugin from the same version.
 
 ## If a warning appears when installing
 
-The installer is not code-signed.
+It appears because the installer is not code-signed.
 
 - If a "Windows protected your PC" window appears, click **More info → Run anyway**.
 - Some antivirus programs may flag it by mistake, because it is an unsigned program they have not seen before (a false positive). All of the source is public on GitHub. Download the installer only from the GitHub releases.
-- A release's `gachi_<version>_SHA256SUMS.txt` lists the SHA-256 of the installer and the plugin ZIP, and of the `gachi.exe` and plugin DLL inside them. Check a downloaded file in PowerShell with `Get-FileHash <file>`.
+- To check a downloaded file, run `Get-FileHash <file>` in PowerShell and compare the result with the release's `gachi_<version>_SHA256SUMS.txt`. It lists the SHA-256 of the installer and the plugin ZIP, and of the `gachi.exe` and plugin DLL inside them.
 - The `.sig` next to the installer is the signature the in-app update checks a new installer with. It is not Windows code signing.
 
 ## Privacy
 
-- Sound and chat never go through a server.
-- The connection server does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).
-- The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room.
+- Sound and chat are encrypted and never go through a server.
+- The connection server only connects you at the start and does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).
+- The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room. Keep this in mind when you jam with people you don't know.
 - Log files keep only the first two parts of a public IP (`203.0.x.x`), and never names, room passwords or chat.
-- When the program starts, it asks GitHub once whether a new version is out. You can turn this off in Settings → General.
-- The installer is downloaded from GitHub only when you click **Update now**.
+- When the app starts, it asks GitHub whether a new version is out. You can turn this off in Settings → General. The installer is downloaded only when you click **Update now**.
 
 ## Building from source
 

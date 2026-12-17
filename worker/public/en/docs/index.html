@@ -87,16 +87,17 @@
       <section id="start">
         <div class="doc-title"><h2><a href="#start">Getting started</a></h2><p>From installing to your first room</p></div>
         <div class="doc-body">
+<p>Three steps to your first jam.</p>
 <ol>
-<li>Download <code>gachi_&lt;version&gt;_x64-setup.exe</code> from the <a href="https://github.com/aape133/gachi/releases/latest">latest release</a> and install it.</li>
-<li>Pick a name and click <strong>Create room</strong>. Send the code or the invite link to your friends.</li>
-<li>When they enter the code under <strong>Join</strong>, you hear each other right away.</li>
+<li><strong>Install</strong>: download <code>gachi_&lt;version&gt;_x64-setup.exe</code> from the <a href="https://github.com/aape133/gachi/releases/latest">latest release</a> and run it, then pick your audio interface under Settings → Audio.</li>
+<li><strong>Create a room</strong>: pick a name, click <strong>Create room</strong>, and send the code or the invite link to your friends.</li>
+<li><strong>Play</strong>: when they enter the code under <strong>Join</strong>, you hear each other right away.</li>
 </ol>
-<h3>You need</h3>
+<h3>What you need</h3>
 <ul>
 <li>Windows 10 / 11 (64-bit)</li>
-<li>An audio interface with an ASIO® driver (with VST link, your DAW handles the device)</li>
-<li>A wired internet connection is best. Big rooms need plenty of upload speed.</li>
+<li>An audio interface with an ASIO® driver. If you use gachi with a DAW, the DAW handles the device.</li>
+<li>A wired connection is best. Bigger rooms need plenty of upload speed.</li>
 </ul>
 <h3>Using it with a DAW</h3>
 <ol>
@@ -104,17 +105,17 @@
 <li>Put the whole <code>gachi.vst3</code> folder inside into your DAW's VST3 folder (usually <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>).</li>
 <li>In the app, choose <strong>VST link</strong> under Settings → Audio → Connection, and put the gachi plugin at the very end of the track you want to send.</li>
 </ol>
-<p>Use the app and the plugin from the same version.</p>
+<p>That track's sound now goes to the room, and you hear your friends on the same track. Use the app and the plugin from the same version.</p>
         </div>
       </section>
       <section id="warning">
         <div class="doc-title"><h2><a href="#warning">If a warning appears when installing</a></h2><p>The unsigned installer and antivirus warnings</p></div>
         <div class="doc-body">
-<p>The installer is not code-signed.</p>
+<p>It appears because the installer is not code-signed.</p>
 <ul>
 <li>If a &quot;Windows protected your PC&quot; window appears, click <strong>More info → Run anyway</strong>.</li>
 <li>Some antivirus programs may flag it by mistake, because it is an unsigned program they have not seen before (a false positive). All of the source is public on GitHub. Download the installer only from the GitHub releases.</li>
-<li>A release's <code>gachi_&lt;version&gt;_SHA256SUMS.txt</code> lists the SHA-256 of the installer and the plugin ZIP, and of the <code>gachi.exe</code> and plugin DLL inside them. Check a downloaded file in PowerShell with <code>Get-FileHash &lt;file&gt;</code>.</li>
+<li>To check a downloaded file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell and compare the result with the release's <code>gachi_&lt;version&gt;_SHA256SUMS.txt</code>. It lists the SHA-256 of the installer and the plugin ZIP, and of the <code>gachi.exe</code> and plugin DLL inside them.</li>
 <li>The <code>.sig</code> next to the installer is the signature the in-app update checks a new installer with. It is not Windows code signing.</li>
 </ul>
         </div>
@@ -220,6 +221,8 @@
 <li>An audio interface's ASIO driver often allows only one program at a time. To play alongside a DAW, choose <strong>VST link</strong> under Connection in Settings → Audio. The DAW then uses the audio interface and the gachi plugin sends and receives the sound. Sample rate and buffer follow the DAW's settings.</li>
 <li>Get the plugin separately from the releases page and put it in your DAW's VST3 folder (usually <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>). <strong>Get the plugin</strong> under Connection in Settings opens that page.</li>
 <li>Gather the tracks to send into a group track and put the plugin at its very end: that sound goes to the room, and the others' sound comes out mixed in right there. The end of a single track works too.</li>
+<li>The others' sound comes in as one mix, not a track per person. Set each person's volume and record them in the gachi app. The metronome comes in with it.</li>
+<li>Your own sound doesn't go to the app and back: the plugin plays it right away. Turn <strong>Monitor</strong> off in the room and only you stop hearing it; the room still gets it.</li>
 <li>It adds no latency to the DAW (sound goes out and comes back within the same block).</li>
 <li>Mono and stereo tracks both work. When exporting to a file, only the track's own sound passes through.</li>
 <li>With the plugin on several tracks, only one sends to the room; the others pass their track's sound through unchanged.</li>
@@ -262,12 +265,11 @@
         <div class="doc-title"><h2><a href="#privacy">Privacy</a></h2><p>What is stored, and what never is</p></div>
         <div class="doc-body">
 <ul>
-<li>Sound and chat never go through a server.</li>
-<li>The connection server does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).</li>
-<li>The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room.</li>
+<li>Sound and chat are encrypted and never go through a server.</li>
+<li>The connection server only connects you at the start and does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).</li>
+<li>The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room. Keep this in mind when you jam with people you don't know.</li>
 <li>Log files keep only the first two parts of a public IP (<code>203.0.x.x</code>), and never names, room passwords or chat.</li>
-<li>When the program starts, it asks GitHub once whether a new version is out. You can turn this off in Settings → General.</li>
-<li>The installer is downloaded from GitHub only when you click <strong>Update now</strong>.</li>
+<li>When the app starts, it asks GitHub whether a new version is out. You can turn this off in Settings → General. The installer is downloaded only when you click <strong>Update now</strong>.</li>
 </ul>
         </div>
       </section>

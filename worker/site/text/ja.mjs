@@ -2,7 +2,7 @@
 export default {
   lang: 'ja', locale: 'ja_JP', base: '/ja/', og: '/img/og-ja.png', currency: 'JPY',
   readme: 'README_ja.md', features: 'FEATURES_ja.md',
-  title: 'gachi - それぞれの部屋から、ひとつのバンドに',
+  title: 'gachi - 離れていても、一緒にセッション',
   description: 'gachiは、インターネットで一緒に演奏できるWindows用のセッションアプリです。音はサーバーを通らず、ルームの人に直接届きます。無料のオープンソース（GPLv3）です。',
   about: 'インターネットで一緒に演奏できるセッションアプリ。音はサーバーを通らず、ルームの人に直接届きます。',
   alternateName: '가치',
@@ -14,7 +14,7 @@ export default {
   theme: 'ライト/ダークモードの切り替え', language: '言語を選ぶ',
   download: 'ダウンロード',
 
-  h1: ['それぞれの部屋から、', 'ひとつのバンドに'],
+  h1: ['離れていても、', '一緒に'],
   lead: 'gachiは、インターネットで一緒に演奏できるセッションアプリです。あなたの演奏はサーバーを通らず、仲間のヘッドホンに直接届きます。',
   downloadWin: 'Windows版をダウンロード', openDocs: '説明書を見る',
   latest: '最新バージョン', needs: ['Windows 10 / 11（64ビット）', 'ASIO®オーディオインターフェイス'],
@@ -77,7 +77,7 @@ export default {
   dawTitle: 'いつものDAWのままで',
   dawText: 'トラックのいちばん最後にgachiのVST®3プラグインを挿せば、アンプやエフェクトを通した音でセッションできます。仲間の音も同じ場所に入ってきます。DAWの遅延は増えません。',
   getVst: 'VST3プラグインを入手', howVst: '使いかた',
-  dawTrack: 'ギタートラック', dawSlots: ['アンプ', 'ディレイ', 'リバーブ'], dawOut: '自分の演奏がルームへ', dawIn: '仲間の音がDAWへ',
+  dawTrack: 'ギタートラック', dawSlots: ['アンプ', 'ディレイ', 'リバーブ'], dawOut: '自分の音がルームへ', dawIn: '仲間の音がDAWへ',
   dawAlt: 'gachiを細いウィンドウにしたリスト表示：6人が1行ずつ並び、行ごとにレベルメーターと音量スライダーが見えます',
 
   startTitle: '最初のセッションまで3ステップ',

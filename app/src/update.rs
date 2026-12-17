@@ -10,6 +10,11 @@
 //! installer can replace it. A release without a signature is not installed from the app;
 //! its download page is still offered.
 //!
+//! GitHub's API answers one internet address 60 times an hour, counting everyone and every
+//! program behind that address (a school, an office, a VPN). When it refuses, the version is
+//! learnt from where the project's "latest release" page sends a browser on to, which is not
+//! counted.
+//!
 //! The requests are plain HTTPS GETs written out by hand (the app has no HTTP client, and
 //! these few requests do not earn one). They carry nothing about this PC but the app's name.
 
@@ -22,6 +27,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const HOST: &str = "api.github.com";
 const PATH: &str = "/repos/aape133/gachi/releases/latest";
+/// the page that sends on to the latest release's own (asked when the API refuses)
+const PAGE_HOST: &str = "github.com";
+const PAGE_PATH: &str = "/aape133/gachi/releases/latest";
+/// where it sends on to, before the release's tag
+const TAGS: &str = "https://github.com/aape133/gachi/releases/tag/";
 /// where the release's files are: no other address in the release's description is used
 const DOWNLOADS: &str = "https://github.com/aape133/gachi/releases/download/";
 /// the whole exchange of a check
@@ -59,28 +69,41 @@ struct Release {
 /// The newer version, if there is one. `Ok(None)`: this is the latest (or there is no
 /// release to compare with).
 pub async fn check() -> Result<Option<Update>, String> {
-    Ok(latest().await?.map(|r| Update { version: r.version }))
+    let rel = latest(env!("CARGO_PKG_VERSION")).await?;
+    Ok(rel.map(|r| Update { version: r.version }))
 }
 
-async fn latest() -> Result<Option<Release>, String> {
-    let reply = tokio::time::timeout(
-        TIMEOUT,
-        get(
-            HOST,
-            PATH,
-            "application/vnd.github+json",
-            MAX_REPLY,
-            &mut |_, _| {},
-        ),
-    )
-    .await
-    .map_err(|_| tr!("update.no_answer"))??;
+/// The latest release, if it is newer than `current`.
+async fn latest(current: &str) -> Result<Option<Release>, String> {
+    latest_from(PATH, current).await
+}
+
+/// …asked of the API at `path` ([`PATH`], but for a test of what follows a refusal).
+async fn latest_from(path: &str, current: &str) -> Result<Option<Release>, String> {
+    let reply = ask(HOST, path, "application/vnd.github+json").await?;
     match reply.status {
-        200 => Ok(newer_in(&reply.body, env!("CARGO_PKG_VERSION"))),
+        200 => Ok(newer_in(&reply.body, current)),
         // no release yet (or the repository is not public)
         404 => Ok(None),
-        s => Err(tr!("update.couldnt_check_s", s)),
+        // refused (asked too often from this address), or GitHub's API has trouble: its
+        // pages may still answer. If they do not, what the API said is what is told.
+        s => from_page(current)
+            .await
+            .ok_or_else(|| tr!("update.couldnt_check_s", s)),
     }
+}
+
+/// The latest release as its page tells it (see [`newer_at`]). None: the page told nothing.
+async fn from_page(current: &str) -> Option<Option<Release>> {
+    let reply = ask(PAGE_HOST, PAGE_PATH, "text/html").await.ok()?;
+    newer_at(&reply.location?, current)
+}
+
+/// One question of a check, answered within [`TIMEOUT`].
+async fn ask(host: &str, path: &str, accept: &str) -> Result<Reply, String> {
+    tokio::time::timeout(TIMEOUT, get(host, path, accept, MAX_REPLY, &mut |_, _| {}))
+        .await
+        .map_err(|_| tr!("update.no_answer"))?
 }
 
 /// An update's installer, downloaded and its signature checked: ready to run.
@@ -107,7 +130,9 @@ impl Ready {
 pub async fn fetch(
     progress: &mut (dyn FnMut(usize, Option<usize>) + Send),
 ) -> Result<Ready, String> {
-    let rel = latest().await?.ok_or_else(|| tr!("update.none_newer"))?;
+    let rel = latest(env!("CARGO_PKG_VERSION"))
+        .await?
+        .ok_or_else(|| tr!("update.none_newer"))?;
     let (exe_url, sig_url) = rel.files.ok_or_else(|| tr!("update.no_installer"))?;
     let file = installer_name(&rel.version);
     let sig = download(&sig_url, MAX_SIGNATURE, &mut |_, _| {}).await?;
@@ -354,22 +379,7 @@ fn newer_in(json: &[u8], current: &str) -> Option<Release> {
     if v["draft"].as_bool() == Some(true) || v["prerelease"].as_bool() == Some(true) {
         return None;
     }
-    let tag = v["tag_name"].as_str()?;
-    let theirs = numbers(tag)?;
-    // a build made between releases ("0.7.0-dev") comes before the release of its numbers
-    let (ours, pre) = match current.split_once('-') {
-        Some((n, _)) => (numbers(n)?, true),
-        None => (numbers(current)?, false),
-    };
-    if theirs < ours || (theirs == ours && !pre) {
-        return None;
-    }
-    // (written out again from the numbers: the tag's own text is never shown)
-    let version = theirs
-        .iter()
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(".");
+    let version = newer(&numbers(v["tag_name"].as_str()?)?, current)?;
     let file = installer_name(&version);
     let url_of = |name: &str| {
         v["assets"]
@@ -382,6 +392,37 @@ fn newer_in(json: &[u8], current: &str) -> Option<Release> {
     };
     let files = url_of(&file).zip(url_of(&format!("{file}.sig")));
     Some(Release { version, files })
+}
+
+/// The release at `page` (where GitHub's "latest release" page sends on to), if it is newer
+/// than `current`: None if that is no release's page, Some(None) if it is not newer. Its
+/// files are not listed there: they are at the addresses every release of ours has them at
+/// (and the installer runs only with its signature, wherever it was found).
+fn newer_at(page: &str, current: &str) -> Option<Option<Release>> {
+    let theirs = numbers(page.strip_prefix(TAGS)?)?;
+    Some(newer(&theirs, current).map(|version| {
+        let exe = format!("{DOWNLOADS}v{version}/{}", installer_name(&version));
+        let sig = format!("{exe}.sig");
+        Release {
+            version,
+            files: Some((exe, sig)),
+        }
+    }))
+}
+
+/// The version `theirs` ("0.1.1"), if it is newer than `current`.
+fn newer(theirs: &[u32], current: &str) -> Option<String> {
+    // a build made between releases ("0.7.0-dev") comes before the release of its numbers
+    let (ours, pre) = match current.split_once('-') {
+        Some((n, _)) => (numbers(n)?, true),
+        None => (numbers(current)?, false),
+    };
+    if theirs < ours.as_slice() || (theirs == ours && !pre) {
+        return None;
+    }
+    // (written out again from the numbers: the tag's own text is never shown)
+    let n: Vec<String> = theirs.iter().map(|n| n.to_string()).collect();
+    Some(n.join("."))
 }
 
 /// "v0.1.10" → [0, 1, 10]. None for anything that is not dotted numbers.
@@ -512,6 +553,37 @@ mod tests {
             newer_in(elsewhere.as_bytes(), "0.12.0").unwrap().files,
             None
         );
+    }
+
+    #[test]
+    fn the_latest_release_is_read_from_its_pages_address() {
+        let tag = |t: &str| format!("https://github.com/aape133/gachi/releases/tag/{t}");
+        let dl = "https://github.com/aape133/gachi/releases/download/v0.12.1/";
+        let exe = "gachi_0.12.1_x64-setup.exe";
+        let r = newer_at(&tag("v0.12.1"), "0.12.0").unwrap().unwrap();
+        assert_eq!(r.version, "0.12.1");
+        assert_eq!(
+            r.files,
+            Some((format!("{dl}{exe}"), format!("{dl}{exe}.sig")))
+        );
+        // the one running, an older one, a build between releases
+        assert_eq!(newer_at(&tag("v0.12.1"), "0.12.1"), Some(None));
+        assert_eq!(newer_at(&tag("v0.12.1"), "0.13.0"), Some(None));
+        assert_eq!(newer_at(&tag("v0.12.1"), "0.13.0-dev"), Some(None));
+        assert!(newer_at(&tag("v0.13.0"), "0.13.0-dev").unwrap().is_some());
+        // no release's page: nothing was learnt (not "this is the latest")
+        for page in [
+            "https://github.com/aape133/gachi/releases",
+            "https://github.com/login",
+            "https://github.com/other/gachi/releases/tag/v9.0.0",
+            "https://example.com/aape133/gachi/releases/tag/v9.0.0",
+            "",
+        ] {
+            assert_eq!(newer_at(page, "0.12.0"), None, "{page}");
+        }
+        for t in ["", "nightly", "v9.0.0/../x", "v9.0.0?x=1"] {
+            assert_eq!(newer_at(&tag(t), "0.12.0"), None, "{t}");
+        }
     }
 
     #[test]
@@ -679,6 +751,25 @@ mod live {
         println!("{:?}", super::check().await);
         // (what a 0.0.1 would be told)
         println!("{:?}", super::newer_in(&reply.body, "0.0.1"));
+    }
+
+    /// When the API refuses (here: an address it answers only to those signed in), the
+    /// release is found by its page, the same one with the same files as the API names
+    /// (by hand, as above).
+    #[tokio::test]
+    #[ignore]
+    async fn a_refusal_is_made_up_for_by_the_page() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let refused = super::ask(super::HOST, "/user", "application/json").await;
+        assert_eq!(refused.unwrap().status, 401);
+        let found = super::latest_from("/user", "0.0.1").await.unwrap().unwrap();
+        println!("{found:?}");
+        let current = super::latest_from("/user", &found.version).await;
+        assert_eq!(current, Ok(None), "the latest is not newer than itself");
+        assert_eq!(super::latest("0.0.1").await, Ok(Some(found.clone())));
+        let (_, sig) = found.files.unwrap();
+        let sig = super::download(&sig, super::MAX_SIGNATURE, &mut |_, _| {}).await;
+        assert_eq!(sig.unwrap().trim_ascii().len(), 128);
     }
 
     /// Downloads a release's installer the way an update does, through GitHub's redirect
