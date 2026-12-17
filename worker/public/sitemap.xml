@@ -21,4 +21,25 @@
     <xhtml:link rel="alternate" hreflang="ja" href="https://gachi.band/ja/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://gachi.band/"/>
   </url>
+  <url>
+    <loc>https://gachi.band/docs/</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://gachi.band/docs/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://gachi.band/en/docs/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://gachi.band/ja/docs/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://gachi.band/docs/"/>
+  </url>
+  <url>
+    <loc>https://gachi.band/en/docs/</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://gachi.band/docs/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://gachi.band/en/docs/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://gachi.band/ja/docs/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://gachi.band/docs/"/>
+  </url>
+  <url>
+    <loc>https://gachi.band/ja/docs/</loc>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://gachi.band/docs/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://gachi.band/en/docs/"/>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://gachi.band/ja/docs/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://gachi.band/docs/"/>
+  </url>
 </urlset>

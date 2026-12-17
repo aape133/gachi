@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>설명서 - gachi</title>
+<meta name="description" content="gachi의 설치 방법, 방과 소리, 지연, 연결, 보안, VST3 플러그인, 녹음이 어떻게 움직이는지 적은 설명서예요.">
+<script>
+  // A first visit from a browser in another language goes to that language's page.
+  // A language picked in the menu wins; search engines stay here.
+  (function () {
+    if (/bot|crawl|spider|slurp|yeti|daum|lighthouse/i.test(navigator.userAgent)) return;
+    var pick = null;
+    try { pick = localStorage.getItem('lang'); } catch (e) {}
+    var l = String(pick || (navigator.languages && navigator.languages[0]) || navigator.language || 'ko').toLowerCase();
+    var to = /^ja/.test(l) ? '/ja/' : /^ko/.test(l) ? '' : '/en/';
+    if (to) location.replace(to + 'docs/' + location.hash);
+  })();
+</script>
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#090d0a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f7f0" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg?v=dd3a525f79" type="image/svg+xml">
+<link rel="canonical" href="https://gachi.band/docs/">
+<link rel="alternate" hreflang="ko" href="https://gachi.band/docs/">
+<link rel="alternate" hreflang="en" href="https://gachi.band/en/docs/">
+<link rel="alternate" hreflang="ja" href="https://gachi.band/ja/docs/">
+<link rel="alternate" hreflang="x-default" href="https://gachi.band/docs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="gachi">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="설명서 - gachi">
+<meta property="og:description" content="gachi의 설치 방법, 방과 소리, 지연, 연결, 보안, VST3 플러그인, 녹음이 어떻게 움직이는지 적은 설명서예요.">
+<meta property="og:image" content="https://gachi.band/img/og.png?v=fe8d58ea56">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://gachi.band/docs/">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+  // Before the page paints: the light/dark switch's choice (else the system's), and the text
+  // kept back until the font for it is here, not shown piece by piece as the font's parts
+  // arrive (main.js shows it; 3 s at most; no script: shown at once).
+  (function () {
+    var d = document.documentElement;
+    try {
+      var t = localStorage.getItem('site-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t;
+      if (localStorage.getItem('site-motion') === 'off') d.dataset.motion = 'off';
+    } catch (e) {}
+    if (!document.fonts || !document.fonts.load) return;
+    d.classList.add('fonts-wait');
+    setTimeout(function () { d.classList.remove('fonts-wait'); }, 3000);
+  })();
+</script>
+<link rel="stylesheet" href="/fonts/pretendard.css?v=a164929fe4">
+<link rel="stylesheet" href="/style.css?v=ab0789d566">
+<script src="/main.js?v=39fcd00abd" defer></script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="nav">
+  <a class="brand" href="/" aria-label="gachi 첫 페이지"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="13.09"/><path class="t" d="M12.5 11.5V36.5M35.5 11.5V36.5"/><circle cx="12.5" cy="27.5" r="6"/><circle cx="24" cy="16" r="6"/><circle cx="35.5" cy="21.5" r="6"/><path d="M12.5 27.5V36.5M24 16V36.5M35.5 21.5V36.5"/></svg><span>gachi</span></a>
+  <nav class="nav-links" aria-label="메뉴">
+    <a class="wide" href="/#features">기능</a>
+    <a class="wide" href="/#start">시작하기</a>
+    <a href="/docs/" aria-current="page">설명서</a>
+  </nav>
+  <div class="nav-tools">
+    <a class="tool wide" href="https://github.com/aape133/gachi" aria-label="GitHub" title="GitHub"><svg class="ic fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 0 0-3.1 19.1c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.3-1.3-3.3-1.3-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.2-4.5-1.1-4.5-4.8 0-1.1.4-1.9 1-2.6-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.3 9.3 0 0 1 4.9 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.5 1 2.6 0 3.7-2.3 4.6-4.5 4.8.4.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A9.8 9.8 0 0 0 12 2.2Z"/></svg></a>
+    <button class="tool" type="button" data-act="theme" aria-label="라이트/다크 모드 바꾸기" title="라이트/다크 모드 바꾸기"><svg class="ic sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2m0 15v2M5.3 5.3l1.4 1.4m10.6 10.6 1.4 1.4M2.5 12h2m15 0h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg><svg class="ic moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.3 8.3 0 0 1 9.5 4a8.3 8.3 0 1 0 10.5 10.5Z"/></svg></button>
+    <details class="lang">
+      <summary class="tool" aria-label="언어 선택" title="언어 선택"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/></svg></summary>
+      <ul>
+        <li><a href="/docs/" hreflang="ko" lang="ko" data-lang="ko" aria-current="page">한국어<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4.3 4.3 8.7-9.3"/></svg></a></li>
+        <li><a href="/en/docs/" hreflang="en" lang="en" data-lang="en">English</a></li>
+        <li><a href="/ja/docs/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></li>
+      </ul>
+    </details>
+    <a class="btn small" data-dl="app" data-for="pc" href="https://github.com/aape133/gachi/releases/latest">내려받기</a>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <div class="doc-head">
+    <h1>gachi 설명서</h1>
+    <p>설치부터 연결, 보안, 녹음까지 gachi가 어떻게 움직이는지 적었어요. 설정은 바꾸면 바로 적용돼요. 그렇지 않은 설정은 따로 적어 뒀어요.</p>
+    <a class="more" href="https://github.com/aape133/gachi/blob/main/FEATURES.md">GitHub에서 원문 보기<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></svg></a>
+  </div>
+  <div class="doc-cols">
+    <nav class="toc" aria-label="목차">
+      <details open>
+        <summary>목차<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg></summary>
+        <ul>
+<li><p>시작</p><ul><li><a href="#start">시작하기</a></li><li><a href="#warning">설치할 때 경고가 뜨면</a></li></ul></li>
+<li><p>기능</p><ul><li><a href="#rooms">방</a></li><li><a href="#sound">소리</a></li><li><a href="#mixer">믹서</a></li><li><a href="#latency">지연과 연결 상태</a></li><li><a href="#connection">연결</a></li><li><a href="#security">보안</a></li><li><a href="#vst3">VST3 플러그인</a></li><li><a href="#recording">메트로놈과 녹음</a></li><li><a href="#more">그 밖에</a></li></ul></li>
+<li><p>안내</p><ul><li><a href="#privacy">개인정보</a></li></ul></li>
+        </ul>
+      </details>
+    </nav>
+    <div class="doc-text">
+      <section id="start">
+        <div class="doc-title"><h2><a href="#start">시작하기</a></h2><p>설치하고 첫 방을 만들기까지</p></div>
+        <div class="doc-body">
+<ol>
+<li><a href="https://github.com/aape133/gachi/releases/latest">최신 릴리스</a>에서 <code>gachi_&lt;버전&gt;_x64-setup.exe</code>를 받아 설치해요.</li>
+<li>이름을 정하고 <strong>방 만들기</strong>를 눌러요. 코드나 초대 링크를 친구에게 보내요.</li>
+<li>친구가 <strong>참여하기</strong>에 코드를 넣으면 바로 서로의 소리가 들려요.</li>
+</ol>
+<h3>필요한 것</h3>
+<ul>
+<li>Windows 10 / 11 (64비트)</li>
+<li>ASIO® 드라이버가 있는 오디오 인터페이스 (VST 연결에서는 DAW가 장치를 다뤄요)</li>
+<li>유선 인터넷을 권해요. 사람이 많은 방은 업로드 속도가 넉넉해야 해요.</li>
+</ul>
+<h3>DAW와 같이 쓰기</h3>
+<ol>
+<li><a href="https://github.com/aape133/gachi/releases/latest">최신 릴리스</a>에서 <code>gachi_&lt;버전&gt;_vst3.zip</code>을 받아 압축을 풀어요.</li>
+<li>안에 있는 <code>gachi.vst3</code> 폴더를 통째로 DAW의 VST3 폴더(보통 <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>)에 넣어요.</li>
+<li>앱의 설정 → 오디오 → 연결 방식에서 <strong>VST 연결</strong>을 고르고, 보낼 트랙의 맨 끝에 gachi 플러그인을 넣어요.</li>
+</ol>
+<p>앱과 플러그인은 같은 버전으로 맞춰 쓰는 게 좋아요.</p>
+        </div>
+      </section>
+      <section id="warning">
+        <div class="doc-title"><h2><a href="#warning">설치할 때 경고가 뜨면</a></h2><p>서명 없는 설치 파일과 백신 경고</p></div>
+        <div class="doc-body">
+<p>설치 파일에 코드 서명이 없어요.</p>
+<ul>
+<li>&quot;Windows의 PC 보호&quot; 창이 뜨면 <strong>추가 정보 → 실행</strong>을 눌러요.</li>
+<li>일부 백신이 처음 보는 서명 없는 프로그램이라서 잘못 판정할 수 있어요(오탐). 소스는 모두 GitHub에 공개돼 있어요. 설치 파일은 GitHub 릴리스에서만 받으세요.</li>
+<li>릴리스의 <code>gachi_&lt;버전&gt;_SHA256SUMS.txt</code>에 설치 파일과 플러그인 ZIP, 그 안의 <code>gachi.exe</code>와 플러그인 DLL의 SHA-256이 있어요. 받은 파일은 PowerShell에서 <code>Get-FileHash 파일이름</code>으로 맞는지 볼 수 있어요.</li>
+<li>설치 파일 옆의 <code>.sig</code>는 앱 안 업데이트가 새 설치 파일을 확인할 때 쓰는 서명이에요. Windows의 코드 서명과는 달라요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="rooms">
+        <div class="doc-title"><h2><a href="#rooms">방</a></h2><p>코드·링크·QR로 입장, 방장 넘겨받기, 같은 공유기의 방 목록</p></div>
+        <div class="doc-body">
+<ul>
+<li>6자리 코드, 초대 링크, QR 코드로 들어와요. 초대 링크 페이지는 받는 사람의 브라우저 언어(한국어·English·日本語)로 나와요.</li>
+<li>방 크기는 2명부터 16명까지예요. 만들 때 고르고, 방 안에서 방장이 바꿀 수 있어요.</li>
+<li>8명보다 큰 방은 모두가 0.2.0 이상이어야 해요. 예전 버전은 들어오지 못하고, 방 안에 예전 버전이 있으면 8명보다 크게 늘릴 수 없어요.</li>
+<li>사람이 많을수록 업로드가 많이 필요해요(모두가 모두에게 직접 보내요). 업로드 양은 <a href="#sound">소리</a>에 있어요. 9명부터는 24비트로 보내고 있으면 16비트로 바꿔 보라고 한 번 알려 줘요. 자동으로 바꾸지는 않아요.</li>
+<li>방 비밀번호, 입장 코드 켜고 끄기, 새 코드 만들기(예전 코드는 못 쓰게 돼요).</li>
+<li>입장 코드는 켠 지 12시간이 지나면 저절로 꺼져요. 합주는 그대로 계속되고, 방장이 다시 켤 수 있어요.</li>
+<li>방장은 사람을 내보낼 수 있고, 내보낸 사람은 다시 들어오지 못해요.</li>
+<li>방장이 나가면 다음 사람이 자동으로 방장을 이어받아요.</li>
+<li>같은 공유기(Wi-Fi·유선)에 있는 사람에게는 방이 첫 화면 목록에 떠서 코드 없이 들어올 수 있어요. 내가 방장이고 입장 코드가 켜져 있을 때만 보이고, 다른 네트워크에는 보이지 않아요. 설정 → 네트워크의 <strong>근처에 보이기</strong>로 끌 수 있어요.</li>
+<li>방에서 잠깐 나왔다면 첫 화면의 &quot;최근 들어간 방&quot;을 눌러 바로 다시 들어가요. 앱을 켜 둔 동안에만 기억하고, 끄면 지워져요.</li>
+<li>상단의 시간은 방이 열린 뒤부터의 시간이에요. 모두에게 똑같이 보이고, 방장이 바뀌어도 이어져요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="sound">
+        <div class="doc-title"><h2><a href="#sound">소리</a></h2><p>ASIO®, 무압축 PCM, 스스로 맞추는 지터 버퍼</p></div>
+        <div class="doc-body">
+<ul>
+<li>ASIO 입출력, 무압축 PCM(16비트 또는 24비트). 처음에는 16비트이고, 설정에서 24비트로 바꿀 수 있어요. 압축하지 않아서 코덱 지연이 0 ms예요.</li>
+<li>소리를 상대마다 따로 보내서, 업로드가 사람 수만큼 늘어요. 스테레오 16비트, 64샘플 패킷이면 상대 1명당 약 1.9 Mbps라서 8명 방은 약 13.6 Mbps, 16명 방은 약 29.2 Mbps가 필요해요. 24비트는 약 1.4배예요. 설정 → 네트워크의 음질 옆에 지금 설정으로 상대 1명당 얼마인지 나오고, 방 안에서는 지금 모두 합쳐 얼마인지도 나와요(손실이 있는 상대에게 두 번 보내는 몫도 들어가요).</li>
+<li>샘플레이트와 버퍼 크기는 ASIO 컨트롤 패널(설정 → 오디오의 컨트롤 패널 버튼이나 제조사 프로그램)에서 바꿔요. 몇 초 안에 앱에 반영돼요. VST 연결에서는 DAW의 오디오 설정을 따라요.</li>
+<li>패킷 크기는 장치 버퍼 크기에 맞춰 자동으로 정해져요(64샘플보다 크면 똑같이 나눠서 보내요). 16 / 32 / 64 중에 직접 고를 수도 있어요. 작을수록 빠르지만 보내는 패킷 수가 늘고, 장치 버퍼보다 작게 해도 더 빨라지지는 않아요.</li>
+<li>지터 버퍼가 연결 상태에 맞춰 스스로 조절돼요. 연결이 가끔 멈칫할 때 어느 쪽을 택할지 빠르게 / 균형 / 안정 중에 골라요. '빠르게'는 버퍼를 작게 두고 멈칫한 순간을 소리 이어 붙이기로 넘겨요(지연이 적고 짧은 끊김이 있을 수 있어요). '안정'은 버퍼를 키워 막아요(지연이 조금 늘고 덜 끊겨요). 연결이 고르면 셋 다 같아요.</li>
+<li>지터 버퍼를 직접 정할 수도 있어요(설정 → 네트워크 → 고급 설정). 자동은 상대마다 끊기지 않는 가장 작은 크기를 계속 맞춰요. 사람 카드의 지연 숫자를 눌러 그 사람만 따로 바꿀 수도 있어요.</li>
+<li>패킷이 빠지면 앞 소리를 이어 붙여 메우고(길게 비면 &quot;삐&quot; 소리가 나지 않게 여러 주기를 번갈아 써요), 몰려서 도착하면 버리지 않고 살짝 빠르게 재생해 따라잡아요.</li>
+<li>사람마다 조금씩 다른 사운드카드 클럭을 맞춰서, 오래 합주해도 지연이 늘거나 끊기지 않아요. 버퍼에 쌓인 양뿐 아니라 패킷이 도착한 시각도 봐서, 지연이 오르내리지 않게 잡아요.</li>
+<li>샘플레이트가 다른 사람끼리(44.1 kHz와 48 kHz)도 변환해서 들려줘요.</li>
+<li>손실이 생기는 연결에는 패킷을 한 번 더 보내요. 한 번에 많이 잃을 때뿐 아니라, Wi-Fi처럼 조금씩 자주 잃을 때도 켜져요.</li>
+<li>여러 사람 소리가 합쳐져 넘칠 때는 리미터가 막아요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="mixer">
+        <div class="doc-title"><h2><a href="#mixer">믹서</a></h2><p>사람별 볼륨·팬·음소거·솔로, 입력 채널 고르기</p></div>
+        <div class="doc-body">
+<ul>
+<li>사람별 볼륨, 팬, 음소거(M), 솔로(S)와 마스터 볼륨. 믹서 보기와 목록 보기 어디서나 같아요.</li>
+<li>레벨 미터와 볼륨이 같은 눈금을 써요(+6 ~ -∞dB, 0 근처가 넓어요). 다른 사람의 미터는 내 귀에 들리는 크기라서, 볼륨을 움직이면 미터도 같이 움직여요.</li>
+<li>미터 위의 숫자는 가장 크게 올라간 값이에요. 클릭하면 지워져요.</li>
+<li>내 볼륨은 0dB가 최대예요(보내는 소리가 깨지지 않게). 소리가 작으면 위쪽 입력 게인 노브(-24 ~ +24dB)로 키워요.</li>
+<li>슬라이더는 한 번 클릭한 뒤 마우스 휠로도 조절해요(Shift를 누르면 더 세밀하게). 더블클릭하면 기본값으로 돌아가요.</li>
+<li>입력 게인, 입력 채널 선택(모노, 스테레오, 마이크 + 스테레오 섞기), 내 소리 모니터. '마이크 + 스테레오'로 마이크와 루프백(PC 소리)을 함께 보낼 수 있어요. 마이크, 모니터, 입력 채널, 마스터 볼륨은 합주방 아래쪽 줄에 모여 있어요.</li>
+<li>출력이 두 채널보다 많은 장치에서는 믹스를 내보낼 출력 채널 쌍(1/2, 3/4 …)을 골라요. 마스터 볼륨 옆과 설정 → 오디오에 있고, 바꿔도 소리가 끊기지 않아요. VST® 연결에서는 DAW가 출력을 정해요.</li>
+<li>사람별 레벨 미터와 입력 채널별 미터. 소리가 최대치에 닿으면 미터 끝이 1초 동안 빨갛게 보여요.</li>
+<li>설정 → 오디오의 <strong>채널 신호</strong>에서 소리를 내 보면 신호가 들어오는 채널에 막대가 올라와요. 테스트 톤에 막대가 올라오는 루프백은 고르지 마세요. 이 앱의 출력(상대 소리)이 다시 들어오는 채널이라 상대에게 자기 소리가 되돌아가요. 그렇게 되면 앱이 알려 줘요.</li>
+<li>입력·출력이 수십 개인 큰 인터페이스도 모든 채널(256번까지)을 고를 수 있고, 채널마다 신호 막대가 있어요. 목록이 길면 열어 둔 채로 번호나 이름을 치면 그 채널로 가요(예: 43).</li>
+</ul>
+        </div>
+      </section>
+      <section id="latency">
+        <div class="doc-title"><h2><a href="#latency">지연과 연결 상태</a></h2><p>지연이 어디서 생기는지 한눈에</p></div>
+        <div class="doc-body">
+<ul>
+<li>사람별로 지연이 어디서 생기는지(상대 입력, 네트워크, 지터 버퍼, 내 출력) 나눠서 보여 줘요.</li>
+<li>연결 경로(IPv4 / IPv6), 왕복 시간, 패킷 손실, 유선 / Wi-Fi 여부, 상대가 보내는 소리의 형식(비트 수, 샘플레이트, 모노 / 스테레오, 패킷 크기).</li>
+<li>설정의 네트워크 점검: 직접 연결이 쉬운 환경인지, 공유기가 포트를 열어 줄 수 있는지. 공유기가 두 겹이거나 통신사가 공인 주소를 나눠 쓰게 하는 환경이면, 연 포트가 바깥까지 닿지 않는다고 알려 줘요. 첫 화면의 네트워크 상태도 같은 점검이고, PC의 네트워크가 바뀌면(다른 Wi-Fi, 뽑힌 랜선, 켜진 VPN) 다시 확인해요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="connection">
+        <div class="doc-title"><h2><a href="#connection">연결</a></h2><p>직접 연결, 자동 포트 열기, 끊기면 자동으로 다시 연결</p></div>
+        <div class="doc-body">
+<ul>
+<li>직접 연결만 써요. LAN, 공인 IPv4, IPv6, VPN 어댑터 주소로 동시에 시도해서 가장 직접적인 길을 골라요.</li>
+<li>공유기에 UPnP 또는 NAT-PMP가 있으면 포트를 자동으로 열어요.</li>
+<li>공유기에 UPnP가 없거나 꺼져 있으면 설정 → 네트워크 → 고급 설정에서 <strong>고정 포트</strong>를 켜고(기본 24620), 공유기 관리 페이지에서 그 <strong>UDP</strong> 포트를 이 PC의 주소로 포워딩해요. 같은 공유기의 PC마다 다른 번호를 써야 해요(같은 번호인 두 PC가 한 방에서 만나면 방에서 알려 줘요). 다음에 들어가는 방부터 적용돼요. 회사·학교망이나 통신사 공유 주소 뒤에서는 포워딩할 수 없어요.</li>
+<li>Tailscale 같은 VPN이나 가상 어댑터로 연결되는 걸 원하지 않으면 설정 → 네트워크 → 고급 설정의 <strong>네트워크 어댑터</strong> 목록에서 그 어댑터의 체크를 풀어요. 체크를 푼 어댑터의 주소는 방에 알리지 않고, Windows가 그 어댑터로 내보내는 길로는 주고받지 않아요. 방 안에서도 바로 적용돼요. 설정 → 네트워크의 <strong>연결 상태</strong>도 체크한 어댑터로만 확인해요. 꺼져 있는 VPN도 어댑터가 Windows에 남아 있으면 목록에 나와서, 켜기 전에 미리 체크를 풀어 둘 수 있어요. 목록은 보고 있는 동안 3초마다 다시 읽어서, 설정을 연 뒤에 켠 VPN도 곧 나타나요. 목록 옆의 새로고침 버튼을 누르면 바로 다시 읽어요. Windows가 먼저 고르는 어댑터의 체크를 풀었어도, 체크한 다른 어댑터로 같은 곳에 갈 수 있으면 그 어댑터로 내보내요. 예를 들어 유선과 Wi-Fi가 같은 공유기에 연결된 PC에서 유선의 체크를 풀면 Wi-Fi로 연결돼요. 이때는 공유기 포트를 자동으로 열지 않아요. 갈 수 있는 다른 어댑터가 없으면 그쪽으로는 연결되지 않아요.</li>
+<li>네트워크가 바뀌면(Wi-Fi ↔ 유선, IP 변경) 다시 연결하고, 내 인터넷이 끊겼다 돌아오면 방에 자동으로 다시 들어가요.</li>
+<li>누군가와 직접 연결이 안 되면 이유와 해결 방법을 알려 줘요(모바일 핫스팟이나 회사망, UDP가 막힌 네트워크, PC 방화벽 등).</li>
+</ul>
+        </div>
+      </section>
+      <section id="security">
+        <div class="doc-title"><h2><a href="#security">보안</a></h2><p>종단 간 암호화, 봉인된 입장 요청, 보안 확인 코드</p></div>
+        <div class="doc-body">
+<ul>
+<li>소리와 채팅은 종단 간 암호화돼요(X25519와 ML-KEM-768을 합친 키 교환, AES-256-GCM 또는 ChaCha20-Poly1305).</li>
+<li>키 교환은 양자내성암호(ML-KEM-768, FIPS 203)를 X25519와 함께 써요. 누가 지금 패킷을 저장해 두었다가 나중에 양자컴퓨터로 풀려고 해도 소리와 채팅을 열 수 없어요. 두 방식 중 하나만 안전해도 키는 안전해요. 사람 카드의 지연 숫자를 누르면 보안 칸에 <code>ML-KEM-768</code>이 같이 보여요.</li>
+<li>0.10 이하 버전을 쓰는 사람과는 전처럼 X25519만으로 연결돼요. 그 사람과의 연결에는 <code>ML-KEM-768</code> 표시가 없어요.</li>
+<li>방에 들어올 때 방장에게 보내는 입장 요청(이름, 주소)과 방장의 답도 같은 방식(X25519 + ML-KEM-768)으로 봉인해요. 방장이나 들어오는 사람이 0.10 이하 버전이면 전처럼 X25519만으로 봉인해요.</li>
+<li>암호화 방식은 설정 → 네트워크 → 고급 설정에서 골라요. 하드웨어(기본)는 프로세서의 AES 기능을 쓰는 AES-256이고, 소프트웨어는 ChaCha20이에요. 강도는 같아요. 하드웨어를 골라도 상대나 내 PC에 AES 기능이 없으면 그 사람과는 ChaCha20으로 연결돼요. 다음에 들어가는 방부터 적용돼요.</li>
+<li>입장 요청은 방장만 열 수 있게 봉인돼서, 연결 서버는 내용과 비밀번호를 볼 수 없어요.</li>
+<li>방 비밀번호는 PBKDF2 60만 번으로 키로 바꿔서 봉인에 섞어요. 0.8 이하 버전은 10만 번이었고, 그 버전과는 비밀번호가 있는 방에 같이 들어갈 수 없어요.</li>
+<li>방의 16자리 보안 확인 코드가 모두의 화면에서 같으면 중간에 엿듣는 사람이 없는 거예요. 0.8 이하 버전은 다른 방식의 12자리 코드를 보여 줘서, 그런 사람이 있으면 누구인지 코드 아래에 나와요.</li>
+<li>방장이 알려 주는 방 정보와 멤버 목록도 정해진 범위 안에서만 받아들이고, 한 사람이 채팅을 쏟아 내면 넘치는 만큼은 버려요.</li>
+<li>누가 방을 나가거나 내보내지면 입장 코드의 키를 새로 바꿔요. 나간 사람은 그 코드를 가져가거나 새로 들어오는 사람을 가로챌 수 없어요.</li>
+<li>방 비밀번호를 10분 안에 5번 틀린 사람은 그 방에 10분 동안 들어갈 수 없어요. 다른 사람은 그대로 들어올 수 있어요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="vst3">
+        <div class="doc-title"><h2><a href="#vst3">VST3 플러그인</a></h2><p>DAW에 지연을 더하지 않고 합주</p></div>
+        <div class="doc-body">
+<ul>
+<li>오디오 인터페이스의 ASIO 드라이버는 한 프로그램만 쓸 수 있는 경우가 많아요. DAW와 같이 쓸 때는 설정 → 오디오의 연결 방식에서 <strong>VST 연결</strong>을 골라요. 그러면 DAW가 오디오 인터페이스를 쓰고, gachi 플러그인이 소리를 주고받아요. 샘플레이트와 버퍼는 DAW 설정을 따라요.</li>
+<li>플러그인은 릴리스 페이지에서 따로 받아 DAW의 VST3 폴더(보통 <code>C:\<wbr>Program Files\<wbr>Common Files\<wbr>VST3</code>)에 넣어요. 설정의 연결 방식 아래 <strong>플러그인 받기</strong>가 그 페이지를 열어요.</li>
+<li>보낼 트랙들을 그룹 트랙으로 모으고 그 맨 끝에 넣으면 그 소리가 방으로 가고, 다른 사람 소리가 그 자리에서 섞여 나와요. 트랙 하나의 끝에 넣어도 돼요.</li>
+<li>DAW에 추가 지연을 만들지 않아요(같은 블록 안에서 주고받아요).</li>
+<li>모노 트랙과 스테레오 트랙을 모두 지원해요. 파일로 내보낼 때는 트랙 소리만 통과시켜요.</li>
+<li>플러그인을 여러 트랙에 넣으면 하나만 방으로 보내고, 나머지는 트랙 소리를 그대로 통과시켜요.</li>
+<li>DAW가 잠깐 멈췄다가 다시 돌아가도 그동안 쌓인 옛 소리를 틀지 않아요. 녹음은 멈춘 동안을 무음으로 채워서 시간이 맞아요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="recording">
+        <div class="doc-title"><h2><a href="#recording">메트로놈과 녹음</a></h2><p>모두 같은 박자, 사람별 파일</p></div>
+        <div class="doc-body">
+<ul>
+<li>방 전체가 같은 박자로 듣는 메트로놈(BPM, 박자, 켤 때 1~2마디 카운트인). 상단 메트로놈 버튼으로 켜고 끄고, 옆 화살표에서 설정해요. 켜기·BPM·박자·카운트인은 방 전체에 적용되고, 클릭 볼륨은 나에게만 적용돼요. 클릭 소리는 나에게만 들리고 상대에게는 보내지 않아요.</li>
+<li>트랙별 녹음: 사람마다 따로 파일로 저장해요. 사람마다 있는 녹음 버튼(●)을 끄면 그 사람은 빼고 녹음해요(나에게도 있어요).</li>
+<li>녹음 형식은 녹음 버튼 옆 화살표에서 골라요: WAV(16bit가 기본, 24bit, 32bit float) 또는 FLAC(무손실 압축, 16bit·24bit). 녹음 중에는 형식을 바꿀 수 없어요. 모노로 보내는 사람은 모노 파일로 저장돼요.</li>
+<li>파일 크기: 48 kHz 16bit WAV는 스테레오 트랙 1시간에 약 691 MB예요(모노는 절반). FLAC은 소리에 따라 달라서 대략 그 절반쯤이에요. 둘 다 무손실이고, WAV는 어느 DAW에서나 열려요.</li>
+<li>모두의 소리를 섞은 &quot;믹스&quot; 파일도 같이 저장할 수 있어요. 믹스는 내가 듣는 그대로예요: 각자 내 볼륨과 음소거대로 섞이고, 녹음 버튼(●)을 끈 사람도 들어가요. 내 소리는 모니터나 내 녹음 버튼을 꺼 두었어도 들어가고, 마이크를 끄면(음소거) 믹스에도 내 트랙에도 들어가지 않아요. 메트로놈 소리는 들어가지 않아요.</li>
+<li>디스크가 가득 차는 등 녹음을 쓸 수 없게 되면 바로 알려 주고 멈춰요. 그때까지 녹음한 파일은 남아요.</li>
+<li>녹음 중에도 켜고 끌 수 있어요. 꺼 둔 구간은 무음으로 채워져서 파일끼리 시간이 맞고, 처음부터 끝까지 꺼 둔 사람은 파일이 생기지 않아요.</li>
+<li>녹음은 <code>문서\<wbr>gachi\<wbr>녹음\<wbr>2026-11-16 0903 금요일 합주 [2N4FW8]</code> 같은 폴더에 <code>금요일 합주 0903 - 01 지민 (보컬).wav</code> 같은 이름으로 들어가요(날짜, 시각, 방 이름, 입장 코드). 영어·일본어 화면에서 처음 녹음하면 폴더 이름은 <code>Recordings</code>·<code>録音</code>이에요.</li>
+<li>저장 폴더는 설정 → 일반에서 바꿔요. 녹음할 때마다 그 안에 날짜·시간 폴더가 생겨요. 고른 폴더가 없어졌으면 녹음을 시작할 때 다시 만들어요.</li>
+<li>아주 긴 WAV 녹음은 트랙마다 <code>… - 2.wav</code>처럼 여러 파일로 이어져요(한 파일이 4 GB를 넘지 않게: 48 kHz 16bit에서 5시간 33분마다).</li>
+</ul>
+        </div>
+      </section>
+      <section id="more">
+        <div class="doc-title"><h2><a href="#more">그 밖에</a></h2><p>채팅, 색, 테마, 언어, 새 버전 알림</p></div>
+        <div class="doc-body">
+<ul>
+<li>채팅, 사람별 색(18가지, 내 화면에서만), 라이트 / 다크 테마.</li>
+<li>한국어·English·日本語 화면. 버튼 글자가 그 언어로 한 줄에 다 들어가지 않으면 알아서 줄이거나 아이콘만 보여 줘요.</li>
+<li>새 버전이 나오면 첫 화면에서 알려 줘요. 앱을 켤 때 GitHub에 한 번 물어보고, 스스로 내려받거나 설치하지 않아요. 물어볼 때 GitHub가 내 인터넷 주소(IP)를 볼 수 있어요. 설정 → 일반의 <strong>새 버전 확인</strong>으로 끌 수 있어요.</li>
+<li>&quot;지금 업데이트&quot;를 누르면 내려받아 설치하고 다시 켜요(설정은 그대로). 받은 파일은 gachi의 서명을 확인한 뒤에만 실행해요.</li>
+<li>상대 소리가 내 마이크로 되돌아가면 알려 줘요.</li>
+<li>하드웨어 가속(설정 → 일반)은 화면을 그릴 때 그래픽카드를 써요. 화면이 깜빡이거나 깨지면 꺼 보세요. 소리와 암호화에는 영향이 없고, 앱을 다시 시작하면 적용돼요.</li>
+<li>진단 로그(설정 → 일반)는 문제를 조사할 때만 켜요. 꺼 두면 일어난 일만 짧게 남기고, 켜면 연결 상태를 2초마다 자세히 남겨요. 로그는 이 PC에만 저장되고(최근 5개) 어디로도 보내지 않아요. 이름·채팅·비밀번호는 남지 않아요.</li>
+</ul>
+        </div>
+      </section>
+      <section id="privacy">
+        <div class="doc-title"><h2><a href="#privacy">개인정보</a></h2><p>무엇을 저장하고, 무엇을 남기지 않는지</p></div>
+        <div class="doc-body">
+<ul>
+<li>소리와 채팅은 서버를 거치지 않아요.</li>
+<li>연결 서버는 누가 접속했는지 저장하지 않아요. 접속하는 순간에는 연결 서버와 이를 호스팅하는 Cloudflare가 인터넷 주소(IP)를 볼 수 있어요.</li>
+<li>앱 화면에는 다른 사람의 IP가 나오지 않아요. 다만 소리를 직접 주고받으므로, 네트워크 분석 도구를 쓰면 같은 방 사람의 IP를 확인할 수 있어요.</li>
+<li>로그 파일에는 공인 IP의 앞 두 부분만 남기고(<code>203.0.x.x</code>), 이름, 방 비밀번호, 채팅 내용은 남기지 않아요.</li>
+<li>프로그램을 켤 때 새 버전이 나왔는지 GitHub에 한 번 물어봐요. 설정 → 일반에서 끌 수 있어요.</li>
+<li><strong>지금 업데이트</strong>를 누를 때만 GitHub에서 설치 파일을 받아요.</li>
+</ul>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-top">
+    <div class="foot-call">
+      <h2>이번 주 합주는 각자 집에서</h2>
+      <p>방을 만들고 친구에게 코드만 보내면 돼요.</p>
+      <div class="actions" data-for="pc">
+        <a class="btn main" data-dl="app" href="https://github.com/aape133/gachi/releases/latest"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>Windows용 내려받기</a>
+        <a class="btn glass" href="/docs/">설명서 보기</a>
+      </div>
+      <div class="actions" data-for="phone" hidden>
+        <button class="btn main" type="button" data-act="send" data-done="링크를 복사했어요"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"/></svg><span>PC로 링크 보내기</span></button>
+        <a class="btn glass" href="/docs/">설명서 보기</a>
+      </div>
+    </div>
+    <nav class="foot-links" aria-label="도움말">
+      <div><h3>앱</h3><ul><li><a href="https://github.com/aape133/gachi/releases/latest" data-dl="app">Windows용 내려받기</a></li><li><a href="https://github.com/aape133/gachi/releases/latest" data-dl="vst">VST3 플러그인</a></li><li><a href="https://github.com/aape133/gachi/releases">모든 버전</a></li></ul></div>
+      <div><h3>도움말</h3><ul><li><a href="/docs/">설명서</a></li><li><a href="/docs/#start">시작하기</a></li><li><a href="/docs/#privacy">개인정보</a></li></ul></div>
+      <div><h3>프로젝트</h3><ul><li><a href="https://github.com/aape133/gachi">GitHub</a></li><li><a href="https://github.com/aape133/gachi/blob/main/LICENSE">라이선스 (GPLv3)</a></li><li><a href="https://github.com/aape133/gachi/blob/main/THIRD-PARTY-LICENSES.md">함께 쓴 오픈소스</a></li></ul></div>
+    </nav>
+  </div>
+  <div class="wrap foot-fine">
+    <div class="fine">
+      <p>gachi는 GPLv3에 따라 ‘있는 그대로’ 제공되는 무료 소프트웨어로, 어떤 보증도 하지 않아요. 사용하면서 생기는 일에 대한 책임은 사용자 본인에게 있어요. 소중한 녹음은 꼭 따로 백업해 두세요.</p>
+      <p>화면 속 이름과 코드, 숫자는 예시예요.</p>
+    </div>
+    <div class="marks">
+      <div>
+        <img src="/img/asio-compatible-white.svg?v=53dbdd503b" alt="ASIO Compatible" width="66" height="42" loading="lazy">
+        <img src="/img/vst-compatible-negative.svg?v=7415e9b28f" alt="VST Compatible" width="66" height="42" loading="lazy">
+      </div>
+      <p lang="en">ASIO® is a registered trademark of Steinberg Media Technologies GmbH.<br>VST® is a registered trademark of Steinberg Media Technologies GmbH.</p>
+    </div>
+  </div>
+  <div class="band" aria-hidden="true"><i style="--c:#3f78d8;--a:0.36;--b:0.93;--t:1.44s;--d:-1.04s"></i><i style="--c:#3f78d8;--a:0.34;--b:0.85;--t:1.59s;--d:-1.2s"></i><i style="--c:#3f78d8;--a:0.37;--b:0.93;--t:1.12s;--d:-1.16s"></i><i style="--c:#3f78d8;--a:0.32;--b:0.51;--t:0.85s;--d:-1.57s"></i><i style="--c:#3f78d8;--a:0.3;--b:0.57;--t:1.42s;--d:-1.86s"></i><i style="--c:#3f78d8;--a:0.21;--b:0.84;--t:1.52s;--d:-1.78s"></i><i style="--c:#d8504f;--a:0.37;--b:0.63;--t:0.98s;--d:-1.1s"></i><i style="--c:#d8504f;--a:0.19;--b:0.83;--t:0.95s;--d:-0.78s"></i><i style="--c:#d8504f;--a:0.34;--b:0.93;--t:0.89s;--d:-0.36s"></i><i style="--c:#d8504f;--a:0.2;--b:0.92;--t:0.71s;--d:-1.48s"></i><i style="--c:#d8504f;--a:0.17;--b:0.66;--t:1.2s;--d:-1.04s"></i><i style="--c:#d8504f;--a:0.37;--b:0.94;--t:1.41s;--d:-1.21s"></i><i style="--c:#2e9e6b;--a:0.2;--b:0.93;--t:1s;--d:-1.45s"></i><i style="--c:#2e9e6b;--a:0.32;--b:0.98;--t:1.18s;--d:-0.44s"></i><i style="--c:#2e9e6b;--a:0.18;--b:0.51;--t:0.81s;--d:-1.87s"></i><i style="--c:#2e9e6b;--a:0.25;--b:0.52;--t:1.5s;--d:-0.65s"></i><i style="--c:#2e9e6b;--a:0.35;--b:0.86;--t:0.71s;--d:-1.05s"></i><i style="--c:#2e9e6b;--a:0.21;--b:0.95;--t:1.19s;--d:-1.43s"></i><i style="--c:#e08a1e;--a:0.28;--b:0.83;--t:1.13s;--d:-1.9s"></i><i style="--c:#e08a1e;--a:0.29;--b:0.51;--t:0.97s;--d:-1.61s"></i><i style="--c:#e08a1e;--a:0.27;--b:0.86;--t:1.02s;--d:-1.62s"></i><i style="--c:#e08a1e;--a:0.17;--b:0.74;--t:1.01s;--d:-0.48s"></i><i style="--c:#e08a1e;--a:0.17;--b:0.63;--t:1.03s;--d:-0.14s"></i><i style="--c:#e08a1e;--a:0.22;--b:0.86;--t:0.74s;--d:-0.37s"></i><i style="--c:#8a62cf;--a:0.3;--b:0.96;--t:1.31s;--d:-1.53s"></i><i style="--c:#8a62cf;--a:0.17;--b:0.8;--t:0.95s;--d:-0.2s"></i><i style="--c:#8a62cf;--a:0.24;--b:0.59;--t:0.99s;--d:-0.37s"></i><i style="--c:#8a62cf;--a:0.32;--b:0.89;--t:1.34s;--d:-0.96s"></i><i style="--c:#8a62cf;--a:0.17;--b:0.75;--t:1.08s;--d:-1.14s"></i><i style="--c:#8a62cf;--a:0.38;--b:0.61;--t:0.71s;--d:-0.52s"></i><i style="--c:#c9a91b;--a:0.17;--b:0.94;--t:0.79s;--d:-1.61s"></i><i style="--c:#c9a91b;--a:0.23;--b:0.56;--t:1.35s;--d:-1.78s"></i><i style="--c:#c9a91b;--a:0.35;--b:0.86;--t:0.91s;--d:-1.28s"></i><i style="--c:#c9a91b;--a:0.19;--b:0.54;--t:1.27s;--d:-0.22s"></i><i style="--c:#c9a91b;--a:0.28;--b:0.79;--t:1.05s;--d:-0.12s"></i><i style="--c:#c9a91b;--a:0.22;--b:0.69;--t:0.81s;--d:-1s"></i><i style="--c:#26a394;--a:0.28;--b:0.66;--t:0.81s;--d:-1.76s"></i><i style="--c:#26a394;--a:0.26;--b:0.65;--t:0.79s;--d:-0.86s"></i><i style="--c:#26a394;--a:0.32;--b:0.86;--t:1.36s;--d:-0.29s"></i><i style="--c:#26a394;--a:0.3;--b:0.77;--t:1.04s;--d:-0.25s"></i><i style="--c:#26a394;--a:0.26;--b:0.64;--t:1.34s;--d:-1.51s"></i><i style="--c:#26a394;--a:0.21;--b:0.54;--t:1.09s;--d:-1.69s"></i><i style="--c:#cf5f86;--a:0.29;--b:0.55;--t:0.95s;--d:-0.65s"></i><i style="--c:#cf5f86;--a:0.17;--b:0.92;--t:1.15s;--d:-0.94s"></i><i style="--c:#cf5f86;--a:0.26;--b:0.57;--t:1.37s;--d:-1s"></i><i style="--c:#cf5f86;--a:0.16;--b:0.76;--t:1.02s;--d:-0.07s"></i><i style="--c:#cf5f86;--a:0.23;--b:0.73;--t:0.78s;--d:-0.86s"></i><i style="--c:#cf5f86;--a:0.37;--b:0.75;--t:1.52s;--d:-0.67s"></i></div>
+</footer>
+</body>
+</html>

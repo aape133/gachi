@@ -10,6 +10,7 @@
 | `/j/{코드}` | 초대 링크 페이지 (앱을 `gachi://join/{코드}`로 엶) |
 | `/health` | `ok` |
 | `/`, `/en/`, `/ja/` | 소개 페이지 (`public/`의 정적 파일, 서버 코드를 거치지 않음) |
+| `/docs/`, `/en/docs/`, `/ja/docs/` | 설명서 (위와 같은 정적 파일) |
 
 - 방 코드마다 Durable Object 하나(`Jam`)가 방장 연결 하나만 붙잡고 있어요. 메시지가 없을 때는 잠들어 있어서 비용이 들지 않아요. 방을 만들 때 처음 저장하고, 방이 끝나면 저장한 것을 모두 지워요.
 - Cloudflare에 남는 것: 방 코드, 코드를 다시 열 때 쓰는 열쇠(`host_key`), 최대 인원, 현재 인원. 방장의 봉인용 공개 키, 비밀번호가 있는지 여부. 입장 요청과 답은 봉인된 채로 지나가서 Cloudflare는 내용을 읽지 못하고, **비밀번호는 아예 오지 않아요**.
@@ -62,6 +63,23 @@ npm test
 이 서버도 gachi의 일부로 GPLv3예요([LICENSE](../LICENSE)).
 
 wrangler가 Cloudflare에 보내는 익명 사용 통계를 끄려면 환경 변수 `WRANGLER_SEND_METRICS=false`를 쓰세요.
+
+## 사이트 고치기
+
+소개 페이지와 설명서의 HTML은 직접 고치지 않고 만들어요.
+
+| 고칠 것 | 파일 |
+|---|---|
+| 소개 페이지의 문구 | `site/text/ko.mjs`, `en.mjs`, `ja.mjs` |
+| 설명서의 내용 | 저장소의 `FEATURES*.md`와 `README*.md` (설명서는 이 파일들로 만들어요) |
+| 페이지의 짜임새 | `site/landing.mjs`, `site/docs.mjs`, `site/parts.mjs` |
+| 모양과 동작 | `public/style.css`, `public/main.js` |
+
+고친 뒤에는 페이지를 다시 만들어요. 만들지 않고 두면 `npm test`와 `npm run deploy`가 알려 줘요.
+
+```bash
+npm run pages
+```
 
 ## 무료 플랜 한도
 

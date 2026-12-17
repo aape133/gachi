@@ -64,7 +64,7 @@ Use the app and the plugin from the same version.
 The installer is not code-signed.
 
 - If a "Windows protected your PC" window appears, click **More info → Run anyway**.
-- Some antivirus programs may flag it by mistake, because it is an unsigned program they have not seen before (a false positive). All of the source is public in this repository. Download the installer only from this repository's releases.
+- Some antivirus programs may flag it by mistake, because it is an unsigned program they have not seen before (a false positive). All of the source is public on GitHub. Download the installer only from the GitHub releases.
 - A release's `gachi_<version>_SHA256SUMS.txt` lists the SHA-256 of the installer and the plugin ZIP, and of the `gachi.exe` and plugin DLL inside them. Check a downloaded file in PowerShell with `Get-FileHash <file>`.
 - The `.sig` next to the installer is the signature the in-app update checks a new installer with. It is not Windows code signing.
 

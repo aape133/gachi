@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "deploy": "node scripts/stamp.mjs --check && npm run typecheck && wrangler deploy",
+    "deploy": "node scripts/pages.mjs --check && node scripts/stamp.mjs --check && npm run typecheck && wrangler deploy",
     "test": "node --test test/",
+    "pages": "node scripts/pages.mjs",
     "stamp": "node scripts/stamp.mjs",
     "typecheck": "wrangler types && tsc --noEmit"
   },

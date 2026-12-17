@@ -4,6 +4,8 @@
 // file must change its address: a new stamp. The pages themselves are asked for anew each
 // visit, so they bring the new stamps.
 //
+// The pages are made by scripts/pages.mjs, which puts the stamps on as it does.
+//
 //   node scripts/stamp.mjs           writes the stamps into the pages
 //   node scripts/stamp.mjs --check   only says whether they are current (exit 1 if not)
 
@@ -40,15 +42,20 @@ export function stampOfBytes(path, bytes) {
   return createHash('sha256').update(bytes).digest('hex').slice(0, 10);
 }
 
+/** The text of a page with the current stamp on each file it refers to. */
+export function stamped(text) {
+  return text.replace(KEPT, (ref) => {
+    const path = ref.split('?')[0];
+    return `${path}?v=${stampOf(path)}`;
+  });
+}
+
 /** Each page whose stamps are not current, with the text it should have. */
 export function stale() {
   const out = [];
   for (const page of pages()) {
     const text = readFileSync(page, 'utf8');
-    const fresh = text.replace(KEPT, (ref) => {
-      const path = ref.split('?')[0];
-      return `${path}?v=${stampOf(path)}`;
-    });
+    const fresh = stamped(text);
     if (fresh !== text) out.push({ page, fresh });
   }
   return out;
