@@ -92,10 +92,18 @@ unsafe extern "system" fn filter(p: *mut Pointers) -> i32 {
         text: [0; 1024],
         len: 0,
     };
+    // (the log's own shape: see `logfile::Lines`. The local time comes in one call that
+    // needs neither the heap nor a lock)
+    // SAFETY: GetLocalTime fills in the struct it is given; it cannot fail
+    let t = unsafe {
+        let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t
+    };
     let _ = write!(
         line,
-        "ERROR gachi::crashlog: crash: code={:#010x} at ",
-        r.code
+        "{:02}:{:02}:{:02}.{:03} ERROR app: crash: code={:#010x} at ",
+        t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, r.code
     );
     place(&mut line, r.address as usize);
     // SAFETY: a plain call

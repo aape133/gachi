@@ -257,7 +257,7 @@
 <li>&quot;Update now&quot; downloads and installs it, then starts the app again (settings stay). The download runs only after gachi's signature on it is checked.</li>
 <li>If the others' sound is going back out through your input, the app tells you.</li>
 <li>Hardware acceleration (Settings → General) draws the window with the graphics card. If the screen flickers or breaks up, turn it off. Sound and encryption aren't affected; it applies after a restart.</li>
-<li>The diagnostic log (Settings → General) is for looking into a problem. Off, it keeps brief events; on, it records the connection in detail every 2 seconds. Logs stay on this PC (the last 5) and are never sent anywhere. Names, chat and passwords are never logged.</li>
+<li>The diagnostic log (Settings → General) is for looking into a problem. Off, it keeps brief events and a summary of the connection every 5 minutes; on, it records the connection in detail every 2 seconds. Logs stay on this PC (up to the last 10, under 10 MB together) and are never sent anywhere. Names, chat, passwords and invite codes are never logged, and of an IP address only its kind (home network, public, …).</li>
 </ul>
         </div>
       </section>
@@ -268,7 +268,7 @@
 <li>Sound and chat are encrypted and never go through a server.</li>
 <li>The connection server only connects you at the start and does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).</li>
 <li>The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room. Keep this in mind when you jam with people you don't know.</li>
-<li>Log files keep only the first two parts of a public IP (<code>203.0.x.x</code>), and never names, room passwords or chat.</li>
+<li>Log files keep no IP addresses, only their kind (home network, public, …), and never names, room passwords, chat or invite codes.</li>
 <li>When the app starts, it asks GitHub whether a new version is out. You can turn this off in Settings → General. The installer is downloaded only when you click <strong>Update now</strong>.</li>
 </ul>
         </div>

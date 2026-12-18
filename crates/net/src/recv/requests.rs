@@ -166,7 +166,7 @@ impl Receiver {
             return;
         }
         tracing::info!(
-            off = ?self.paths.off(),
+            off = self.paths.off().len(),
             here = self.paths.any_off(),
             "network adapters turned off"
         );

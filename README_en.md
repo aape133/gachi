@@ -102,12 +102,12 @@ It appears because the installer is not code-signed.
 - Sound and chat are encrypted and never go through a server.
 - The connection server only connects you at the start and does not store who connected. While you connect, the connection server and Cloudflare, which hosts it, can see your internet address (IP).
 - The app never shows anyone's IP. But since sound goes directly between people, a network analysis tool can reveal the IPs of the people in your room. Keep this in mind when you jam with people you don't know.
-- Log files keep only the first two parts of a public IP (`203.0.x.x`), and never names, room passwords or chat.
+- Log files keep no IP addresses, only their kind (home network, public, …), and never names, room passwords, chat or invite codes.
 - When the app starts, it asks GitHub whether a new version is out. You can turn this off in Settings → General. The installer is downloaded only when you click **Update now**.
 
 ## Building from source
 
-The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.13.0` and so on) is the source that release was built from.
+The source of the app, the VST3 plugin and the connection server is all in this repository. Each release's tag (`v0.13.1` and so on) is the source that release was built from.
 
 **What you need** (Windows 10 / 11, 64-bit)
 

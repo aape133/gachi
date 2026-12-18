@@ -65,8 +65,10 @@ if(SMTG_WIN)
     # what Rust's standard library needs from Windows (cargo rustc -- --print native-static-libs)
     target_link_libraries(gachi PRIVATE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
     # (the SDK links with debug information, which turns these off: without them all of
-    # Rust's standard library came along, unused, and the plugin was six times its size)
-    target_link_options(gachi PRIVATE $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+    # Rust's standard library came along, unused, and the plugin was six times its size.
+    # The debug file is named in the plugin by its name only, not the folder it was built in)
+    target_link_options(gachi PRIVATE $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>
+        "$<$<CONFIG:Release>:/PDBALTPATH:$<TARGET_PDB_FILE_NAME:gachi>>")
     target_sources(gachi PRIVATE resource/version.rc)
 elseif(SMTG_MAC)
     # Not built yet: the bundle's Info.plist, and what Rust's standard library needs on macOS.

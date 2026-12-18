@@ -16,6 +16,8 @@ of its own; the app's installer does not carry it):
    validator on it,
 4. puts the licences in the bundle and zips it.
 
+Without the paths of the PC it is built on in it (see scripts/clean_paths.py).
+
 Windows today (CMake from PATH, or the one Visual Studio brings). The same steps are meant
 for macOS (see plugin/vst3/CMakeLists.txt): not built there yet.
 """
@@ -30,6 +32,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from clean_paths import build_env  # noqa: E402
+
 BUILD = ROOT / "target" / "vst3-build"
 OUT = ROOT / "target" / "release" / "vst3"
 
@@ -70,21 +75,21 @@ def main():
     #    (plugin/vst3/CMakeLists.txt). Built for the target by name: the flag then reaches the
     #    core and what it is built from, not the build scripts, and the core gets a folder of
     #    its own, apart from the app's build (which keeps the shared runtime).
+    env = build_env()
     if system == "Windows":
         triple = "x86_64-pc-windows-msvc"
-        env = dict(os.environ)
-        env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C target-feature=+crt-static").strip()
-        run("cargo", "build", "-p", "gachi-plugin-core", "--release", "--target", triple, env=env)
+        core_env = build_env(env, extra=["-Ctarget-feature=+crt-static"])
+        run("cargo", "build", "-p", "gachi-plugin-core", "--release", "--target", triple, env=core_env)
         core = ROOT / "target" / triple / "release" / "gachi_plugin_core.lib"
     else:
-        run("cargo", "build", "-p", "gachi-plugin-core", "--release")
+        run("cargo", "build", "-p", "gachi-plugin-core", "--release", env=env)
         core = ROOT / "target" / "release" / "libgachi_plugin_core.a"
 
     # 3. the plugin
     cmake = find_cmake()
     run(cmake, "-S", ROOT / "plugin" / "vst3", "-B", BUILD,
-        f"-DGACHI_VERSION={version}", f"-DGACHI_CORE_LIB={core.as_posix()}")
-    run(cmake, "--build", BUILD, "--config", "Release", "--target", "gachi")
+        f"-DGACHI_VERSION={version}", f"-DGACHI_CORE_LIB={core.as_posix()}", env=env)
+    run(cmake, "--build", BUILD, "--config", "Release", "--target", "gachi", env=env)
     built = BUILD / "VST3" / "Release" / "gachi.vst3"
     if not built.is_dir():
         sys.exit(f"no bundle at {built}")

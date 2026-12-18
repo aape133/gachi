@@ -33,6 +33,7 @@ mod messages;
 mod metronome;
 mod room;
 mod start;
+mod statlog;
 #[cfg(test)]
 mod tests;
 mod tuning;
@@ -227,6 +228,8 @@ pub struct Session {
     kicked: Vec<(PeerId, Instant)>,
     /// the room's safety code as last made (see `Session::safety_code`)
     safety: Arc<std::sync::Mutex<SafetyCode>>,
+    /// the figures since the log's last summary of them (see `statlog`)
+    stat_log: statlog::StatLog,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -248,6 +251,12 @@ impl Drop for Session {
         if let Some(g) = self.gate.take() {
             if leaving_closes_code(self.is_host, self.peers.len()) {
                 g.send(ToWorker::Close); // queued: the writer sends it before closing the socket
+            }
+        }
+        // the figures since the last summary, before the room is gone
+        if self.stat_log.any() {
+            for line in self.stat_log.summary(Instant::now()) {
+                tracing::info!(target: "gachi::summary", "{line} (left the room)");
             }
         }
         self.tasks.iter().for_each(|t| t.abort());

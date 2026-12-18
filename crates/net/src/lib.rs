@@ -222,8 +222,10 @@ impl Gathered {
         let cards = adapters::read();
         let mut paths = adapters::Paths::new(off, &cards, socket.sources());
         if !off.is_empty() {
+            // (their kinds, not their names: a name can say whose PC it is, or which VPN)
             tracing::info!(
-                ?off,
+                off = off.len(),
+                kinds = %adapters::kinds_of(off, &cards),
                 here = paths.any_off(),
                 "network adapters turned off in the settings"
             );

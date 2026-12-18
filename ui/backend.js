@@ -542,7 +542,7 @@
     openLogs() {}
     openRepo() {}
     openFeatures() {}
-    async appVersion() { return '0.13.0'; }
+    async appVersion() { return '0.13.1'; }
     // (preview: add ?update to the address to see a newer version announced; ?update=fail
     // to see an update stop on a bad signature)
     async checkUpdate() {

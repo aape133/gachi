@@ -9,6 +9,7 @@ mod diagnose;
 mod folder_pick;
 mod gate;
 mod link;
+mod logfile;
 mod refusal;
 mod session;
 mod settings;
@@ -78,58 +79,6 @@ pub fn log_dir() -> Option<PathBuf> {
     )
 }
 
-/// A log file that stops growing at `LOG_MAX` bytes (an app left running for days, or a
-/// fault that repeats, must not fill the disk): what comes after is dropped.
-struct Capped {
-    file: std::fs::File,
-    left: usize,
-}
-
-const LOG_MAX: usize = 2 * 1024 * 1024;
-
-impl std::io::Write for Capped {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if self.left == 0 {
-            return Ok(buf.len());
-        }
-        if buf.len() > self.left {
-            self.left = 0;
-            let _ = self
-                .file
-                .write_all(b"(log full: nothing more is written to this file)\n");
-            return Ok(buf.len());
-        }
-        self.left -= buf.len();
-        self.file.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.file.flush()
-    }
-}
-
-/// `%APPDATA%\\app.gachi.desktop\\logs\\gachi-<time>.log`, one per launch; keeps the newest 5.
-/// Stays on this PC: nothing is ever sent anywhere.
-fn log_file() -> Option<Capped> {
-    let dir = log_dir()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let mut old: Vec<_> = std::fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "log"))
-        .collect();
-    old.sort();
-    for p in old.iter().rev().skip(4) {
-        let _ = std::fs::remove_file(p);
-    }
-    let name = format!("gachi-{}.log", clock::LocalTime::now().stamp());
-    Some(Capped {
-        file: std::fs::File::create(dir.join(name)).ok()?,
-        left: LOG_MAX,
-    })
-}
-
 /// WebView2 options. wry's defaults first (it drops them when given its own), then: keep
 /// painting and running timers while the window is behind another one or unfocused (the
 /// device latency follows the driver every 2 s and should show it), and, if the setting
@@ -182,22 +131,21 @@ fn main_window(app: &tauri::AppHandle, gpu: bool, language: &str) -> tauri::Resu
     Ok(())
 }
 
-/// The log: into the file and to stderr, at the level the settings ask for, and the line a
-/// crash leaves.
+/// The log: into this launch's file (see `logfile`), at the level the settings ask for;
+/// a panic's and a crash's line too.
 fn start_logging() {
-    use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
     use tracing_subscriber::prelude::*;
-    let log = log_file();
+    let file = log_dir().and_then(|dir| logfile::open(&dir));
     // (the same file through a handle of its own, for the line a crash leaves: see crashlog)
     #[cfg(windows)]
-    let crash_log = log.as_ref().and_then(|f| f.file.try_clone().ok());
-    let writer = match log {
-        Some(f) => BoxMakeWriter::new(std::io::stderr.and(Mutex::new(f))),
-        None => BoxMakeWriter::new(std::io::stderr),
-    };
+    let crash_log = file.as_ref().and_then(|f| f.try_clone().ok());
+    if let Some(f) = file {
+        logfile::start(f);
+    }
     let layer = tracing_subscriber::fmt::layer()
+        .event_format(logfile::Lines::default())
         .with_ansi(false)
-        .with_writer(writer);
+        .with_writer(logfile::ToFile);
     match tracing_subscriber::EnvFilter::try_from_default_env() {
         // a developer's own filter (RUST_LOG)
         Ok(filter) => tracing_subscriber::registry()
@@ -218,6 +166,7 @@ fn start_logging() {
                 .init();
         }
     }
+    logfile::catch_panics();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "gachi starting");
     #[cfg(windows)]
     crashlog::install(crash_log);
@@ -389,6 +338,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 leave_before_exit(app);
+                logfile::flush(std::time::Duration::from_millis(500));
             }
         });
 }

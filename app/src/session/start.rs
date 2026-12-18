@@ -538,6 +538,7 @@ fn new_session(
         bad_tries: Vec::new(),
         code_since: created.then(Instant::now),
         kicked: Vec::new(),
+        stat_log: statlog::StatLog::new(Instant::now()),
         tasks: Vec::new(),
     }
 }
@@ -614,13 +615,11 @@ pub(super) async fn ticker(app: AppHandle) {
         if let Some(e) = s.engine.as_mut() {
             e.collect_garbage();
         }
-        // the figures in the log: every 2 s when the full log is on, else every 30 s (what
-        // goes wrong is logged when it happens either way)
-        let full = crate::settings::VERBOSE_LOG.load(Ordering::Relaxed);
-        if n.is_multiple_of(if full { 60 } else { 900 }) {
-            s.log_stats();
-        }
         if n.is_multiple_of(60) {
+            // the figures: taken every 2 s, in the log as a summary every 5 minutes and at
+            // once when something is heard; every 2 s in full when the full log is on (see
+            // `statlog`)
+            s.take_stats(crate::settings::VERBOSE_LOG.load(Ordering::Relaxed));
             // (asks the driver, which may wait on it. A reopen is a task of its own: the
             // session is let go while the driver closes and opens)
             if let Some(changed) = tokio::task::block_in_place(|| s.check_audio(&app)) {

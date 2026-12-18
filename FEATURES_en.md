@@ -125,7 +125,7 @@ Chat, colors, themes, languages, update notices
 - "Update now" downloads and installs it, then starts the app again (settings stay). The download runs only after gachi's signature on it is checked.
 - If the others' sound is going back out through your input, the app tells you.
 - Hardware acceleration (Settings → General) draws the window with the graphics card. If the screen flickers or breaks up, turn it off. Sound and encryption aren't affected; it applies after a restart.
-- The diagnostic log (Settings → General) is for looking into a problem. Off, it keeps brief events; on, it records the connection in detail every 2 seconds. Logs stay on this PC (the last 5) and are never sent anywhere. Names, chat and passwords are never logged.
+- The diagnostic log (Settings → General) is for looking into a problem. Off, it keeps brief events and a summary of the connection every 5 minutes; on, it records the connection in detail every 2 seconds. Logs stay on this PC (up to the last 10, under 10 MB together) and are never sent anywhere. Names, chat, passwords and invite codes are never logged, and of an IP address only its kind (home network, public, …).
 
 <br>
 

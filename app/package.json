@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "build:installer": "python ../scripts/fetch_asio_sdk.py && python ../plugin/build.py && tauri build --bundles nsis"
+    "build:installer": "python ../scripts/build_installer.py"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

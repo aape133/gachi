@@ -17,44 +17,54 @@ impl Session {
         params.rec.store(p.ui.rec, Ordering::Relaxed);
     }
 
-    /// Every ~2 s in the log: our audio as the driver really runs it, and per peer what the
-    /// latency display is made of (to check the numbers against reality).
-    pub(super) fn log_stats(&self) {
+    /// Every 2 s: the figures, taken for the log's summary (see `statlog`); with `full`
+    /// (the full log) written as well: our audio as the driver really runs it, and per peer
+    /// what the latency display is made of (to check the numbers against reality).
+    pub(super) fn take_stats(&mut self, full: bool) {
+        let now = Instant::now();
         if let Some(e) = &self.engine {
-            let fmt =
-                |r: Option<(u32, u32)>| r.map_or("-".to_string(), |(a, b)| format!("{a}..{b}"));
-            tracing::info!(
-                target: "gachi::stats",
-                "self in_dev={:?} rate={} buf_reported={:?} buf_used={} in_cb_frames={} out_cb_frames={} peers={}",
-                e.info.input_device,
-                e.info.sample_rate,
-                e.info.buffer_size,
-                self.buffer_size,
-                fmt(e.input_cb.range()),
-                fmt(e.output_cb.range()),
-                self.peers.len()
-            );
             // how long our callbacks take against the time one buffer lasts, and how evenly
-            // the driver calls them (µs, this 2 s window)
+            // the driver calls them (µs, these 2 s)
             let (li, lo) = (e.input_cb.load.take(), e.output_cb.load.take());
             let frames = e.output_cb.range().map_or(self.buffer_size, |(_, max)| max);
             let budget_us = frames as f64 * 1e6 / e.info.sample_rate.max(1) as f64;
-            let show = |w: gachi_engine::LoadWindow| {
-                format!(
-                    "{:.0}/{:.0}/{:.0}/{:.0} gap {:.0}..{:.0}",
-                    w.p50_us, w.p99_us, w.p999_us, w.max_us, w.gap_min_us, w.gap_max_us
-                )
-            };
-            tracing::info!(
-                target: "gachi::stats",
-                "self load_us(p50/p99/p99.9/max) in={} out={} budget={budget_us:.0} calls={}/{}",
-                show(li),
-                show(lo),
-                li.count,
-                lo.count
-            );
+            let worst = |a: f32, b: f32| a.max(b);
+            self.stat_log.add_self(statlog::SelfSample {
+                p99_us: worst(li.p99_us, lo.p99_us),
+                max_us: worst(li.max_us, lo.max_us),
+                budget_us: budget_us as f32,
+            });
+            if full {
+                let fmt =
+                    |r: Option<(u32, u32)>| r.map_or("-".to_string(), |(a, b)| format!("{a}..{b}"));
+                let show = |w: gachi_engine::LoadWindow| {
+                    format!(
+                        "{:.0}/{:.0}/{:.0}/{:.0} gap {:.0}..{:.0}",
+                        w.p50_us, w.p99_us, w.p999_us, w.max_us, w.gap_min_us, w.gap_max_us
+                    )
+                };
+                tracing::info!(
+                    target: "gachi::stats",
+                    "self rate={} buf_reported={:?} buf_used={} cb_frames={}/{} load_us(p50/p99/p99.9/max) in={} out={} budget={budget_us:.0} calls={}/{} peers={}",
+                    e.info.sample_rate,
+                    e.info.buffer_size,
+                    self.buffer_size,
+                    fmt(e.input_cb.range()),
+                    fmt(e.output_cb.range()),
+                    show(li),
+                    show(lo),
+                    li.count,
+                    lo.count,
+                    self.peers.len()
+                );
+            }
         }
-        for (&id, p) in &self.peers {
+        let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+        self.stat_log.forget(|id| ids.contains(&id));
+        for id in ids {
+            let Some(p) = self.peers.get(&id) else {
+                continue;
+            };
             let Some(v) = self.view_of(id) else { continue };
             let st = self.net.stats(id).unwrap_or_default();
             let jb = p.handle.as_ref().map(|h| {
@@ -69,33 +79,76 @@ impl Session {
                     h.stats.fill_centi.load(Relaxed) as f32 / 100.0,
                 )
             });
-            let b = &v.breakdown;
-            tracing::info!(
-                target: "gachi::stats",
-                "peer id={id} route={} lost={} link={} their_in_ms={:?} their_rate={:?} rtt={:.2} jitter={:.2} spread={:.2} spread_p={:.2} loss={:.1}% raw_loss={:.1}% copies={} \
-                 target={} (auto {}) jb(depth,target,underruns,concealed,late,drift_ppm,fill)={:?} \
-                 shown total={:.1} in={:.1} net={:.2} jit={:.1} out={:.1}",
-                gachi_net::logaddr::opt(p.route),
-                p.lost,
-                v.conn.link,
-                p.info.audio.map(|a| a.input_ms),
-                p.info.audio.map(|a| a.sample_rate),
-                st.rtt_ms.unwrap_or(-1.0),
-                st.jitter_ms,
-                st.spread_ms,
-                st.spread_p_ms,
-                st.loss_pct,
-                st.raw_loss_pct,
-                p.copies_since.is_some(),
-                v.packets,
-                v.auto_packets,
-                jb,
-                v.total,
-                b.in_buf,
-                b.net,
-                b.jitter,
-                b.out_buf
-            );
+            let route = p.route.map_or("-", |a| gachi_net::logaddr::kind(a.ip()));
+            let sample = statlog::PeerSample {
+                total_ms: v.total,
+                rtt_ms: st.rtt_ms,
+                spread_ms: st.spread_ms,
+                loss_pct: st.loss_pct,
+                underruns: jb.map_or(0, |j| j.2),
+                concealed: jb.map_or(0, |j| j.3),
+                late: jb.map_or(0, |j| j.4),
+                route,
+                lost: p.lost,
+            };
+            // (once without the full log: when there is a route and a round trip, what the
+            // connection is made of)
+            let detail =
+                full || (st.rtt_ms.is_some() && p.route.is_some() && self.stat_log.first_look(id));
+            if detail {
+                let b = &v.breakdown;
+                tracing::info!(
+                    target: "gachi::stats",
+                    "peer id={id} route={} lost={} link={} their_in_ms={:?} their_rate={:?} rtt={:.2} jitter={:.2} spread={:.2} spread_p={:.2} loss={:.1}% raw_loss={:.1}% copies={} \
+                     target={} (auto {}) jb(depth,target,underruns,concealed,late,drift_ppm,fill)={:?} \
+                     shown total={:.1} in={:.1} net={:.2} jit={:.1} out={:.1}",
+                    gachi_net::logaddr::opt(p.route),
+                    p.lost,
+                    v.conn.link,
+                    p.info.audio.map(|a| a.input_ms),
+                    p.info.audio.map(|a| a.sample_rate),
+                    st.rtt_ms.unwrap_or(-1.0),
+                    st.jitter_ms,
+                    st.spread_ms,
+                    st.spread_p_ms,
+                    st.loss_pct,
+                    st.raw_loss_pct,
+                    p.copies_since.is_some(),
+                    v.packets,
+                    v.auto_packets,
+                    jb,
+                    v.total,
+                    b.in_buf,
+                    b.net,
+                    b.jitter,
+                    b.out_buf
+                );
+            }
+            for told in self.stat_log.add_peer(id, sample, now) {
+                match told {
+                    statlog::Told::Trouble {
+                        id,
+                        underruns,
+                        concealed,
+                        loss_pct,
+                    } => tracing::info!(
+                        target: "gachi::summary",
+                        "peer id={id} heard: dropouts={underruns} concealed={concealed} loss={loss_pct:.1}% rtt={:.1} spread={:.1} delay={:.1}",
+                        st.rtt_ms.unwrap_or(-1.0),
+                        st.spread_ms,
+                        v.total
+                    ),
+                    statlog::Told::Route { id, was, now } => tracing::info!(
+                        target: "gachi::summary",
+                        "peer id={id} route now {now} (was {was})"
+                    ),
+                }
+            }
+        }
+        if self.stat_log.due(now) {
+            for line in self.stat_log.summary(now) {
+                tracing::info!(target: "gachi::summary", "{line}");
+            }
         }
     }
 

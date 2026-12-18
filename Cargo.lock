@@ -1301,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "gachi"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -1332,14 +1332,14 @@ dependencies = [
 
 [[package]]
 name = "gachi-bridge"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "gachi-engine"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "asio-sys",
  "cpal",
@@ -1356,11 +1356,11 @@ dependencies = [
 
 [[package]]
 name = "gachi-lang"
-version = "0.13.0"
+version = "0.13.1"
 
 [[package]]
 name = "gachi-net"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "arc-swap",
  "aws-lc-rs",
@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "gachi-plugin-core"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "gachi-bridge",
  "vst3",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "gachi-proto"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "serde",
  "serde_json",

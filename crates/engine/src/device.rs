@@ -59,8 +59,12 @@ fn asio_listing() -> Option<(Vec<DeviceInfo>, u16)> {
                 .map(|d| input_channels(&d))
                 .unwrap_or(0);
             let found = list_on_this_thread();
-            let names: Vec<&str> = found.iter().map(|d| d.label.as_str()).collect();
-            tracing::info!(?names, first_inputs = first, "ASIO drivers listed");
+            // (how many, not their names: the one opened is named when it is)
+            tracing::info!(
+                count = found.len(),
+                first_inputs = first,
+                "ASIO drivers listed"
+            );
             (found, first)
         })
     })

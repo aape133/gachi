@@ -39,6 +39,48 @@ pub struct Adapter {
     pub internet: bool,
 }
 
+/// What kind of adapter it is, for the log (which writes no adapter's name): "wifi",
+/// "virtual" (a VPN's, a virtual machine's), "bluetooth" or "wired".
+pub fn kind_of(card: &Adapter) -> &'static str {
+    let text = format!("{} {}", card.name, card.description).to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["wi-fi", "wifi", "wireless", "wlan", "802.11"]) {
+        "wifi"
+    } else if has(&[
+        "vpn",
+        "tailscale",
+        "wireguard",
+        "zerotier",
+        "tap-",
+        "tun",
+        "hyper-v",
+        "vethernet",
+        "virtual",
+        "vmware",
+        "virtualbox",
+        "loopback",
+        "hamachi",
+        "nordlynx",
+        "warp",
+    ]) {
+        "virtual"
+    } else if has(&["bluetooth"]) {
+        "bluetooth"
+    } else {
+        "wired"
+    }
+}
+
+/// The kinds of the adapters `names` (see [`kind_of`]), "gone" for one not there now:
+/// "wifi,virtual".
+pub fn kinds_of(names: &[String], cards: &[Adapter]) -> String {
+    let kinds: Vec<&str> = names
+        .iter()
+        .map(|n| cards.iter().find(|c| &c.name == n).map_or("gone", kind_of))
+        .collect();
+    kinds.join(",")
+}
+
 /// The adapters that are connected, with the one the internet is reached through marked.
 /// One without an address is among them (a VPN's adapter stays while the VPN is off): it
 /// can be unticked before the VPN is turned on, and is not used once it is.
@@ -599,6 +641,28 @@ mod tests {
             ips: ips.iter().map(|s| ip(s)).collect(),
             internet: false,
         }
+    }
+
+    #[test]
+    fn the_log_gets_an_adapters_kind_not_its_name() {
+        let with = |name: &str, description: &str| Adapter {
+            description: description.into(),
+            ..card(name, &[])
+        };
+        let cards = [
+            with("Wi-Fi", "Some 802.11ax Wireless Card"),
+            with("Ethernet", "Some Gigabit Ethernet Controller"),
+            with("Tailscale", "Tailscale Tunnel"),
+            with("vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter"),
+            with(
+                "Bluetooth Network Connection",
+                "Bluetooth Device (Personal Area Network)",
+            ),
+        ];
+        let kinds: Vec<&str> = cards.iter().map(kind_of).collect();
+        assert_eq!(kinds, ["wifi", "wired", "virtual", "virtual", "bluetooth"]);
+        let off = ["Tailscale".to_string(), "Ethernet".into(), "Gone".into()];
+        assert_eq!(kinds_of(&off, &cards), "virtual,wired,gone");
     }
 
     /// A PC with a cable and Wi-Fi to the same router, and a VPN mesh: the adapters 10,

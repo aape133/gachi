@@ -57,9 +57,8 @@ pub fn handle(app: &AppHandle, url: &str) {
         tracing::warn!("ignoring a link without a room code");
         return;
     };
-    // (the log gets the start of the code only: with the whole of it, a log passed on
-    // would let its reader into the room)
-    tracing::info!(code = %format!("{}…", code.chars().take(3).collect::<String>()), "join link");
+    // (not the code: a log passed on would let its reader into the room)
+    tracing::info!("join link");
     *app.state::<AppState>().pending_join.lock().unwrap() = Some(code.clone());
     let _ = app.emit("join-link", serde_json::json!({ "code": code }));
     if let Some(w) = app.get_webview_window("main") {

@@ -58,6 +58,37 @@ impl LocalTime {
         }
     }
 
+    /// Now, with the milliseconds into the second (for the log's lines).
+    #[cfg(windows)]
+    pub fn now_ms() -> (Self, u16) {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: as in `now`
+        let t = unsafe {
+            let mut t: SYSTEMTIME = std::mem::zeroed();
+            GetLocalTime(&mut t);
+            t
+        };
+        let now = Self {
+            year: t.wYear,
+            month: t.wMonth as u8,
+            day: t.wDay as u8,
+            hour: t.wHour as u8,
+            minute: t.wMinute as u8,
+            second: t.wSecond as u8,
+        };
+        (now, t.wMilliseconds)
+    }
+
+    /// Now, with the milliseconds into the second (for the log's lines).
+    #[cfg(unix)]
+    pub fn now_ms() -> (Self, u16) {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_millis() as u16);
+        (Self::now(), ms)
+    }
+
     /// `2026-12-14`
     pub fn date(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
